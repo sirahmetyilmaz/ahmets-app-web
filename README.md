@@ -1,0 +1,211 @@
+# Recto Web
+
+React + Vite + TypeScript tabanli tek sayfa uygulama. Uygulama statik olarak yayinlanir; gizli anahtar gerektiren servisler Cloudflare Worker uzerinden cagrilir.
+
+## Kurulum
+
+```bash
+cd c:\Users\RRR\Desktop\recto-pc
+npm install
+```
+
+## Frontend Ortam Degiskenleri
+
+`.env` icine su alanlari koy:
+
+```bash
+VITE_FIREBASE_API_KEY=
+VITE_FIREBASE_AUTH_DOMAIN=
+VITE_FIREBASE_PROJECT_ID=
+VITE_FIREBASE_STORAGE_BUCKET=
+VITE_FIREBASE_MESSAGING_SENDER_ID=
+VITE_FIREBASE_APP_ID=
+VITE_WORKER_BASE_URL=
+```
+
+Notlar:
+
+- `VITE_FIREBASE_*` alanlari istemcide gorunebilir; bu normaldir.
+- Asil guvenlik Firestore rules ve Worker secret'larindadir.
+- `VITE_WORKER_BASE_URL`, deploy ettigin Cloudflare Worker adresi olmalidir.
+
+## Istemcide Koyulmaması Gerekenler
+
+Sunlari `.env` icine koyma:
+
+- `VITE_OPENROUTER_API_KEY`
+- `VITE_DEEPL_API_KEY`
+- `VITE_WEATHER_API_KEY`
+- `VITE_GOOGLE_CALENDAR_API_KEY`
+- `VITE_OMDB_API_KEY`
+
+Bu anahtarlar tarayiciya gomulur. Canli ortamda Worker secret olarak tutulmalidir.
+
+## Gelistirme
+
+```bash
+npm run dev
+```
+
+Yerel adres:
+
+- `http://localhost:4173`
+
+Not:
+
+- `vite.config.ts` icinde sadece yerel gelistirme icin DeepL proxy middleware'i vardir.
+- Bu proxy statik hostingte calismaz; production'da Worker kullanilir.
+- Kredi karti faiz oranlari production'da varsayilan olarak Worker uzerinden cekilir.
+
+## Build
+
+```bash
+npm run build
+```
+
+Istersen local kontrol icin:
+
+```bash
+npm run preview
+```
+
+## Cloudflare Worker
+
+Worker klasoru:
+
+- `cloudflare/`
+
+Worker su endpointleri proxyler:
+
+- `/ai/chat`
+- `/deepl/translate`
+- `/weather`
+- `/calendar/events`
+- `/omdb`
+- `/card-rates`
+
+Worker artik origin kontrolune ek olarak gecerli bir Firebase oturumu bekler.
+
+Kurulum:
+
+```bash
+npm install -g wrangler
+wrangler login
+cd c:\Users\RRR\Desktop\recto-pc\cloudflare
+wrangler secret put OPENROUTER_API_KEY
+wrangler secret put DEEPL_API_KEY
+wrangler secret put WEATHER_API_KEY
+wrangler secret put GOOGLE_CALENDAR_API_KEY
+wrangler secret put OMDB_API_KEY
+wrangler deploy
+```
+
+Bu repoda dogrulanmis worker ayari:
+
+- `ALLOWED_ORIGIN = "https://ahmetyilmaz.me"`
+- `FIREBASE_PROJECT_ID = "recto-app"`
+
+Deploy sonrasi olusan Worker adresini ana projedeki `.env` dosyasinda `VITE_WORKER_BASE_URL` olarak kullan.
+
+## Canliya Alma
+
+Bu repo domain kokune deploy edilir.
+
+### Onerilen Yontem: GitHub Actions + SSH Deploy
+
+Repoda hazir workflow dosyasi vardir:
+
+- `.github/workflows/deploy.yml`
+
+Bu workflow su isi yapar:
+
+1. `main` branch'ine push gelince calisir.
+2. GitHub uzerinde `npm ci` ve `npm run build` calistirir.
+3. Olusan `dist/` ciktisini SSH ile server'a yollar.
+4. Hedef klasordeki eski site dosyalarini temizler.
+5. Yeni build'i hosting kokune kopyalar.
+
+Ilk kurulum icin GitHub repository `Settings > Secrets and variables > Actions` altina su secret'lari ekle:
+
+- `VITE_FIREBASE_API_KEY`
+- `VITE_FIREBASE_AUTH_DOMAIN`
+- `VITE_FIREBASE_PROJECT_ID`
+- `VITE_FIREBASE_STORAGE_BUCKET`
+- `VITE_FIREBASE_MESSAGING_SENDER_ID`
+- `VITE_FIREBASE_APP_ID`
+- `VITE_WORKER_BASE_URL`
+- `DEPLOY_HOST`
+- `DEPLOY_PORT`
+- `DEPLOY_USERNAME`
+- `DEPLOY_SSH_KEY`
+- `DEPLOY_TARGET_DIR`
+
+Notlar:
+
+- `DEPLOY_SSH_KEY`, server'a baglanabilen private key olmalidir.
+- `DEPLOY_TARGET_DIR`, sitenin yayinlandigi klasor olmalidir.
+- Workflow hedef klasoru temizledigi icin bu klasor sadece bu siteye ayrilmis olmalidir.
+- `VITE_*` alanlari istemci bundle'ina girdigi icin gizli sayilmaz; yine de merkezi yonetim kolayligi icin GitHub Secrets icinde tutulabilir.
+
+Hostingde sonuc su yapida olmali:
+
+- `index.html`
+- `.htaccess`
+- `recto-logo.png`
+- `assets/`
+
+Apache tabanli hosting icin SPA rewrite dosyasi `public/.htaccess` icinden gelir.
+
+### Ilk Kurulum Sirasi
+
+1. Worker'i deploy et.
+2. Ana projede `.env` icine dogru `VITE_WORKER_BASE_URL` yazip lokal test yap.
+3. Bu klasoru private GitHub repo olarak olustur.
+4. Yukaridaki GitHub Secrets alanlarini doldur.
+5. `main` branch'ine push at.
+6. GitHub Actions log'unda deploy'un bittigini kontrol et.
+7. Canli sitede giris yapip Worker kullanan ekranlari hizli test et.
+
+### Manuel Yedek Yontem
+
+GitHub Actions hazir degilse gecici olarak hala sunu yapabilirsin:
+
+1. `npm run build`
+2. `dist/` klasorunun kendisini degil, icindeki dosyalari hosting kokune yukle
+
+Ama kalici akista hedef bu manuel adimi tamamen birakmaktir.
+
+## Firebase
+
+Firebase Authentication icinde kullandigin domain `Authorized domains` listesinde olmalidir.
+
+Beklenen Firestore kural yapisi:
+
+```txt
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+
+      match /appData/{docId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+  }
+}
+```
+
+## Senkron Mantigi
+
+- Uygulama belirli localStorage anahtarlarini Firestore altinda `users/{uid}/appData/main` dokumanina yazar.
+- Giris sonrasi buluttaki veri yerel tarafa cekilir.
+- Degisiklikler debounce edilerek otomatik senkronlanir.
+
+## Dogrulama
+
+Bu repo icin temel dogrulama komutu:
+
+```bash
+npm run build
+```

@@ -1,0 +1,6 @@
+OPENROUTER_API_KEY=buraya-openrouter-key
+DEEPL_API_KEY=buraya-deepl-key
+WEATHER_API_KEY=buraya-openweather-key
+GOOGLE_CALENDAR_API_KEY=buraya-google-calendar-key
+OMDB_API_KEY=buraya-omdb-key
+FIREBASE_PROJECT_ID=recto-app
