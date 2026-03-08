@@ -394,6 +394,14 @@ const getFixedEventDisplayTitle = (title: string, type?: FixedAnnualEvent['type'
   return 'Yıllık Etkinlik';
 };
 
+const getNextFixedAnnualEventDate = (month: string, day: string, todayDateKey: string) => {
+  const normalizedMonth = month.padStart(2, '0');
+  const normalizedDay = day.padStart(2, '0');
+  const currentYear = Number(todayDateKey.slice(0, 4));
+  const currentYearDate = `${currentYear}-${normalizedMonth}-${normalizedDay}`;
+  return currentYearDate > todayDateKey ? currentYearDate : `${currentYear + 1}-${normalizedMonth}-${normalizedDay}`;
+};
+
 const getSourceChipClassName = (source: string) => {
   const normalized = source.toLocaleLowerCase('tr-TR');
   if (normalized === 'google') return 'chip chip-google';
@@ -2531,7 +2539,17 @@ function HomePage() {
   const pinnedGoalCount = sortedGoals.filter((goal) => goal.isPinned).length;
   const nextCountdown = [...countdowns].sort((a, b) => new Date(a.targetDate).getTime() - new Date(b.targetDate).getTime())[0] || null;
   const nextPersonalEvent = upcomingMonthlyEvents.find((event) => event.source === 'Normal') || null;
-  const nextFixedAnnualEvent = upcomingMonthlyEvents.find((event) => event.source === 'Diğer' || event.source === 'Doğum Günü' || event.source === 'Kendi Doğum Günüm') || null;
+  const nextFixedAnnualEvent = useMemo(() => {
+    const fixedEvents = loadJson<FixedAnnualEvent[]>(FIXED_ANNUAL_EVENTS_KEY, []);
+    return fixedEvents
+      .map((event) => ({
+        id: `fixed-${event.id}`,
+        date: getNextFixedAnnualEventDate(event.month, event.day, todayMin),
+        title: getFixedEventDisplayTitle(event.title, event.type),
+        source: getFixedEventTypeLabel(event.type),
+      }))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title, 'tr'))[0] || null;
+  }, [todayMin]);
   const nextGoogleEvent = upcomingMonthlyEvents.find((event) => event.source === 'Google' && event.date > todayMin) || null;
   const nextBuiltInSpecialEvent = upcomingMonthlyEvents.find((event) => event.source === 'Özel Gün' || event.source === 'Hafta') || null;
   const todaySeed = getTodayDateKey();
