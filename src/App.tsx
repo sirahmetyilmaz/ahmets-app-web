@@ -394,6 +394,16 @@ const getFixedEventDisplayTitle = (title: string, type?: FixedAnnualEvent['type'
   return 'Yıllık Etkinlik';
 };
 
+const getFixedEventQuickLookTitle = (title: string, type?: FixedAnnualEvent['type']) => {
+  const normalizedTitle = title.trim();
+  if (type === 'myBirthday') return 'Doğum Gününüz';
+  if (type === 'birthday') {
+    if (!normalizedTitle) return 'Doğum Günü';
+    return `${getTurkishPossessiveName(normalizedTitle)} Doğum Günü`;
+  }
+  return getFixedEventDisplayTitle(title, type);
+};
+
 const getNextFixedAnnualEventDate = (month: string, day: string, todayDateKey: string) => {
   const normalizedMonth = month.padStart(2, '0');
   const normalizedDay = day.padStart(2, '0');
@@ -2545,7 +2555,7 @@ function HomePage() {
       .map((event) => ({
         id: `fixed-${event.id}`,
         date: getNextFixedAnnualEventDate(event.month, event.day, todayMin),
-        title: getFixedEventDisplayTitle(event.title, event.type),
+        title: getFixedEventQuickLookTitle(event.title, event.type),
         source: getFixedEventTypeLabel(event.type),
       }))
       .sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title, 'tr'))[0] || null;
