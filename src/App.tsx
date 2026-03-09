@@ -2563,6 +2563,7 @@ function HomePage() {
   const nextGoogleEvent = upcomingMonthlyEvents.find((event) => event.source === 'Google' && event.date > todayMin) || null;
   const nextBuiltInSpecialEvent = upcomingMonthlyEvents.find((event) => event.source === 'Özel Gün' || event.source === 'Hafta') || null;
   const todaySeed = getTodayDateKey();
+  const monthSeed = todaySeed.slice(0, 7);
   const movieCandidates = loadJson<Partial<CinemaItem>[]>(SINEMA_LIST_KEY, [])
     .filter((item): item is Partial<CinemaItem> & { id: string; title: string } => typeof item?.id === 'string' && typeof item?.title === 'string')
     .filter((item) => item.status === 'İzleyeceğim' && item.category === 'Film')
@@ -2572,7 +2573,7 @@ function HomePage() {
     .filter((item) => item.status === 'Okuyacağım')
     .sort((left, right) => left.title.localeCompare(right.title, 'tr'));
   const dailyMovieSuggestion = pickDailyStableItem(movieCandidates, `${todaySeed}-movie`);
-  const dailyBookSuggestion = pickDailyStableItem(bookCandidates, `${todaySeed}-book`);
+  const monthlyBookSuggestion = pickDailyStableItem(bookCandidates, `${monthSeed}-book`);
   const isMyBirthdayToday = todaySpecialEvents.some((event) => event.source === 'Kendi Doğum Günüm');
   const homeDateLabel = new Date().toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' });
   const heroOutfitSuggestion = weather
@@ -2682,16 +2683,16 @@ function HomePage() {
                 </div>
               </div>
               <div className="home-hero-pick-card">
-                <span className="home-hero-pick-label"><ToolIcon name="books" className="tool-icon" /> Bugunun Kitabi</span>
+                <span className="home-hero-pick-label"><ToolIcon name="books" className="tool-icon" /> Ayin Kitabi</span>
                 <div className="home-hero-pick-body">
-                  {dailyBookSuggestion?.coverUrl ? (
-                    <img className="home-hero-pick-cover" src={dailyBookSuggestion.coverUrl} alt={dailyBookSuggestion.title} loading="lazy" />
+                  {monthlyBookSuggestion?.coverUrl ? (
+                    <img className="home-hero-pick-cover" src={monthlyBookSuggestion.coverUrl} alt={monthlyBookSuggestion.title} loading="lazy" />
                   ) : (
                     <div className="home-hero-pick-cover placeholder"><ToolIcon name="books" className="tool-icon" /></div>
                   )}
                   <div className="home-hero-pick-copy">
-                    <strong>{dailyBookSuggestion ? dailyBookSuggestion.title : 'Okuyacagin kitap bulunmuyor'}</strong>
-                    <small>{dailyBookSuggestion ? `${dailyBookSuggestion.author || 'Yazar belirtilmedi'} • ${dailyBookSuggestion.category || 'Kategori belirtilmedi'}` : 'Kitaplik aracindaki Okuyacagim listesinden gunluk oneriler burada gorunur.'}</small>
+                    <strong>{monthlyBookSuggestion ? monthlyBookSuggestion.title : 'Okuyacagin kitap bulunmuyor'}</strong>
+                    <small>{monthlyBookSuggestion ? `${monthlyBookSuggestion.author || 'Yazar belirtilmedi'} • ${monthlyBookSuggestion.category || 'Kategori belirtilmedi'}` : 'Kitaplik aracindaki Okuyacagim listesinden aylik oneriler burada gorunur.'}</small>
                   </div>
                 </div>
               </div>
