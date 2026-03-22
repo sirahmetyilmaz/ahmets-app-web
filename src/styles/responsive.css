@@ -1,0 +1,120 @@
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (max-width: 1100px) {
+  .app-shell {
+    grid-template-columns: 1fr;
+    gap: 14px;
+    padding: 14px;
+  }
+
+  .sidebar {
+    position: static;
+    top: auto;
+    height: auto;
+    overflow-y: visible;
+    border-right: 1px solid var(--border-subtle);
+  }
+
+  .page-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .two-col {
+    grid-template-columns: 1fr;
+  }
+
+  .chat-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .auth-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .home-dashboard-grid,
+  .notes-editor-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .home-hero-card,
+  .home-hero-main {
+    align-items: stretch;
+  }
+
+  .home-hero-card {
+    grid-template-columns: 1fr;
+  }
+
+  .home-hero-main {
+    flex-direction: column;
+  }
+
+  .home-hero-side {
+    min-width: 0;
+    grid-template-columns: 1fr;
+  }
+
+  .home-hero-lifestyle-row {
+    display: block;
+  }
+
+  .home-hero-picks {
+    grid-template-columns: 1fr;
+  }
+
+  .home-overview-grid,
+  .calendar-summary-grid,
+  .notes-summary-grid,
+  .utility-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .content {
+    padding-right: 0;
+  }
+
+  .chat-sidebar-toggle {
+    width: 42px;
+  }
+
+  .page-banner {
+    padding: 20px;
+    border-radius: 22px;
+  }
+
+  .brand {
+    align-items: center;
+  }
+
+  .auth-wrap {
+    padding: 16px;
+  }
+
+  .auth-showcase {
+    padding: 24px;
+  }
+
+  .auth-showcase-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .auth-showcase-card.wide {
+    grid-column: auto;
+  }
+
+  .auth-card {
+    border-radius: 24px;
+    padding: 22px;
+  }
+}

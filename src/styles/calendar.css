@@ -1,0 +1,253 @@
+.weather-grid {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.weather-item {
+  border: 1px solid #282828;
+  background: #111;
+  border-radius: 10px;
+  padding: 12px;
+  display: grid;
+  gap: 4px;
+}
+
+.weather-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.weather-item-label .tool-icon {
+  width: 14px;
+  height: 14px;
+  color: #cfe5ff;
+}
+
+.calendar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.calendar-nav-btn {
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #121212;
+  border: 1px solid #303030;
+  color: #f2f2f2;
+  font-size: 24px;
+  line-height: 1;
+  padding: 0;
+}
+
+.calendar-nav-btn:hover {
+  background: #1a1a1a;
+}
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.calendar-grid.week {
+  margin-bottom: 6px;
+}
+
+.calendar-weekday {
+  text-align: center;
+  color: #9fb3d8;
+  font-size: 12px;
+}
+
+.calendar-cell {
+  min-height: 78px;
+  border: 1px solid #252525;
+  border-radius: 10px;
+  background: #0f0f0f;
+  color: #ececec;
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  padding: 8px;
+  font-size: 13px;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.calendar-cell small {
+  color: #a0a0a0;
+  font-size: 11px;
+  width: 100%;
+  max-width: 100%;
+}
+
+.calendar-cell.active {
+  border-color: #d1d1d1;
+  box-shadow: 0 0 0 1px #d1d1d1 inset;
+}
+
+.calendar-cell.today {
+  border-color: #0a84ff;
+  box-shadow: 0 0 0 1px #0a84ff inset;
+}
+
+.calendar-cell.outside {
+  opacity: 0.7;
+  background: #0c0c0c;
+}
+
+.calendar-event-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.calendar-event-title {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.calendar-event-chip {
+  padding: 2px 7px;
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
+.calendar-panel-switches {
+  margin-bottom: 10px;
+}
+
+.calendar-expand-panel {
+  border: 1px solid #292929;
+  border-radius: 10px;
+  padding: 10px;
+  background: #0e0e0e;
+  margin-bottom: 10px;
+}
+
+.selected-day-label {
+  color: #9fb3d8;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+
+.calendar-time-timeline {
+  margin-top: 4px;
+  margin-bottom: 10px;
+  border: 1px solid #2b2b2b;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0d0d0d;
+}
+
+.calendar-time-row {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  align-items: center;
+  border: 0;
+  border-bottom: 1px solid #202020;
+  background: #0f0f0f;
+  color: #e8e8e8;
+  padding: 0;
+  text-align: left;
+  width: 100%;
+  min-height: 34px;
+}
+
+.calendar-time-row:last-child {
+  border-bottom: 0;
+}
+
+.calendar-time-row.selected {
+  background: #0e1f33;
+}
+
+.calendar-time-row.anchor {
+  box-shadow: 0 0 0 1px #0a84ff inset;
+}
+
+.calendar-time-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-left: 10px;
+  font-size: 12px;
+  color: #cfd8e6;
+}
+
+.calendar-time-line {
+  height: 1px;
+  background: #2a2a2a;
+  margin-right: 10px;
+}
+
+.calendar-time-controls {
+  margin-top: 4px;
+  align-items: center;
+}
+
+.calendar-time-help {
+  color: #9fb3d8;
+  font-size: 12px;
+  margin-top: 6px;
+}
+
+.list-wrap {
+  margin-top: 10px;
+  display: grid;
+  gap: 10px;
+}
+
+.list-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.list-item.vertical {
+  align-items: flex-start;
+  flex-direction: column;
+}
+
+.done-text {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
+.list-item-btn {
+  width: 100%;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #ededed;
+  padding: 10px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}

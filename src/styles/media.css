@@ -1,0 +1,270 @@
+.event-item-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.event-inline-icon {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #dfeeff;
+  flex-shrink: 0;
+}
+
+.event-inline-icon .tool-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.home-entry-row {
+  margin-top: 12px;
+}
+
+.cover-img {
+  width: 66px;
+  height: 94px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid #2b2b2b;
+}
+
+.fallback-cover {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #1b1b1b;
+  color: #bdbdbd;
+}
+
+.suggestion-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.suggestion-card {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #f1f1f1;
+  border-radius: 16px;
+  padding: 10px;
+  display: grid;
+  gap: 6px;
+  text-align: left;
+}
+
+.mini-cover {
+  width: 100%;
+  height: 120px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
+.chip-action {
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 7px 11px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.chip-action.waiting {
+  background: #181818;
+  color: #d4d4d4;
+}
+
+.chip-action.watching {
+  background: #30280e;
+  color: #f2d980;
+}
+
+.chip-action.watched {
+  background: #15281d;
+  color: #92e8af;
+}
+
+.cinema-card-item,
+.book-card-item {
+  gap: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.02));
+  border-radius: 20px;
+  padding: 16px;
+}
+
+.meta-stack {
+  display: grid;
+  gap: 5px;
+}
+
+.media-card-main {
+  align-items: flex-start;
+}
+
+.media-card-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.2fr) repeat(2, minmax(112px, 0.9fr)) minmax(82px, 0.72fr);
+  gap: 10px;
+  padding-top: 12px;
+  margin-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  align-items: stretch;
+}
+
+.media-card-actions .primary-btn,
+.media-card-actions .secondary-btn,
+.media-card-actions .danger-btn,
+.media-card-actions .chip-action {
+  min-height: 46px;
+  justify-content: center;
+  border-radius: 16px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  box-shadow: none;
+}
+
+.media-card-actions .secondary-btn {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.025));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #f2f5fb;
+}
+
+.action-btn-main {
+  min-width: 0;
+  padding-inline: 18px;
+  font-weight: 800;
+  background: linear-gradient(180deg, rgba(56, 138, 255, 0.26), rgba(29, 78, 216, 0.3));
+  border: 1px solid rgba(96, 165, 250, 0.28);
+  color: #eef6ff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.status-cycle-btn {
+  position: relative;
+  padding-right: 34px;
+}
+
+.status-cycle-btn::after {
+  content: '↻';
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 14px;
+  opacity: 0.8;
+}
+
+.status-cycle-btn.is-waiting {
+  background: linear-gradient(180deg, rgba(73, 85, 99, 0.28), rgba(51, 65, 85, 0.34));
+  border-color: rgba(148, 163, 184, 0.18);
+  color: #e5edf8;
+}
+
+.status-cycle-btn.is-active {
+  background: linear-gradient(180deg, rgba(125, 88, 17, 0.34), rgba(93, 62, 9, 0.44));
+  border-color: rgba(245, 197, 66, 0.22);
+  color: #fde68a;
+}
+
+.status-cycle-btn.is-done {
+  background: linear-gradient(180deg, rgba(24, 112, 66, 0.34), rgba(17, 78, 47, 0.44));
+  border-color: rgba(74, 222, 128, 0.18);
+  color: #bbf7d0;
+}
+
+.action-btn-meta {
+  min-width: 0;
+  padding-inline: 14px;
+  color: #dce6f7;
+}
+
+.action-btn-state {
+  min-width: 0;
+  padding-inline: 14px;
+  border-radius: 16px;
+}
+
+.action-btn-danger {
+  min-width: 0;
+  padding-inline: 12px;
+  background: linear-gradient(180deg, rgba(98, 24, 24, 0.6), rgba(70, 16, 16, 0.82));
+  border: 1px solid rgba(248, 113, 113, 0.14);
+  color: #ffe2e2;
+}
+
+.media-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 0.95fr)) minmax(0, 0.82fr);
+  gap: 9px;
+  align-items: stretch;
+}
+
+.media-toolbar .primary-btn,
+.media-toolbar .secondary-btn,
+.media-toolbar .danger-btn {
+  min-height: 42px;
+  border-radius: 15px;
+  justify-content: center;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  box-shadow: none;
+  padding-inline: 14px;
+}
+
+.toolbar-btn-primary {
+  background: linear-gradient(180deg, rgba(56, 138, 255, 0.24), rgba(29, 78, 216, 0.28));
+  border: 1px solid rgba(96, 165, 250, 0.22);
+  color: #eef6ff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.toolbar-btn-secondary {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.022));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #dce6f7;
+}
+
+.toolbar-btn-danger {
+  background: linear-gradient(180deg, rgba(98, 24, 24, 0.56), rgba(70, 16, 16, 0.76));
+  border: 1px solid rgba(248, 113, 113, 0.12);
+  color: #ffd7d7;
+}
+
+.media-toolbar .toolbar-btn-primary:hover,
+.media-toolbar .toolbar-btn-secondary:hover,
+.media-toolbar .toolbar-btn-danger:hover {
+  box-shadow: 0 10px 18px rgba(0, 0, 0, 0.16);
+}
+
+.media-card-actions .action-btn-meta:hover,
+.media-card-actions .action-btn-main:hover,
+.media-card-actions .action-btn-danger:hover,
+.media-card-actions .action-btn-state:hover {
+  box-shadow: 0 12px 22px rgba(0, 0, 0, 0.2);
+}
+
+.media-card-actions .chip-action.waiting {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #d7deeb;
+}
+
+.media-card-actions .chip-action.watching {
+  background: linear-gradient(180deg, rgba(125, 88, 17, 0.34), rgba(93, 62, 9, 0.44));
+  border: 1px solid rgba(245, 197, 66, 0.2);
+  color: #fde68a;
+}
+
+.media-card-actions .chip-action.watched {
+  background: linear-gradient(180deg, rgba(24, 112, 66, 0.34), rgba(17, 78, 47, 0.44));
+  border: 1px solid rgba(74, 222, 128, 0.18);
+  color: #bbf7d0;
+}
