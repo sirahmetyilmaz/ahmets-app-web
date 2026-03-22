@@ -36,7 +36,8 @@ export type IconName =
   | 'leaf'
   | 'outfit'
   | 'route'
-  | 'pin';
+  | 'pin'
+  | 'refresh';
 
 export const tools: ToolDefinition[] = [
   { path: '/home', title: 'Anasayfa', description: 'Hedefler, checklist ve sayaçlar', keys: ['@HomeScreen:goal', '@HomeScreen:weeklyChecklist', '@HomeScreen:countdownsArray'], icon: 'home' },
@@ -128,6 +129,8 @@ export function ToolIcon({ name, className }: { name: IconName; className?: stri
       return <svg {...commonProps}><circle cx="12.5" cy="5" r="1.4" /><path d="M12.5 7.2 11 10.5l2.2 1.6" /><path d="M11 10.5 9 13.5" /><path d="M11.2 10.7 12 14.6" /><path d="M12 14.6 9.8 18.5" /><path d="M12.1 10.4 15.2 9" /></svg>;
     case 'pin':
       return <svg {...commonProps}><path d="m8 6.5 8 0" /><path d="m9 6.5 1.2 4.6" /><path d="m15 6.5-1.2 4.6" /><path d="M12 11.1v8.4" /><path d="m9.8 11.1 2.2 1.8 2.2-1.8" /></svg>;
+    case 'refresh':
+      return <svg {...commonProps}><path d="M20 11a8 8 0 1 0 1.2 4.2" /><path d="M20 4v7h-7" /></svg>;
   }
 }
 

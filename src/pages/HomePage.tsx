@@ -101,6 +101,8 @@ export function HomePage() {
   const [outingPlanSuggestion, setOutingPlanSuggestion] = useState('Saat aralığını girince öneri burada görünecek.');
   const [greeting, setGreeting] = useState(getGreetingByHour(userName));
   const [googleEvents, setGoogleEvents] = useState<Array<{ id: string; date: string; title: string }>>([]);
+  const [movieRefreshKey, setMovieRefreshKey] = useState(0);
+  const [bookRefreshKey, setBookRefreshKey] = useState(0);
 
   useEffect(() => saveJson(GOAL_KEY, goals), [goals]);
   useEffect(() => saveJson(WEEKLY_CHECKLIST_KEY, weeklyChecklist), [weeklyChecklist]);
@@ -483,7 +485,6 @@ export function HomePage() {
   const nextGoogleEvent = upcomingMonthlyEvents.find((event) => event.source === 'Google' && event.date > todayMin) || null;
   const nextBuiltInSpecialEvent = upcomingMonthlyEvents.find((event) => event.source === 'Özel Gün' || event.source === 'Hafta') || null;
   const todaySeed = getTodayDateKey();
-  const monthSeed = todaySeed.slice(0, 7);
   const movieCandidates = loadJson<Partial<CinemaItem>[]>(SINEMA_LIST_KEY, [])
     .filter((item): item is Partial<CinemaItem> & { id: string; title: string } => typeof item?.id === 'string' && typeof item?.title === 'string')
     .filter((item) => item.status === 'İzleyeceğim' && item.category === 'Film')
@@ -492,8 +493,14 @@ export function HomePage() {
     .filter((item): item is Partial<BookItem> & { id: string; title: string } => typeof item?.id === 'string' && typeof item?.title === 'string')
     .filter((item) => item.status === 'Okuyacağım')
     .sort((left, right) => left.title.localeCompare(right.title, 'tr'));
-  const dailyMovieSuggestion = pickDailyStableItem(movieCandidates, `${todaySeed}-movie`);
-  const monthlyBookSuggestion = pickDailyStableItem(bookCandidates, `${monthSeed}-book`);
+  const dailyMovieSuggestion = useMemo(
+    () => pickDailyStableItem(movieCandidates, `${todaySeed}-movie-${movieRefreshKey}`),
+    [movieCandidates, movieRefreshKey, todaySeed]
+  );
+  const dailyBookSuggestion = useMemo(
+    () => pickDailyStableItem(bookCandidates, `${todaySeed}-book-${bookRefreshKey}`),
+    [bookCandidates, bookRefreshKey, todaySeed]
+  );
   const isMyBirthdayToday = todaySpecialEvents.some((event) => event.source === 'Kendi Doğum Günüm');
   const homeDateLabel = new Date().toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' });
   const heroOutfitSuggestion = weather
@@ -589,7 +596,9 @@ export function HomePage() {
             </div>
             <div className="home-hero-picks">
               <div className="home-hero-pick-card">
-                <span className="home-hero-pick-label"><ToolIcon name="movie" className="tool-icon" /> Bugunun Filmi</span>
+                <div className="home-hero-pick-head">
+                  <span className="home-hero-pick-label"><ToolIcon name="movie" className="tool-icon" /> Bugünün Filmi</span>
+                </div>
                 <div className="home-hero-pick-body">
                   {dailyMovieSuggestion?.coverUrl ? (
                     <img className="home-hero-pick-cover" src={dailyMovieSuggestion.coverUrl} alt={dailyMovieSuggestion.title} loading="lazy" />
@@ -597,24 +606,46 @@ export function HomePage() {
                     <div className="home-hero-pick-cover placeholder"><ToolIcon name="movie" className="tool-icon" /></div>
                   )}
                   <div className="home-hero-pick-copy">
-                    <strong>{dailyMovieSuggestion ? dailyMovieSuggestion.title : 'Izleyecegin film bulunmuyor'}</strong>
-                    <small>{dailyMovieSuggestion ? `${dailyMovieSuggestion.year || 'Yil belirtilmedi'} • ${dailyMovieSuggestion.genre || 'Tur belirtilmedi'}` : 'Sinema aracindaki Izleyecegim listesinden gunluk oneriler burada gorunur.'}</small>
+                    <strong>{dailyMovieSuggestion ? dailyMovieSuggestion.title : 'İzleyeceğin film bulunmuyor'}</strong>
+                    <small>{dailyMovieSuggestion ? `${dailyMovieSuggestion.year || 'Yıl belirtilmedi'} • ${dailyMovieSuggestion.genre || 'Tür belirtilmedi'}` : 'Sinema aracındaki İzleyeceğim listesinden günlük öneriler burada görünür.'}</small>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  className="home-hero-pick-refresh"
+                  onClick={() => setMovieRefreshKey((prev) => prev + 1)}
+                  disabled={movieCandidates.length < 2}
+                  aria-label="Bugünün filmini yeniden oluştur"
+                  title={movieCandidates.length < 2 ? 'Yeni öneri için en az iki film gerekli' : 'Bugünün filmini yeniden oluştur'}
+                >
+                  <ToolIcon name="refresh" className="tool-icon" />
+                </button>
               </div>
               <div className="home-hero-pick-card">
-                <span className="home-hero-pick-label"><ToolIcon name="books" className="tool-icon" /> Ayin Kitabi</span>
+                <div className="home-hero-pick-head">
+                  <span className="home-hero-pick-label"><ToolIcon name="books" className="tool-icon" /> Bugünün Kitabı</span>
+                </div>
                 <div className="home-hero-pick-body">
-                  {monthlyBookSuggestion?.coverUrl ? (
-                    <img className="home-hero-pick-cover" src={monthlyBookSuggestion.coverUrl} alt={monthlyBookSuggestion.title} loading="lazy" />
+                  {dailyBookSuggestion?.coverUrl ? (
+                    <img className="home-hero-pick-cover" src={dailyBookSuggestion.coverUrl} alt={dailyBookSuggestion.title} loading="lazy" />
                   ) : (
                     <div className="home-hero-pick-cover placeholder"><ToolIcon name="books" className="tool-icon" /></div>
                   )}
                   <div className="home-hero-pick-copy">
-                    <strong>{monthlyBookSuggestion ? monthlyBookSuggestion.title : 'Okuyacagin kitap bulunmuyor'}</strong>
-                    <small>{monthlyBookSuggestion ? `${monthlyBookSuggestion.author || 'Yazar belirtilmedi'} • ${monthlyBookSuggestion.category || 'Kategori belirtilmedi'}` : 'Kitaplik aracindaki Okuyacagim listesinden aylik oneriler burada gorunur.'}</small>
+                    <strong>{dailyBookSuggestion ? dailyBookSuggestion.title : 'Okuyacağın kitap bulunmuyor'}</strong>
+                    <small>{dailyBookSuggestion ? `${dailyBookSuggestion.author || 'Yazar belirtilmedi'} • ${dailyBookSuggestion.category || 'Kategori belirtilmedi'}` : 'Kitaplık aracındaki Okuyacağım listesinden günlük öneriler burada görünür.'}</small>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  className="home-hero-pick-refresh"
+                  onClick={() => setBookRefreshKey((prev) => prev + 1)}
+                  disabled={bookCandidates.length < 2}
+                  aria-label="Bugünün kitabını yeniden oluştur"
+                  title={bookCandidates.length < 2 ? 'Yeni öneri için en az iki kitap gerekli' : 'Bugünün kitabını yeniden oluştur'}
+                >
+                  <ToolIcon name="refresh" className="tool-icon" />
+                </button>
               </div>
             </div>
           </div>
