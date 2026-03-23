@@ -202,6 +202,13 @@ export interface CountdownItem {
   targetDate: string;
 }
 
+export type ReminderUnit = 'minute' | 'hour' | 'day';
+
+export interface EventReminder {
+  amount: number;
+  unit: ReminderUnit;
+}
+
 export type EventNotification =
   | {
     type: 'notification';
@@ -213,28 +220,47 @@ export type EventNotification =
     atTime: string;
   };
 
+export interface EventRecurrence {
+  label?: string;
+  rrule?: string;
+  exdates?: string[];
+  json?: {
+    freq: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
+    interval?: number;
+    byDay?: string[];
+    bySetPos?: number;
+    byMonth?: number;
+    byMonthDay?: number;
+    until?: string;
+    count?: number;
+  };
+  freq?: 'daily' | 'weekly' | 'monthly' | 'yearly';
+  interval?: number;
+  until?: string;
+  count?: number;
+  byWeekDays?: number[];
+  byDay?: string[];
+  bySetPos?: number;
+  byMonth?: number;
+  byMonthDay?: number;
+  exceptions?: string[];
+}
+
+export type CalendarCollectionId = 'personal' | 'family' | 'work' | 'health';
+
 export interface CustomEvent {
   id: string;
   date: string;
+  endDate?: string;
   title: string;
   description?: string;
   time?: string;
+  endTime?: string;
+  allDay?: boolean;
+  recurrence?: EventRecurrence;
+  reminders?: EventReminder[];
   notifications?: EventNotification[];
-  recurrence?: {
-    label: string;
-    rrule: string;
-    exdates?: string[];
-    json: {
-      freq: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
-      interval?: number;
-      byDay?: string[];
-      bySetPos?: number;
-      byMonth?: number;
-      byMonthDay?: number;
-      until?: string;
-      count?: number;
-    };
-  };
+  collectionId?: CalendarCollectionId;
   isImportant?: boolean;
 }
 
@@ -334,6 +360,10 @@ export interface UpcomingMonthlyEvent {
   endDate?: string;
   title: string;
   source: string;
+  collectionId?: CalendarCollectionId;
+  recurring?: boolean;
+  chipLabel?: string;
+  chipClassName?: string;
 }
 
 export interface CreditCardRates {

@@ -204,6 +204,43 @@
   margin-bottom: 10px;
 }
 
+.calendar-collection-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.calendar-collection-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid #2b2b2b;
+  background: #111;
+  color: #e6e6e6;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.calendar-collection-chip.active {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: #171717;
+}
+
+.calendar-collection-chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.calendar-collection-chip-dot.personal { background: #3B82F6; }
+.calendar-collection-chip-dot.family { background: #F97316; }
+.calendar-collection-chip-dot.work { background: #14B8A6; }
+.calendar-collection-chip-dot.health { background: #A855F7; }
+
 .selected-day-label {
   color: #9fb3d8;
   font-size: 13px;

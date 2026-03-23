@@ -22,7 +22,7 @@ import {
 } from '../app/shared';
 import type {
   ToolDefinition, IconName, TranslationDirection, LearnedWordItem, RecentSearchItem, ApiHistoryItem, AhmetMessage, ChatSession,
-  NoteItem, DeletedNoteItem, GoalItem, WeeklyChecklistItem, CountdownItem, CustomEvent, FixedAnnualEvent, CekilisPersistedState,
+  NoteItem, DeletedNoteItem, GoalItem, WeeklyChecklistItem, CountdownItem, CustomEvent, FixedAnnualEvent, CekilisPersistedState, CalendarCollectionId,
   CinemaDrawType, FilmLengthFilter, TtsPersistedSettings, CinemaItem, BookItem, BookCoverSuggestion, HomeWeather, HomeHourlyForecastItem,
   UpcomingMonthlyEvent, CreditCardRates, EventNotification
 } from '../app/shared';
@@ -129,6 +129,7 @@ const buildRRuleString = (json: {
 };
 
 const ALL_DAY_EVENT_LABEL = 'Tüm gün';
+const ALL_DAY_EVENT_LABELS = ['tüm gün', 'tum gün', 'all day'];
 
 const parseEventTimeRange = (value: string) => {
   const trimmed = value.trim();
@@ -142,24 +143,65 @@ const parseEventTimeRange = (value: string) => {
   return { start, end };
 };
 
-const getCustomEventTimeLabel = (time?: string) => {
-  if (!time) return 'Saat belirtilmedi';
-  if (time === ALL_DAY_EVENT_LABEL) return ALL_DAY_EVENT_LABEL;
-  return time;
+const isAllDayEventValue = (time?: string, allDay?: boolean) => {
+  if (allDay) return true;
+  if (!time) return false;
+  const normalized = time.trim().toLocaleLowerCase('tr-TR');
+  return ALL_DAY_EVENT_LABELS.includes(normalized);
 };
 
-const getCustomEventTimeSortKey = (time?: string) => {
-  if (!time) return '99:99';
-  if (time === ALL_DAY_EVENT_LABEL) return '00:00';
+const getCustomEventTimeLabel = (time?: string, endTime?: string, allDay?: boolean) => {
+  if (isAllDayEventValue(time, allDay)) return ALL_DAY_EVENT_LABEL;
+  if (!time) return 'Saat belirtilmedi';
   const parsed = parseEventTimeRange(time);
-  return parsed ? parsed.start : time;
+  if (parsed) return time;
+  if (isValidHourMinute(time)) return endTime && isValidHourMinute(endTime) ? `${time}-${endTime}` : time;
+  return 'Saat belirtilmedi';
+};
+
+const getCustomEventTimeSortKey = (time?: string, endTime?: string, allDay?: boolean) => {
+  if (isAllDayEventValue(time, allDay)) return '00:00';
+  if (!time) return '99:99';
+  const parsed = parseEventTimeRange(time);
+  if (parsed) return parsed.start;
+  if (isValidHourMinute(time)) return time;
+  return endTime && isValidHourMinute(endTime) ? endTime : '99:99';
+};
+
+const CALENDAR_COLLECTIONS: Array<{ id: CalendarCollectionId; label: string; chipClassName: string }> = [
+  { id: 'personal', label: 'Kişisel', chipClassName: 'chip chip-personal' },
+  { id: 'family', label: 'Aile', chipClassName: 'chip chip-family' },
+  { id: 'work', label: 'İş', chipClassName: 'chip chip-work' },
+  { id: 'health', label: 'Sağlık', chipClassName: 'chip chip-health' },
+];
+
+const isCalendarCollectionId = (value: unknown): value is CalendarCollectionId =>
+  CALENDAR_COLLECTIONS.some((collection) => collection.id === value);
+
+const getCalendarCollectionMeta = (collectionId?: CalendarCollectionId) =>
+  CALENDAR_COLLECTIONS.find((collection) => collection.id === collectionId) || CALENDAR_COLLECTIONS[0];
+
+const getCalendarCollectionLabel = (collectionId?: CalendarCollectionId) => getCalendarCollectionMeta(collectionId).label;
+const getCalendarCollectionChipClassName = (collectionId?: CalendarCollectionId) => getCalendarCollectionMeta(collectionId).chipClassName;
+const getCalendarChipClassNameByLabel = (label: string) =>
+  CALENDAR_COLLECTIONS.find((collection) => collection.label === label)?.chipClassName || getSourceChipClassName(label);
+
+const normalizeCustomEventForWeb = (event: CustomEvent): CustomEvent => {
+  const parsedRange = event.time ? parseEventTimeRange(event.time) : null;
+  const allDay = isAllDayEventValue(event.time, event.allDay);
+  return {
+    ...event,
+    allDay,
+    time: allDay ? ALL_DAY_EVENT_LABEL : (parsedRange?.start || event.time),
+    endTime: allDay ? undefined : (event.endTime || parsedRange?.end),
+  };
 };
 
 type NotificationCustomTimedUnit = 'minute' | 'hour' | 'day' | 'week';
 type NotificationCustomAllDayUnit = 'day' | 'week';
 
 const DEFAULT_TIMED_NOTIFICATION: Extract<EventNotification, { offsetMinutes: number }> = { type: 'notification', offsetMinutes: -10 };
-const DEFAULT_ALL_DAY_NOTIFICATION: Extract<EventNotification, { daysBefore: number; atTime: string }> = { type: 'notification', daysBefore: 0, atTime: '09:00' };
+const DEFAULT_ALL_DAY_NOTIFICATION: Extract<EventNotification, { daysBefore: number; atTime: string }> = { type: 'notification', daysBefore: 1, atTime: '17:00' };
 
 const isTimedNotification = (notification: EventNotification): notification is Extract<EventNotification, { offsetMinutes: number }> =>
   typeof (notification as { offsetMinutes?: number }).offsetMinutes === 'number';
@@ -228,9 +270,7 @@ const convertNotificationToAllDay = (notification: EventNotification): EventNoti
 
 const convertNotificationToTimed = (notification: EventNotification): EventNotification => {
   if (isTimedNotification(notification)) return notification;
-  if (notification.daysBefore >= 7) return { type: 'notification', offsetMinutes: -10080 };
-  if (notification.daysBefore >= 1) return { type: 'notification', offsetMinutes: -1440 };
-  return { type: 'notification', offsetMinutes: -60 };
+  return DEFAULT_TIMED_NOTIFICATION;
 };
 
 const getNotificationSummaryLabel = (notification: EventNotification) => {
@@ -296,10 +336,11 @@ const getEventNotificationLeadDays = (notification: EventNotification) =>
     : notification.daysBefore;
 
 const getEventNotificationStartTime = (event: CustomEvent) => {
-  if (!event.time || event.time === ALL_DAY_EVENT_LABEL) return null;
-  const parsedRange = parseEventTimeRange(event.time);
+  if (isAllDayEventValue(event.time, event.allDay)) return null;
+  if (event.time && isValidHourMinute(event.time)) return event.time;
+  const parsedRange = parseEventTimeRange(event.time || '');
   if (parsedRange) return parsedRange.start;
-  return isValidHourMinute(event.time) ? event.time : null;
+  return null;
 };
 
 const getEventNotificationTriggerDate = (event: CustomEvent, occurrenceDate: string, notification: EventNotification) => {
@@ -329,10 +370,10 @@ const buildEventNotificationInstanceId = (
 
 const buildEventNotificationBody = (event: CustomEvent, occurrenceDate: string) => {
   const dateLabel = formatDateTurkish(occurrenceDate);
-  if (!event.time || event.time === ALL_DAY_EVENT_LABEL) {
+  if (isAllDayEventValue(event.time, event.allDay)) {
     return `${dateLabel} • Tüm gün`;
   }
-  return `${dateLabel} • ${getCustomEventTimeLabel(event.time)}`;
+  return `${dateLabel} • ${getCustomEventTimeLabel(event.time, event.endTime, event.allDay)}`;
 };
 
 type VisibleCalendarEvent = CustomEvent & {
@@ -436,10 +477,11 @@ const formatUtcDateAsIso = (date: Date) =>
   `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
 
 const uniqSortedIsoDates = (dates: string[]) => Array.from(new Set(dates)).sort((a, b) => a.localeCompare(b));
+type EventRecurrenceJson = NonNullable<NonNullable<CustomEvent['recurrence']>['json']>;
 
 const buildRecurrenceSummaryFromJson = (
   isoDate: string,
-  json: NonNullable<CustomEvent['recurrence']>['json'],
+  json: EventRecurrenceJson,
   exdates?: string[]
 ): NonNullable<CustomEvent['recurrence']> => {
   const weekdayCode = getRRuleWeekdayCode(isoDate);
@@ -502,29 +544,30 @@ const buildRecurrenceSummaryFromJson = (
 const buildEventRRuleSet = (event: CustomEvent) => {
   const recurrence = event.recurrence;
   if (!recurrence?.json) return null;
+  const json = recurrence.json as EventRecurrenceJson;
   const options: Partial<RRuleOptions> = {
     dtstart: getUtcNoonDateFromIso(event.date),
-    interval: Math.max(1, recurrence.json.interval || 1),
+    interval: Math.max(1, json.interval || 1),
   };
 
-  if (recurrence.json.freq === 'DAILY') options.freq = RRule.DAILY;
-  if (recurrence.json.freq === 'WEEKLY') options.freq = RRule.WEEKLY;
-  if (recurrence.json.freq === 'MONTHLY') options.freq = RRule.MONTHLY;
-  if (recurrence.json.freq === 'YEARLY') options.freq = RRule.YEARLY;
+  if (json.freq === 'DAILY') options.freq = RRule.DAILY;
+  if (json.freq === 'WEEKLY') options.freq = RRule.WEEKLY;
+  if (json.freq === 'MONTHLY') options.freq = RRule.MONTHLY;
+  if (json.freq === 'YEARLY') options.freq = RRule.YEARLY;
 
-  if (recurrence.json.byDay?.length) {
-    options.byweekday = recurrence.json.byDay
+  if (json.byDay?.length) {
+    options.byweekday = json.byDay
       .map((code) => RRULE_WEEKDAY_MAP[code])
       .filter(Boolean);
   }
-  if (typeof recurrence.json.bySetPos === 'number') options.bysetpos = recurrence.json.bySetPos;
-  if (typeof recurrence.json.byMonth === 'number') options.bymonth = recurrence.json.byMonth;
-  if (typeof recurrence.json.byMonthDay === 'number') options.bymonthday = recurrence.json.byMonthDay;
-  if (recurrence.json.until) {
-    const untilIso = getRecurrenceUntilIsoDate(recurrence.json.until);
+  if (typeof json.bySetPos === 'number') options.bysetpos = json.bySetPos;
+  if (typeof json.byMonth === 'number') options.bymonth = json.byMonth;
+  if (typeof json.byMonthDay === 'number') options.bymonthday = json.byMonthDay;
+  if (json.until) {
+    const untilIso = getRecurrenceUntilIsoDate(json.until);
     if (untilIso) options.until = getUtcNoonDateFromIso(untilIso);
   }
-  if (typeof recurrence.json.count === 'number') options.count = recurrence.json.count;
+  if (typeof json.count === 'number') options.count = json.count;
 
   if (typeof options.freq !== 'number') return null;
 
@@ -559,7 +602,7 @@ const getFiniteRecurringOccurrenceDates = (event: CustomEvent) => {
 export function TakvimPage() {
   const { user } = useAuth();
   const calendarDraft = useMemo(
-    () => loadJson<Partial<{ eventTitle: string; eventDescription: string; eventTime: string; eventTimeMode: 'allDay' | 'range'; eventStartTime: string; eventEndTime: string; eventKind: 'normal' | 'fixed'; fixedType: 'birthday' | 'myBirthday' | 'other'; eventNotifications: EventNotification[] }>>(CALENDAR_DRAFT_KEY, {}),
+    () => loadJson<Partial<{ eventTitle: string; eventDescription: string; eventTime: string; eventTimeMode: 'allDay' | 'range'; eventStartTime: string; eventEndTime: string; eventKind: 'normal' | 'fixed'; fixedType: 'birthday' | 'myBirthday' | 'other'; eventNotifications: EventNotification[]; eventCollectionId: CalendarCollectionId }>>(CALENDAR_DRAFT_KEY, {}),
     []
   );
   const [selectedDate, setSelectedDate] = useState(getTodayDateKey());
@@ -575,6 +618,7 @@ export function TakvimPage() {
   const [eventStartTime, setEventStartTime] = useState(() => calendarDraft.eventStartTime || '09:00');
   const [eventEndTime, setEventEndTime] = useState(() => calendarDraft.eventEndTime || '10:00');
   const [eventNotifications, setEventNotifications] = useState<EventNotification[]>(() => calendarDraft.eventNotifications || []);
+  const [eventCollectionId, setEventCollectionId] = useState<CalendarCollectionId>(() => (isCalendarCollectionId(calendarDraft.eventCollectionId) ? calendarDraft.eventCollectionId : 'personal'));
   const [eventRecurrencePreset, setEventRecurrencePreset] = useState<RecurrencePreset>('none');
   const [customRecurrenceOpen, setCustomRecurrenceOpen] = useState(false);
   const [customRecurrenceInterval, setCustomRecurrenceInterval] = useState('1');
@@ -604,12 +648,12 @@ export function TakvimPage() {
   const [notificationCustomTimedUnit, setNotificationCustomTimedUnit] = useState<NotificationCustomTimedUnit>('minute');
   const [notificationCustomAllDayAmount, setNotificationCustomAllDayAmount] = useState('1');
   const [notificationCustomAllDayUnit, setNotificationCustomAllDayUnit] = useState<NotificationCustomAllDayUnit>('day');
-  const [notificationCustomAllDayTime, setNotificationCustomAllDayTime] = useState('09:00');
+  const [notificationCustomAllDayTime, setNotificationCustomAllDayTime] = useState('17:00');
   const [calendarAction, setCalendarAction] = useState<'event' | null>(null);
   const [panelEditingId, setPanelEditingId] = useState('');
   const [panelEditingKind, setPanelEditingKind] = useState<'normal' | 'fixed' | null>(null);
   const [showDatesList, setShowDatesList] = useState(false);
-  const [customEvents, setCustomEvents] = useState<CustomEvent[]>(() => loadJson<CustomEvent[]>(CUSTOM_EVENTS_KEY, []));
+  const [customEvents, setCustomEvents] = useState<CustomEvent[]>(() => loadJson<CustomEvent[]>(CUSTOM_EVENTS_KEY, []).map(normalizeCustomEventForWeb));
   const [fixedAnnualEvents, setFixedAnnualEvents] = useState<FixedAnnualEvent[]>(() => loadJson<FixedAnnualEvent[]>(FIXED_ANNUAL_EVENTS_KEY, []));
   const [googleEvents, setGoogleEvents] = useState<Array<{ id: string; date: string; title: string }>>([]);
   const [visibleCustomEventsByDate, setVisibleCustomEventsByDate] = useState<Map<string, VisibleCalendarEvent[]>>(new Map());
@@ -627,8 +671,8 @@ export function TakvimPage() {
   useEffect(() => saveJson(CUSTOM_EVENTS_KEY, customEvents), [customEvents]);
   useEffect(() => saveJson(FIXED_ANNUAL_EVENTS_KEY, fixedAnnualEvents), [fixedAnnualEvents]);
   useEffect(() => {
-    saveJson(CALENDAR_DRAFT_KEY, { eventTitle, eventDescription, eventTime, eventTimeMode, eventStartTime, eventEndTime, eventKind, fixedType, eventNotifications });
-  }, [eventDescription, eventEndTime, eventKind, eventNotifications, eventStartTime, eventTime, eventTimeMode, eventTitle, fixedType]);
+    saveJson(CALENDAR_DRAFT_KEY, { eventTitle, eventDescription, eventTime, eventTimeMode, eventStartTime, eventEndTime, eventKind, fixedType, eventNotifications, eventCollectionId });
+  }, [eventCollectionId, eventDescription, eventEndTime, eventKind, eventNotifications, eventStartTime, eventTime, eventTimeMode, eventTitle, fixedType]);
   useEffect(() => {
     setEventDateInput(formatCalendarDateInput(selectedDate));
   }, [selectedDate]);
@@ -637,7 +681,11 @@ export function TakvimPage() {
   }, [eventEndTime, eventStartTime, eventTimeMode]);
   useEffect(() => {
     if (previousEventTimeModeRef.current === eventTimeMode) return;
-    setEventNotifications((prev) => prev.map((notification) => (eventTimeMode === 'allDay' ? convertNotificationToAllDay(notification) : convertNotificationToTimed(notification))));
+    setEventNotifications((prev) => (
+      prev.length
+        ? prev.map((notification) => (eventTimeMode === 'allDay' ? convertNotificationToAllDay(notification) : convertNotificationToTimed(notification)))
+        : [eventTimeMode === 'allDay' ? DEFAULT_ALL_DAY_NOTIFICATION : DEFAULT_TIMED_NOTIFICATION]
+    ));
     previousEventTimeModeRef.current = eventTimeMode;
   }, [eventTimeMode]);
   useEffect(() => {
@@ -1008,7 +1056,8 @@ export function TakvimPage() {
     resetCustomRecurrenceState(isoDate);
     setEventTitle('');
     setEventDescription('');
-    setEventNotifications([]);
+    setEventNotifications([DEFAULT_ALL_DAY_NOTIFICATION]);
+    setEventCollectionId('personal');
     setFixedType('other');
     setCalendarAction('event');
   };
@@ -1167,7 +1216,19 @@ export function TakvimPage() {
     const validRange = eventTimeMode === 'range' ? parseEventTimeRange(timeValue) : null;
     if (eventTimeMode === 'range' && !validRange) return false;
     await persistCustomEvents((prev) => [
-      { id: `event-${Date.now()}`, date: parsedEventDate, title, description: description || undefined, time: timeValue, notifications: eventNotifications, recurrence: activeRecurrence || undefined, isImportant: false },
+      {
+        id: `event-${Date.now()}`,
+        date: parsedEventDate,
+        title,
+        description: description || undefined,
+        time: timeValue,
+        endTime: eventTimeMode === 'allDay' ? undefined : eventEndTime,
+        allDay: eventTimeMode === 'allDay',
+        collectionId: eventCollectionId,
+        notifications: eventNotifications,
+        recurrence: activeRecurrence || undefined,
+        isImportant: false,
+      },
       ...prev,
     ]);
     syncSelectedDate(parsedEventDate);
@@ -1176,7 +1237,7 @@ export function TakvimPage() {
     setEventTimeMode('allDay');
     setEventStartTime('09:00');
     setEventEndTime('10:00');
-    setEventNotifications([]);
+    setEventNotifications([DEFAULT_ALL_DAY_NOTIFICATION]);
     setEventRecurrencePreset('none');
     resetCustomRecurrenceState(parsedEventDate);
     return true;
@@ -1226,6 +1287,9 @@ export function TakvimPage() {
             title,
             description: description || undefined,
             time: timeValue,
+            endTime: eventTimeMode === 'allDay' ? undefined : eventEndTime,
+            allDay: eventTimeMode === 'allDay',
+            collectionId: eventCollectionId,
             notifications: eventNotifications,
             recurrence: activeRecurrence
               ? { ...activeRecurrence, exdates: existingRecurrenceExdates.length ? existingRecurrenceExdates : undefined }
@@ -1265,15 +1329,16 @@ export function TakvimPage() {
     setEventDescription(event.description || '');
     setEventTime(event.time || '');
     setEventNotifications(event.notifications || []);
-    if (!event.time || event.time === ALL_DAY_EVENT_LABEL) {
+    setEventCollectionId(isCalendarCollectionId(event.collectionId) ? event.collectionId : 'personal');
+    if (isAllDayEventValue(event.time, event.allDay)) {
       setEventTimeMode('allDay');
       setEventStartTime('09:00');
       setEventEndTime('10:00');
     } else {
       const parsedRange = parseEventTimeRange(event.time || '');
       setEventTimeMode('range');
-      setEventStartTime(parsedRange?.start || '09:00');
-      setEventEndTime(parsedRange?.end || parsedRange?.start || '10:00');
+      setEventStartTime(parsedRange?.start || (isValidHourMinute(event.time || '') ? event.time! : '09:00'));
+      setEventEndTime(event.endTime || parsedRange?.end || parsedRange?.start || '10:00');
     }
     setFixedType('other');
     applyRecurrenceFormFromEvent(event);
@@ -1292,6 +1357,7 @@ export function TakvimPage() {
     setEventDescription(event.description || '');
     setEventTime('');
     setEventNotifications([]);
+    setEventCollectionId('personal');
     setFixedType(event.type || 'other');
     setEventRecurrencePreset('none');
     resetCustomRecurrenceState(fixedDate);
@@ -1326,7 +1392,7 @@ export function TakvimPage() {
 
   const buildRecurrenceWithExdates = (
     startDate: string,
-    recurrenceJson: NonNullable<CustomEvent['recurrence']>['json'],
+    recurrenceJson: EventRecurrenceJson,
     exdates: string[]
   ) => buildRecurrenceSummaryFromJson(startDate, recurrenceJson, exdates);
 
@@ -1371,13 +1437,13 @@ export function TakvimPage() {
         customEvents,
         updater
       );
-      setCustomEvents(nextEvents);
+      setCustomEvents(nextEvents.map(normalizeCustomEventForWeb));
       return nextEvents;
     }
 
     let nextEvents: CustomEvent[] = [];
     setCustomEvents((prev) => {
-      nextEvents = updater(prev);
+      nextEvents = updater(prev).map(normalizeCustomEventForWeb);
       return nextEvents;
     });
     return nextEvents;
@@ -1466,6 +1532,7 @@ export function TakvimPage() {
       closeSeriesActionDialog();
       return;
     }
+    const sourceRecurrenceJson = sourceEvent.recurrence.json as EventRecurrenceJson;
 
     const { mode, occurrenceDate } = seriesActionState;
 
@@ -1483,7 +1550,7 @@ export function TakvimPage() {
           detachedEvent,
           ...prev.map((event) => (
             event.id === sourceEvent.id
-              ? { ...event, recurrence: buildRecurrenceWithExdates(event.date, event.recurrence?.json || sourceEvent.recurrence!.json, nextExdates) }
+              ? { ...event, recurrence: buildRecurrenceWithExdates(event.date, (event.recurrence?.json as EventRecurrenceJson) || sourceRecurrenceJson, nextExdates) }
               : event
           )),
         ]);
@@ -1534,7 +1601,7 @@ export function TakvimPage() {
       const nextExdates = uniqSortedIsoDates([...(sourceEvent.recurrence.exdates || []), occurrenceDate]);
       await persistCustomEvents((prev) => prev.map((event) => (
         event.id === sourceEvent.id
-          ? { ...event, recurrence: buildRecurrenceWithExdates(event.date, event.recurrence?.json || sourceEvent.recurrence!.json, nextExdates) }
+          ? { ...event, recurrence: buildRecurrenceWithExdates(event.date, (event.recurrence?.json as EventRecurrenceJson) || sourceRecurrenceJson, nextExdates) }
           : event
       )));
       closeSeriesActionDialog();
@@ -1648,7 +1715,7 @@ export function TakvimPage() {
 
     nextMap.forEach((events, date) => {
       const sorted = [...events].sort((a, b) => {
-        const timeOrder = getCustomEventTimeSortKey(a.time).localeCompare(getCustomEventTimeSortKey(b.time), 'tr');
+        const timeOrder = getCustomEventTimeSortKey(a.time, a.endTime, a.allDay).localeCompare(getCustomEventTimeSortKey(b.time, b.endTime, b.allDay), 'tr');
         if (timeOrder !== 0) return timeOrder;
         return a.title.localeCompare(b.title, 'tr');
       });
@@ -1683,7 +1750,7 @@ export function TakvimPage() {
     visibleCustomEventsByDate.forEach((events, date) => {
       if (!monthDays.some((cell) => cell.date === date)) return;
       events.forEach((event) => {
-        map.set(date, [...(map.get(date) || []), { title: event.title, source: 'Normal' }]);
+        map.set(date, [...(map.get(date) || []), { title: event.title, source: getCalendarCollectionLabel(event.collectionId) }]);
       });
     });
     googleEvents.forEach((event) => {
@@ -1734,12 +1801,12 @@ export function TakvimPage() {
           description: event.description,
           dateValue: nextOccurrence,
           dateLabel: formatDateTurkish(nextOccurrence),
-          secondaryLabel: `Sıradaki: ${formatDateTurkish(nextOccurrence)} ${weekdayLabel}`,
-          chipLabel: 'Kişisel',
-          chipClassName: getSourceChipClassName('Kişisel'),
-          recurring: true,
-          recurrenceLabel: event.recurrence.label,
-          eventId: event.id,
+        secondaryLabel: `Sıradaki: ${formatDateTurkish(nextOccurrence)} ${weekdayLabel}`,
+        chipLabel: getCalendarCollectionLabel(event.collectionId),
+        chipClassName: getCalendarCollectionChipClassName(event.collectionId),
+        recurring: true,
+        recurrenceLabel: event.recurrence.label,
+        eventId: event.id,
           occurrenceDate: nextOccurrence,
         });
         return;
@@ -1754,9 +1821,9 @@ export function TakvimPage() {
         description: event.description,
         dateValue: event.date,
         dateLabel: formatDateTurkish(event.date),
-        secondaryLabel: getCustomEventTimeLabel(event.time),
-        chipLabel: 'Kişisel',
-        chipClassName: getSourceChipClassName('Kişisel'),
+        secondaryLabel: getCustomEventTimeLabel(event.time, event.endTime, event.allDay),
+        chipLabel: getCalendarCollectionLabel(event.collectionId),
+        chipClassName: getCalendarCollectionChipClassName(event.collectionId),
         recurring: false,
         eventId: event.id,
         occurrenceDate: event.date,
@@ -1891,7 +1958,7 @@ export function TakvimPage() {
                 {events.slice(0, 2).map((event, index) => (
                   <small key={`${cell.date}-${event.title}-${index}`} className="calendar-event-line">
                     <span className="calendar-event-title">{event.title}</span>
-                    <span className={`${getSourceChipClassName(event.source)} calendar-event-chip`}>{event.source}</span>
+                    <span className={`${getCalendarChipClassNameByLabel(event.source)} calendar-event-chip`}>{event.source}</span>
                   </small>
                 ))}
                 {events.length > 2 ? <small>+{events.length - 2} etkinlik</small> : null}
@@ -1924,63 +1991,6 @@ export function TakvimPage() {
             </div>
             <div className="calendar-event-panel-body">
               <div className="selected-day-label">Seçili Gün: {formatDateTurkish(selectedDate)}</div>
-              {eventKind === 'normal' ? (
-                <div className="calendar-notification-shell">
-                  <div className="row between wrap">
-                    <strong>Bildirimler</strong>
-                    <button className="secondary-btn" type="button" onClick={addNotificationRow}>Bildirim ekle</button>
-                  </div>
-                  <div className="calendar-time-help">
-                    {browserNotificationPermission === 'granted'
-                      ? 'Tarayıcı bildirimleri açık. Uygulama açıkken hatırlatmalar çalışır.'
-                      : browserNotificationPermission === 'unsupported'
-                        ? 'Bu tarayıcı bildirim API desteği sunmuyor.'
-                        : browserNotificationPermission === 'denied'
-                          ? 'Tarayıcı bildirim izni kapalı. Hatırlatmalar için izni yeniden açman gerekir.'
-                          : 'Hatırlatmaların görünmesi için tarayıcı bildirim iznini aç.'}
-                  </div>
-                  {browserNotificationPermission === 'default' ? (
-                    <div className="row wrap">
-                      <button className="secondary-btn" type="button" onClick={() => { void requestBrowserNotificationPermission(); }}>
-                        Bildirim izni ver
-                      </button>
-                    </div>
-                  ) : null}
-                  {eventNotifications.length === 0 ? <div className="calendar-time-help">Henüz bildirim eklenmedi.</div> : null}
-                  {eventNotifications.map((notification, index) => (
-                    <div key={`notification-${index}`} className="calendar-notification-row">
-                      <select
-                        className="text-input slim"
-                        value={eventTimeMode === 'allDay' ? getAllDayNotificationPresetValue(notification) : getTimedNotificationPresetValue(notification)}
-                        onChange={(event) => updateNotificationPreset(index, event.target.value)}
-                      >
-                        {eventTimeMode === 'allDay' ? (
-                          <>
-                            <option value="same-day-09">Aynı gün saat 09:00</option>
-                            <option value="1-day-17">1 gün önce saat 17:00</option>
-                            <option value="1-day-09">1 gün önce saat 09:00</option>
-                            <option value="1-week-09">1 hafta önce saat 09:00</option>
-                            <option value="custom">Özel...</option>
-                          </>
-                        ) : (
-                          <>
-                            <option value="at-start">Etkinlik başladığında</option>
-                            <option value="5m">5 dakika önce</option>
-                            <option value="10m">10 dakika önce</option>
-                            <option value="15m">15 dakika önce</option>
-                            <option value="30m">30 dakika önce</option>
-                            <option value="1h">1 saat önce</option>
-                            <option value="1d">1 gün önce</option>
-                            <option value="custom">Özel...</option>
-                          </>
-                        )}
-                      </select>
-                      <div className="calendar-notification-summary">{getNotificationSummaryLabel(notification)}</div>
-                      <button className="danger-btn" type="button" onClick={() => removeNotificationRow(index)}>X</button>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
               <div className="row wrap">
                 <div className="countdown-picker-group calendar-picker-group">
                   <input
@@ -2026,6 +2036,21 @@ export function TakvimPage() {
                 onChange={(event) => setEventDescription(event.target.value)}
                 placeholder="Açıklama (opsiyonel)"
               />
+              {eventKind === 'normal' ? (
+                <div className="calendar-collection-row">
+                  {CALENDAR_COLLECTIONS.map((collection) => (
+                    <button
+                      key={collection.id}
+                      className={`calendar-collection-chip ${eventCollectionId === collection.id ? 'active' : ''}`}
+                      type="button"
+                      onClick={() => setEventCollectionId(collection.id)}
+                    >
+                      <span className={`calendar-collection-chip-dot ${collection.id}`} />
+                      <span>{collection.label}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               {eventKind === 'normal' ? (
                 <div className="calendar-recurrence-shell">
                   <select
@@ -2098,6 +2123,63 @@ export function TakvimPage() {
                   </div>
                   <div className="calendar-time-help">{eventTimeMode === 'allDay' ? 'Etkinlik tüm gün sürecek şekilde kaydedilir.' : '24 saatlik aralık kullan. Örn: 09:15 - 11:30'}</div>
                 </>
+              ) : null}
+              {eventKind === 'normal' ? (
+                <div className="calendar-notification-shell">
+                  <div className="row between wrap">
+                    <strong>Bildirimler</strong>
+                    <button className="secondary-btn" type="button" onClick={addNotificationRow}>Bildirim ekle</button>
+                  </div>
+                  <div className="calendar-time-help">
+                    {browserNotificationPermission === 'granted'
+                      ? 'Tarayıcı bildirimleri açık. Uygulama açıkken hatırlatmalar çalışır.'
+                      : browserNotificationPermission === 'unsupported'
+                        ? 'Bu tarayıcı bildirim API desteği sunmuyor.'
+                        : browserNotificationPermission === 'denied'
+                          ? 'Tarayıcı bildirim izni kapalı. Hatırlatmalar için izni yeniden açman gerekir.'
+                          : 'Hatırlatmaların görünmesi için tarayıcı bildirim iznini aç.'}
+                  </div>
+                  {browserNotificationPermission === 'default' ? (
+                    <div className="row wrap">
+                      <button className="secondary-btn" type="button" onClick={() => { void requestBrowserNotificationPermission(); }}>
+                        Bildirim izni ver
+                      </button>
+                    </div>
+                  ) : null}
+                  {eventNotifications.length === 0 ? <div className="calendar-time-help">Henüz bildirim eklenmedi.</div> : null}
+                  {eventNotifications.map((notification, index) => (
+                    <div key={`notification-${index}`} className="calendar-notification-row">
+                      <select
+                        className="text-input slim"
+                        value={eventTimeMode === 'allDay' ? getAllDayNotificationPresetValue(notification) : getTimedNotificationPresetValue(notification)}
+                        onChange={(event) => updateNotificationPreset(index, event.target.value)}
+                      >
+                        {eventTimeMode === 'allDay' ? (
+                          <>
+                            <option value="same-day-09">Aynı gün saat 09:00</option>
+                            <option value="1-day-17">1 gün önce saat 17:00</option>
+                            <option value="1-day-09">1 gün önce saat 09:00</option>
+                            <option value="1-week-09">1 hafta önce saat 09:00</option>
+                            <option value="custom">Özel...</option>
+                          </>
+                        ) : (
+                          <>
+                            <option value="at-start">Etkinlik başladığında</option>
+                            <option value="5m">5 dakika önce</option>
+                            <option value="10m">10 dakika önce</option>
+                            <option value="15m">15 dakika önce</option>
+                            <option value="30m">30 dakika önce</option>
+                            <option value="1h">1 saat önce</option>
+                            <option value="1d">1 gün önce</option>
+                            <option value="custom">Özel...</option>
+                          </>
+                        )}
+                      </select>
+                      <div className="calendar-notification-summary">{getNotificationSummaryLabel(notification)}</div>
+                      <button className="danger-btn" type="button" onClick={() => removeNotificationRow(index)}>X</button>
+                    </div>
+                  ))}
+                </div>
               ) : null}
             </div>
             <div className="row wrap calendar-event-panel-footer">
@@ -2363,7 +2445,7 @@ export function TakvimPage() {
                 </div>
                 <label className="calendar-date-picker-field">
                   <span>Saat</span>
-                  <input className="text-input slim" type="text" inputMode="numeric" maxLength={5} value={notificationCustomAllDayTime} onChange={(event) => setNotificationCustomAllDayTime(formatHourMinuteInput(event.target.value))} placeholder="09:00" />
+                  <input className="text-input slim" type="text" inputMode="numeric" maxLength={5} value={notificationCustomAllDayTime} onChange={(event) => setNotificationCustomAllDayTime(formatHourMinuteInput(event.target.value))} placeholder="17:00" />
                 </label>
                 <div className="calendar-recurrence-preview">
                   <strong>Bildirim Özeti</strong>
@@ -2467,11 +2549,11 @@ export function TakvimPage() {
                 <div>
                   <strong>{event.title}</strong>
                   {event.description ? <div className="muted">{event.description}</div> : null}
-                  <div className="muted">{getCustomEventTimeLabel(event.time)}</div>
+                  <div className="muted">{getCustomEventTimeLabel(event.time, event.endTime, event.allDay)}</div>
                   {event.recurrence ? <div className="muted">{event.recurrence.label}</div> : null}
                 </div>
                 <div className="row wrap">
-                  <span className={getSourceChipClassName('Normal')}>Normal Etkinlik</span>
+                  <span className={getCalendarCollectionChipClassName(event.collectionId)}>{getCalendarCollectionLabel(event.collectionId)}</span>
                   {event.recurrence ? <span className="calendar-recurring-badge">Yinelenen</span> : null}
                   <button
                     className="secondary-btn"

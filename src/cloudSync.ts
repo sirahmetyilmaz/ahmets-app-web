@@ -35,6 +35,7 @@ const CLOUD_SYNC_DESCRIPTORS: CloudSyncDescriptor[] = [
   { key: '@TakvimScreen:fixedAnnualEvents', collectionId: 'calendar', docId: 'fixedAnnualEvents' },
   { key: '@TakvimScreen:draft', collectionId: 'calendar', docId: 'draft' },
   { key: '@Settings:birthday', collectionId: 'settings', docId: 'birthday' },
+  { key: '@Settings:language', collectionId: 'settings', docId: 'language' },
   { key: '@CeviriScreen:learnedWords', collectionId: 'translation', docId: 'learnedWords' },
   { key: '@CeviriScreen:recentSearches', collectionId: 'translation', docId: 'recentSearches' },
   { key: '@AhmetGPT:chats', collectionId: 'chat', docId: 'sessions' },

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { RRule, RRuleSet, type Options as RRuleOptions, type Weekday as RRuleWeekday } from 'rrule';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { collapseBuiltInSpecialDaysForList, resolveBuiltInSpecialDaysForYears } from '../builtInSpecialDays';
@@ -22,7 +23,7 @@ import type {
   ToolDefinition, IconName, TranslationDirection, LearnedWordItem, RecentSearchItem, ApiHistoryItem, AhmetMessage, ChatSession,
   NoteItem, DeletedNoteItem, GoalItem, WeeklyChecklistItem, CountdownItem, CustomEvent, FixedAnnualEvent, CekilisPersistedState,
   CinemaDrawType, FilmLengthFilter, TtsPersistedSettings, CinemaItem, BookItem, BookCoverSuggestion, HomeWeather, HomeHourlyForecastItem,
-  UpcomingMonthlyEvent, CreditCardRates
+  UpcomingMonthlyEvent, CreditCardRates, CalendarCollectionId
 } from '../app/shared';
 
 const parseCountdownDateTimeInput = (value: string) => {
@@ -53,6 +54,98 @@ const getWeekdayLabelFromParts = (year: string, month: string, day: string) => {
   const parsed = new Date(`${year}-${month}-${day}T00:00:00`);
   if (Number.isNaN(parsed.getTime())) return '';
   return parsed.toLocaleDateString('tr-TR', { weekday: 'long' });
+};
+
+const HOME_ALL_DAY_EVENT_LABELS = ['tüm gün', 'tum gün', 'all day'];
+
+const HOME_COLLECTION_META: Record<CalendarCollectionId, { label: string; chipClassName: string }> = {
+  personal: { label: 'Kişisel', chipClassName: 'chip chip-personal' },
+  family: { label: 'Aile', chipClassName: 'chip chip-family' },
+  work: { label: 'İş', chipClassName: 'chip chip-work' },
+  health: { label: 'Sağlık', chipClassName: 'chip chip-health' },
+};
+
+const isHomeCalendarCollectionId = (value: unknown): value is CalendarCollectionId =>
+  value === 'personal' || value === 'family' || value === 'work' || value === 'health';
+
+const getHomeCalendarCollectionMeta = (collectionId?: CalendarCollectionId) =>
+  HOME_COLLECTION_META[isHomeCalendarCollectionId(collectionId) ? collectionId : 'personal'];
+
+const HOME_RRULE_WEEKDAY_MAP: Record<string, RRuleWeekday> = {
+  MO: RRule.MO,
+  TU: RRule.TU,
+  WE: RRule.WE,
+  TH: RRule.TH,
+  FR: RRule.FR,
+  SA: RRule.SA,
+  SU: RRule.SU,
+};
+
+const getUtcNoonDateFromIso = (isoDate: string) => {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  return new Date(Date.UTC(year, (month || 1) - 1, day || 1, 12, 0, 0));
+};
+
+const formatUtcDateAsIso = (date: Date) =>
+  `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+
+type HomeEventRecurrenceJson = NonNullable<NonNullable<CustomEvent['recurrence']>['json']>;
+
+const getRecurrenceUntilIsoDate = (until?: string) => {
+  if (!until || until.length < 8) return null;
+  return `${until.slice(0, 4)}-${until.slice(4, 6)}-${until.slice(6, 8)}`;
+};
+
+const buildHomeEventRRuleSet = (event: CustomEvent) => {
+  const recurrence = event.recurrence;
+  if (!recurrence?.json) return null;
+  const json = recurrence.json as HomeEventRecurrenceJson;
+  const options: Partial<RRuleOptions> = {
+    dtstart: getUtcNoonDateFromIso(event.date),
+    interval: Math.max(1, json.interval || 1),
+  };
+
+  if (json.freq === 'DAILY') options.freq = RRule.DAILY;
+  if (json.freq === 'WEEKLY') options.freq = RRule.WEEKLY;
+  if (json.freq === 'MONTHLY') options.freq = RRule.MONTHLY;
+  if (json.freq === 'YEARLY') options.freq = RRule.YEARLY;
+  if (json.byDay?.length) {
+    options.byweekday = json.byDay.map((code) => HOME_RRULE_WEEKDAY_MAP[code]).filter(Boolean);
+  }
+  if (typeof json.bySetPos === 'number') options.bysetpos = json.bySetPos;
+  if (typeof json.byMonth === 'number') options.bymonth = json.byMonth;
+  if (typeof json.byMonthDay === 'number') options.bymonthday = json.byMonthDay;
+  if (json.until) {
+    const untilIso = getRecurrenceUntilIsoDate(json.until);
+    if (untilIso) options.until = getUtcNoonDateFromIso(untilIso);
+  }
+  if (typeof json.count === 'number') options.count = json.count;
+  if (typeof options.freq !== 'number') return null;
+
+  const set = new RRuleSet();
+  set.rrule(new RRule(options as RRuleOptions));
+  recurrence.exdates?.forEach((isoDate) => set.exdate(getUtcNoonDateFromIso(isoDate)));
+  return set;
+};
+
+const getNextHomeRecurringOccurrenceDate = (event: CustomEvent, fromIso: string) => {
+  const set = buildHomeEventRRuleSet(event);
+  if (!set) return null;
+  const next = set.after(getUtcNoonDateFromIso(fromIso), true);
+  return next ? formatUtcDateAsIso(next) : null;
+};
+
+const formatHomeCustomEventTime = (event: CustomEvent) => {
+  if (event.allDay) return 'Tüm gün';
+  if (event.time) {
+    const normalized = event.time.trim().toLocaleLowerCase('tr-TR');
+    if (HOME_ALL_DAY_EVENT_LABELS.includes(normalized)) return 'Tüm gün';
+    if (isValidHourMinute(event.time)) {
+      return event.endTime && isValidHourMinute(event.endTime) ? `${event.time}-${event.endTime}` : event.time;
+    }
+    if (/^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/.test(event.time)) return event.time;
+  }
+  return 'Saat belirtilmedi';
 };
 
 export function HomePage() {
@@ -431,6 +524,8 @@ export function HomePage() {
       date: `${currentYear}-${event.month.padStart(2, '0')}-${event.day.padStart(2, '0')}`,
       title: getFixedEventDisplayTitle(event.title, event.type),
       source: getFixedEventTypeLabel(event.type),
+      chipLabel: getFixedEventTypeLabel(event.type),
+      chipClassName: getSourceChipClassName(getFixedEventTypeLabel(event.type)),
     }));
     const builtInMapped = collapseBuiltInSpecialDaysForList(resolveBuiltInSpecialDaysForYears([currentYear, currentYear + 1]))
       .filter((event) => event.date <= after30 && (event.endDate || event.date) >= todayMin)
@@ -440,21 +535,36 @@ export function HomePage() {
         endDate: event.endDate,
         title: event.title,
         source: event.source,
+        chipLabel: event.source,
+        chipClassName: getSourceChipClassName(event.source),
       }));
-    const customMapped = customEvents.map((event) => ({
-      id: event.id,
-      date: event.date,
-      title: event.title,
-      source: 'Normal',
-    }));
+    const customMapped = customEvents.flatMap((event) => {
+      const occurrenceDate = event.recurrence?.json
+        ? getNextHomeRecurringOccurrenceDate(event, todayMin)
+        : event.date;
+      if (!occurrenceDate) return [];
+      const collectionMeta = getHomeCalendarCollectionMeta(event.collectionId);
+      return [{
+        id: event.id,
+        date: occurrenceDate,
+        title: event.title,
+        source: 'Normal',
+        collectionId: isHomeCalendarCollectionId(event.collectionId) ? event.collectionId : 'personal',
+        recurring: Boolean(event.recurrence?.json),
+        chipLabel: collectionMeta.label,
+        chipClassName: collectionMeta.chipClassName,
+      } satisfies UpcomingMonthlyEvent];
+    });
     const googleMapped = googleEvents.map((event) => ({
       id: event.id,
       date: event.date,
       title: event.title,
       source: 'Google' as const,
+      chipLabel: 'Google',
+      chipClassName: getSourceChipClassName('Google'),
     }));
     return [...customMapped, ...fixedMapped, ...builtInMapped, ...googleMapped]
-      .filter((event) => event.date > todayMin && event.date <= after30)
+      .filter((event) => event.date >= todayMin && event.date <= after30)
       .sort((a, b) => a.date.localeCompare(b.date))
       .slice(0, 20) as UpcomingMonthlyEvent[];
   }, [googleEvents, todayMin, after30]);
@@ -466,7 +576,7 @@ export function HomePage() {
         id: `normal-${event.id}`,
         date: event.date,
         title: event.title,
-        time: event.time || '',
+        time: formatHomeCustomEventTime(event),
         source: 'Normal',
         celebrationText: '',
       }));
@@ -729,7 +839,10 @@ export function HomePage() {
               <span className="home-spotlight-label">Sıradaki kişisel etkinlik</span>
               <div className="home-spotlight-main">
                 <strong>{nextPersonalEvent ? nextPersonalEvent.title : 'Yaklaşan kişisel etkinlik yok'}</strong>
-                {nextPersonalEvent ? <span className={`${getSourceChipClassName(nextPersonalEvent.source)} home-spotlight-chip`}>{getSourceChipLabel(nextPersonalEvent.source)}</span> : null}
+                <div className="row wrap">
+                  {nextPersonalEvent ? <span className={`${nextPersonalEvent.chipClassName || getSourceChipClassName(nextPersonalEvent.source)} home-spotlight-chip`}>{nextPersonalEvent.chipLabel || getSourceChipLabel(nextPersonalEvent.source)}</span> : null}
+                  {nextPersonalEvent?.recurring ? <span className="calendar-recurring-badge">Yinelenen</span> : null}
+                </div>
               </div>
               <small>{nextPersonalEvent ? formatDateRangeTurkish(nextPersonalEvent.date, nextPersonalEvent.endDate) : 'Kendi eklediğiniz normal etkinlikler burada görünür.'}</small>
             </div>
@@ -789,7 +902,10 @@ export function HomePage() {
                 <div className="muted">{event.title}</div>
                 </div>
               </div>
-              <span className={getSourceChipClassName(event.source)}>{getSourceChipLabel(event.source)}</span>
+              <div className="row wrap">
+                {event.chipLabel && event.chipClassName ? <span className={event.chipClassName}>{event.chipLabel}</span> : <span className={getSourceChipClassName(event.source)}>{getSourceChipLabel(event.source)}</span>}
+                {event.recurring ? <span className="calendar-recurring-badge">Yinelenen</span> : null}
+              </div>
             </div>
           ))}
         </div>

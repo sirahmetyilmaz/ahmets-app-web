@@ -10,6 +10,7 @@ export const SYNC_STORAGE_KEYS = [
   '@TakvimScreen:fixedAnnualEvents',
   '@TakvimScreen:draft',
   '@Settings:birthday',
+  '@Settings:language',
   '@CeviriScreen:learnedWords',
   '@CeviriScreen:recentSearches',
   '@AhmetGPT:chats',
