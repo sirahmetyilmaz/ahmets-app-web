@@ -3,6 +3,8 @@ import {
   doc,
   getDoc,
   getDocs,
+  orderBy,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
@@ -26,6 +28,9 @@ const CLOUD_SYNC_DESCRIPTORS: CloudSyncDescriptor[] = [
   { key: '@HomeScreen:weeklyChecklist', collectionId: 'home', docId: 'weeklyChecklist' },
   { key: '@HomeScreen:countdownsArray', collectionId: 'home', docId: 'countdowns' },
   { key: '@HomeScreen:draft', collectionId: 'home', docId: 'draft' },
+  { key: '@HomeScreen:weatherCity', collectionId: 'home', docId: 'weatherCity' },
+  { key: '@HomeScreen:weatherDistrict', collectionId: 'home', docId: 'weatherDistrict' },
+  { key: '@HomeScreen:weatherNeighborhood', collectionId: 'home', docId: 'weatherNeighborhood' },
   { key: '@TakvimScreen:customEvents', collectionId: 'calendar', docId: 'customEvents' },
   { key: '@TakvimScreen:fixedAnnualEvents', collectionId: 'calendar', docId: 'fixedAnnualEvents' },
   { key: '@TakvimScreen:draft', collectionId: 'calendar', docId: 'draft' },
@@ -38,6 +43,7 @@ const CLOUD_SYNC_DESCRIPTORS: CloudSyncDescriptor[] = [
   { key: '@TtsScreen:settings', collectionId: 'tts', docId: 'settings' },
   { key: '@AhmetApp:notesArray', collectionId: 'notes', docId: 'items' },
   { key: '@AhmetApp:notesTrash', collectionId: 'notes', docId: 'trash' },
+  { key: '@AhmetApp:notesDraft', collectionId: 'notes', docId: 'draft' },
   { key: '@Kitaplik:books', collectionId: 'library', docId: 'books' },
   { key: '@Kitaplik:draft', collectionId: 'library', docId: 'draft' },
   { key: '@OrtalamaApp:vizeYuzde', collectionId: 'average', docId: 'vizeYuzde' },
@@ -56,6 +62,9 @@ const CLOUD_SYNC_DESCRIPTORS: CloudSyncDescriptor[] = [
 const DESCRIPTOR_BY_KEY = new Map<SyncStorageKey, CloudSyncDescriptor>(CLOUD_SYNC_DESCRIPTORS.map((descriptor) => [descriptor.key, descriptor]));
 const DESCRIPTOR_BY_PATH = new Map<string, CloudSyncDescriptor>(CLOUD_SYNC_DESCRIPTORS.map((descriptor) => [`${descriptor.collectionId}/${descriptor.docId}`, descriptor]));
 const UNIQUE_COLLECTION_IDS = [...new Set(CLOUD_SYNC_DESCRIPTORS.map((descriptor) => descriptor.collectionId))];
+const SNAPSHOT_HISTORY_RETENTION_COUNT = 20;
+const BACKUP_SCHEMA_VERSION = 3;
+const MAX_BACKUP_DOCUMENT_BYTES = 750_000;
 
 export const hasSnapshotData = (snapshot: StorageSnapshot) => Object.keys(snapshot).length > 0;
 
@@ -91,6 +100,62 @@ export const snapshotsEqual = (left: StorageSnapshot, right: StorageSnapshot) =>
   const rightKeys = Object.keys(right);
   if (leftKeys.length !== rightKeys.length) return false;
   return leftKeys.every((key) => right[key] === left[key]);
+};
+
+const getSnapshotApproxBytes = (snapshot: StorageSnapshot) => {
+  const serialized = JSON.stringify(snapshot);
+  try {
+    return new Blob([serialized]).size;
+  } catch {
+    return serialized.length;
+  }
+};
+
+const buildSnapshotHistoryPayload = (snapshot: StorageSnapshot, reason: string) => {
+  const keys = Object.keys(snapshot).sort((left, right) => left.localeCompare(right, 'tr'));
+  const sectionCounts = keys.reduce<Record<string, number>>((acc, key) => {
+    const normalized = key.startsWith('@') ? key.slice(1) : key;
+    const [sectionName] = normalized.split(':');
+    const sectionKey = sectionName || 'misc';
+    acc[sectionKey] = (acc[sectionKey] || 0) + 1;
+    return acc;
+  }, {});
+
+  return {
+    reason,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    keyCount: keys.length,
+    keys,
+    sectionCounts,
+    approxBytes: getSnapshotApproxBytes(snapshot),
+    updatedAt: serverTimestamp(),
+    createdAt: serverTimestamp(),
+  };
+};
+
+const buildSnapshotBackupPayload = (snapshot: StorageSnapshot, reason: string) => {
+  const historyPayload = buildSnapshotHistoryPayload(snapshot, reason);
+
+  if (historyPayload.approxBytes > MAX_BACKUP_DOCUMENT_BYTES) {
+    return {
+      ...historyPayload,
+      truncated: true,
+      truncatedReason: 'approx-size-limit',
+      sampleKeys: historyPayload.keys.slice(0, 25),
+    };
+  }
+
+  return {
+    data: snapshot,
+    structuredData: buildStructuredSnapshot(snapshot),
+    updatedAt: serverTimestamp(),
+    reason,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    approxBytes: historyPayload.approxBytes,
+    keyCount: historyPayload.keyCount,
+    sectionCounts: historyPayload.sectionCounts,
+    truncated: false,
+  };
 };
 
 export const fetchLegacyAppDataSnapshot = async (uid: string): Promise<StorageSnapshot> => {
@@ -133,27 +198,23 @@ export const fetchModularCloudSnapshot = async (uid: string): Promise<StorageSna
 export const backupSnapshotToAppMeta = async (uid: string, snapshot: StorageSnapshot, reason: string) => {
   if (!db || !hasSnapshotData(snapshot)) return;
   const firestore = db;
-  const payload = {
-    data: snapshot,
-    structuredData: buildStructuredSnapshot(snapshot),
-    updatedAt: serverTimestamp(),
-    reason,
-    schemaVersion: 2,
-  };
+  const payload = buildSnapshotBackupPayload(snapshot, reason);
   const batch = writeBatch(firestore);
+  batch.set(doc(firestore, 'users', uid, 'appMeta', 'snapshotBackup'), payload);
   batch.set(
-    doc(firestore, 'users', uid, 'appMeta', 'snapshotBackup'),
-    payload,
-    { merge: true }
-  );
-  batch.set(
-    doc(collection(firestore, 'users', uid, 'appMeta', 'snapshotHistory')),
-    {
-      ...payload,
-      createdAt: serverTimestamp(),
-    }
+    doc(collection(firestore, 'users', uid, 'appMeta', 'snapshotBackup', 'snapshotHistory')),
+    buildSnapshotHistoryPayload(snapshot, reason)
   );
   await batch.commit();
+
+  const historyRef = collection(firestore, 'users', uid, 'appMeta', 'snapshotBackup', 'snapshotHistory');
+  const historySnapshot = await getDocs(query(historyRef, orderBy('createdAt', 'desc')));
+  const staleDocs = historySnapshot.docs.slice(SNAPSHOT_HISTORY_RETENTION_COUNT);
+  if (!staleDocs.length) return;
+
+  const cleanupBatch = writeBatch(firestore);
+  staleDocs.forEach((docSnap) => cleanupBatch.delete(docSnap.ref));
+  await cleanupBatch.commit();
 };
 
 export const markMigrationCompleted = async (uid: string, migratedKeys: string[]) => {

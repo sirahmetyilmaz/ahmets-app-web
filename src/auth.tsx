@@ -66,7 +66,11 @@ const uploadLocalToCloud = async (
   }
 
   if (hasCloud && !snapshotsEqual(localSnapshot, cloudSnapshot)) {
-    await backupSnapshotToAppMeta(uid, cloudSnapshot, options?.reason || 'pre-upload');
+    try {
+      await backupSnapshotToAppMeta(uid, cloudSnapshot, options?.reason || 'pre-upload');
+    } catch (error) {
+      console.warn('Cloud snapshot backup skipped after a write error.', error);
+    }
   }
 
   await uploadSnapshotToCollections(uid, localSnapshot, cloudSnapshot);
@@ -104,6 +108,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSyncing(true);
     try {
       await uploadLocalToCloud(activeUser.uid, { reason: 'auto-sync' });
+    } catch (error) {
+      console.error('Managed sync failed.', error);
     } finally {
       setSyncing(false);
     }
@@ -151,40 +157,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setLoading(true);
       setUser(nextUser);
-      if (nextUser) {
-        const previousUserId = localStorage.getItem(ACTIVE_USER_ID_KEY);
-        const userChanged = Boolean(previousUserId) && previousUserId !== nextUser.uid;
-        let cloud = await fetchModularCloudSnapshot(nextUser.uid);
-        if (!hasSnapshotData(cloud)) {
-          const legacySnapshot = await fetchLegacyAppDataSnapshot(nextUser.uid);
-          if (hasSnapshotData(legacySnapshot)) {
-            await migrateLegacySnapshotToCollections(nextUser.uid, legacySnapshot);
-            cloud = await fetchModularCloudSnapshot(nextUser.uid);
-          }
-        }
-        suppressAutoSyncRef.current = true;
-        try {
-          if (userChanged) {
-            clearManagedLocalSnapshot();
-          }
-          if (hasSnapshotData(cloud)) {
-            clearManagedLocalSnapshot();
-            writeManagedLocalSnapshot(cloud);
-          } else {
-            const localSnapshot = createManagedLocalSnapshot();
-            if (hasSnapshotData(localSnapshot)) {
-              await uploadLocalToCloud(nextUser.uid, {
-                cloudSnapshot: cloud,
-                reason: userChanged ? 'initial-seed-after-user-change' : 'initial-seed',
-              });
+      try {
+        if (nextUser) {
+          const previousUserId = localStorage.getItem(ACTIVE_USER_ID_KEY);
+          const userChanged = Boolean(previousUserId) && previousUserId !== nextUser.uid;
+          let cloud = await fetchModularCloudSnapshot(nextUser.uid);
+          if (!hasSnapshotData(cloud)) {
+            const legacySnapshot = await fetchLegacyAppDataSnapshot(nextUser.uid);
+            if (hasSnapshotData(legacySnapshot)) {
+              await migrateLegacySnapshotToCollections(nextUser.uid, legacySnapshot);
+              cloud = await fetchModularCloudSnapshot(nextUser.uid);
             }
           }
-          localStorage.setItem(ACTIVE_USER_ID_KEY, nextUser.uid);
-        } finally {
-          suppressAutoSyncRef.current = false;
+          suppressAutoSyncRef.current = true;
+          try {
+            if (userChanged) {
+              clearManagedLocalSnapshot();
+            }
+            if (hasSnapshotData(cloud)) {
+              clearManagedLocalSnapshot();
+              writeManagedLocalSnapshot(cloud);
+            } else {
+              const localSnapshot = createManagedLocalSnapshot();
+              if (hasSnapshotData(localSnapshot)) {
+                await uploadLocalToCloud(nextUser.uid, {
+                  cloudSnapshot: cloud,
+                  reason: userChanged ? 'initial-seed-after-user-change' : 'initial-seed',
+                });
+              }
+            }
+            localStorage.setItem(ACTIVE_USER_ID_KEY, nextUser.uid);
+          } finally {
+            suppressAutoSyncRef.current = false;
+          }
         }
+      } catch (error) {
+        console.error('Auth bootstrap failed.', error);
+        suppressAutoSyncRef.current = false;
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     });
     return () => unsub();
   }, []);

@@ -10,6 +10,9 @@ const CLOUD_SYNC_DESCRIPTORS = [
   { key: '@HomeScreen:weeklyChecklist', collectionId: 'home', docId: 'weeklyChecklist' },
   { key: '@HomeScreen:countdownsArray', collectionId: 'home', docId: 'countdowns' },
   { key: '@HomeScreen:draft', collectionId: 'home', docId: 'draft' },
+  { key: '@HomeScreen:weatherCity', collectionId: 'home', docId: 'weatherCity' },
+  { key: '@HomeScreen:weatherDistrict', collectionId: 'home', docId: 'weatherDistrict' },
+  { key: '@HomeScreen:weatherNeighborhood', collectionId: 'home', docId: 'weatherNeighborhood' },
   { key: '@TakvimScreen:customEvents', collectionId: 'calendar', docId: 'customEvents' },
   { key: '@TakvimScreen:fixedAnnualEvents', collectionId: 'calendar', docId: 'fixedAnnualEvents' },
   { key: '@TakvimScreen:draft', collectionId: 'calendar', docId: 'draft' },
@@ -22,6 +25,7 @@ const CLOUD_SYNC_DESCRIPTORS = [
   { key: '@TtsScreen:settings', collectionId: 'tts', docId: 'settings' },
   { key: '@AhmetApp:notesArray', collectionId: 'notes', docId: 'items' },
   { key: '@AhmetApp:notesTrash', collectionId: 'notes', docId: 'trash' },
+  { key: '@AhmetApp:notesDraft', collectionId: 'notes', docId: 'draft' },
   { key: '@Kitaplik:books', collectionId: 'library', docId: 'books' },
   { key: '@Kitaplik:draft', collectionId: 'library', docId: 'draft' },
   { key: '@OrtalamaApp:vizeYuzde', collectionId: 'average', docId: 'vizeYuzde' },
@@ -36,6 +40,67 @@ const CLOUD_SYNC_DESCRIPTORS = [
   { key: '@Finance:krediKartiGecikmeDraft', collectionId: 'finance', docId: 'creditCardDelayDraft' },
   { key: '@Finance:taksitliNakitAvansDraft', collectionId: 'finance', docId: 'cashAdvanceDraft' },
 ];
+const BACKUP_SCHEMA_VERSION = 3;
+const MAX_BACKUP_DOCUMENT_BYTES = 750000;
+
+const getSnapshotApproxBytes = (snapshot) => Buffer.byteLength(JSON.stringify(snapshot), 'utf8');
+
+const buildSnapshotHistoryPayload = (snapshot, reason, sourcePath) => {
+  const keys = Object.keys(snapshot).sort((left, right) => left.localeCompare(right, 'tr'));
+  const sectionCounts = keys.reduce((acc, key) => {
+    const normalized = key.startsWith('@') ? key.slice(1) : key;
+    const [sectionName] = normalized.split(':');
+    const sectionKey = sectionName || 'misc';
+    acc[sectionKey] = (acc[sectionKey] || 0) + 1;
+    return acc;
+  }, {});
+
+  return {
+    reason,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    keyCount: keys.length,
+    keys,
+    sectionCounts,
+    approxBytes: getSnapshotApproxBytes(snapshot),
+    sourcePath,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+};
+
+const buildSnapshotBackupPayload = (snapshot, reason, sourcePath) => {
+  const historyPayload = buildSnapshotHistoryPayload(snapshot, reason, sourcePath);
+
+  if (historyPayload.approxBytes > MAX_BACKUP_DOCUMENT_BYTES) {
+    return {
+      ...historyPayload,
+      truncated: true,
+      truncatedReason: 'approx-size-limit',
+      sampleKeys: historyPayload.keys.slice(0, 25),
+    };
+  }
+
+  return {
+    data: snapshot,
+    structuredData: Object.fromEntries(
+      Object.entries(snapshot).map(([key, value]) => {
+        try {
+          return [key, JSON.parse(value)];
+        } catch {
+          return [key, value];
+        }
+      })
+    ),
+    reason,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    updatedAt: serverTimestamp(),
+    sourcePath,
+    approxBytes: historyPayload.approxBytes,
+    keyCount: historyPayload.keyCount,
+    sectionCounts: historyPayload.sectionCounts,
+    truncated: false,
+  };
+};
 
 const readEnvFile = () => {
   const envPath = path.resolve(process.cwd(), '.env');
@@ -140,32 +205,19 @@ const run = async () => {
   batch.set(
     doc(db, 'users', uid, 'appMeta', 'legacyAppDataBackup'),
     {
-      data: legacyData,
+      ...buildSnapshotBackupPayload(legacyData, 'legacy-appData-backup', `users/${uid}/appData/main`),
       migratedAt: serverTimestamp(),
-      sourcePath: `users/${uid}/appData/main`,
-    },
-    { merge: true }
+    }
   );
 
   batch.set(
-    doc(collection(db, 'users', uid, 'appMeta', 'snapshotHistory')),
-    {
-      data: legacyData,
-      structuredData: Object.fromEntries(
-        Object.entries(legacyData).map(([key, value]) => {
-          try {
-            return [key, JSON.parse(value)];
-          } catch {
-            return [key, value];
-          }
-        })
-      ),
-      reason: 'legacy-appData-migration',
-      schemaVersion: 2,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-      sourcePath: `users/${uid}/appData/main`,
-    }
+    doc(db, 'users', uid, 'appMeta', 'snapshotBackup'),
+    buildSnapshotBackupPayload(legacyData, 'legacy-appData-migration', `users/${uid}/appData/main`)
+  );
+
+  batch.set(
+    doc(collection(db, 'users', uid, 'appMeta', 'snapshotBackup', 'snapshotHistory')),
+    buildSnapshotHistoryPayload(legacyData, 'legacy-appData-migration', `users/${uid}/appData/main`)
   );
 
   await batch.commit();

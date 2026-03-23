@@ -247,6 +247,94 @@ const getNotificationSummaryLabel = (notification: EventNotification) => {
   return `${notification.daysBefore} gün önce saat ${notification.atTime}`;
 };
 
+type BrowserNotificationPermissionState = NotificationPermission | 'unsupported';
+
+const CALENDAR_NOTIFICATION_LOG_KEY = '@TakvimScreen:notificationLog';
+const NOTIFICATION_POLL_INTERVAL_MS = 30000;
+const NOTIFICATION_DUE_WINDOW_MS = 90000;
+const NOTIFICATION_LOG_RETENTION_MS = 1000 * 60 * 60 * 24 * 30;
+const NOTIFICATION_LOOKAHEAD_CAP_DAYS = 120;
+
+const getBrowserNotificationPermissionState = (): BrowserNotificationPermissionState => {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+  return Notification.permission;
+};
+
+const readCalendarNotificationLog = () => {
+  if (typeof window === 'undefined') return {} as Record<string, number>;
+  try {
+    const raw = localStorage.getItem(CALENDAR_NOTIFICATION_LOG_KEY);
+    if (!raw) return {} as Record<string, number>;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return Object.entries(parsed).reduce<Record<string, number>>((acc, [key, value]) => {
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        acc[key] = value;
+      }
+      return acc;
+    }, {});
+  } catch {
+    return {} as Record<string, number>;
+  }
+};
+
+const writeCalendarNotificationLog = (value: Record<string, number>) => {
+  if (typeof window === 'undefined') return;
+  localStorage.setItem(CALENDAR_NOTIFICATION_LOG_KEY, JSON.stringify(value));
+};
+
+const pruneCalendarNotificationLog = (value: Record<string, number>, now: number) =>
+  Object.entries(value).reduce<Record<string, number>>((acc, [key, timestamp]) => {
+    if (now - timestamp <= NOTIFICATION_LOG_RETENTION_MS) {
+      acc[key] = timestamp;
+    }
+    return acc;
+  }, {});
+
+const getEventNotificationLeadDays = (notification: EventNotification) =>
+  isTimedNotification(notification)
+    ? Math.ceil(Math.abs(notification.offsetMinutes) / 1440)
+    : notification.daysBefore;
+
+const getEventNotificationStartTime = (event: CustomEvent) => {
+  if (!event.time || event.time === ALL_DAY_EVENT_LABEL) return null;
+  const parsedRange = parseEventTimeRange(event.time);
+  if (parsedRange) return parsedRange.start;
+  return isValidHourMinute(event.time) ? event.time : null;
+};
+
+const getEventNotificationTriggerDate = (event: CustomEvent, occurrenceDate: string, notification: EventNotification) => {
+  if (isTimedNotification(notification)) {
+    const startTime = getEventNotificationStartTime(event);
+    if (!startTime) return null;
+    const eventStart = new Date(`${occurrenceDate}T${startTime}:00`);
+    if (Number.isNaN(eventStart.getTime())) return null;
+    return new Date(eventStart.getTime() + notification.offsetMinutes * 60000);
+  }
+
+  const reminderDate = getCalendarDateObject(occurrenceDate);
+  reminderDate.setDate(reminderDate.getDate() - Math.max(0, notification.daysBefore));
+  const reminderTime = formatHourMinuteInput(notification.atTime);
+  if (!isValidHourMinute(reminderTime)) return null;
+  const [hour, minute] = reminderTime.split(':').map(Number);
+  reminderDate.setHours(hour || 0, minute || 0, 0, 0);
+  return reminderDate;
+};
+
+const buildEventNotificationInstanceId = (
+  eventId: string,
+  occurrenceDate: string,
+  notificationIndex: number,
+  triggerDate: Date
+) => `${eventId}:${occurrenceDate}:${notificationIndex}:${triggerDate.toISOString()}`;
+
+const buildEventNotificationBody = (event: CustomEvent, occurrenceDate: string) => {
+  const dateLabel = formatDateTurkish(occurrenceDate);
+  if (!event.time || event.time === ALL_DAY_EVENT_LABEL) {
+    return `${dateLabel} • Tüm gün`;
+  }
+  return `${dateLabel} • ${getCustomEventTimeLabel(event.time)}`;
+};
+
 type VisibleCalendarEvent = CustomEvent & {
   sourceEventId: string;
   occurrenceDate: string;
@@ -306,6 +394,11 @@ type AgendaGroup = {
   key: AgendaGroupKey;
   title: string;
   items: AgendaListItem[];
+};
+
+type CalendarMutationStatus = {
+  type: 'success' | 'error';
+  message: string;
 };
 
 const RRULE_WEEKDAY_MAP: Record<string, RRuleWeekday> = {
@@ -525,7 +618,11 @@ export function TakvimPage() {
     eventId: string;
     occurrenceDate: string;
   } | null>(null);
+  const [calendarMutationPending, setCalendarMutationPending] = useState(false);
+  const [calendarMutationStatus, setCalendarMutationStatus] = useState<CalendarMutationStatus | null>(null);
+  const [browserNotificationPermission, setBrowserNotificationPermission] = useState<BrowserNotificationPermissionState>(() => getBrowserNotificationPermissionState());
   const previousEventTimeModeRef = useRef(eventTimeMode);
+  const notificationLogRef = useRef<Record<string, number>>(readCalendarNotificationLog());
 
   useEffect(() => saveJson(CUSTOM_EVENTS_KEY, customEvents), [customEvents]);
   useEffect(() => saveJson(FIXED_ANNUAL_EVENTS_KEY, fixedAnnualEvents), [fixedAnnualEvents]);
@@ -543,6 +640,73 @@ export function TakvimPage() {
     setEventNotifications((prev) => prev.map((notification) => (eventTimeMode === 'allDay' ? convertNotificationToAllDay(notification) : convertNotificationToTimed(notification))));
     previousEventTimeModeRef.current = eventTimeMode;
   }, [eventTimeMode]);
+  useEffect(() => {
+    const syncPermissionState = () => setBrowserNotificationPermission(getBrowserNotificationPermissionState());
+    syncPermissionState();
+    window.addEventListener('focus', syncPermissionState);
+    document.addEventListener('visibilitychange', syncPermissionState);
+    return () => {
+      window.removeEventListener('focus', syncPermissionState);
+      document.removeEventListener('visibilitychange', syncPermissionState);
+    };
+  }, []);
+  useEffect(() => {
+    if (browserNotificationPermission !== 'granted') return;
+
+    const emitDueNotifications = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      const dueWindowStart = now - NOTIFICATION_DUE_WINDOW_MS;
+      const nextLog = pruneCalendarNotificationLog(notificationLogRef.current, now);
+      let logChanged = Object.keys(nextLog).length !== Object.keys(notificationLogRef.current).length;
+
+      customEvents.forEach((event) => {
+        const notifications = event.notifications || [];
+        if (!notifications.length) return;
+        const maxLeadDays = Math.min(
+          NOTIFICATION_LOOKAHEAD_CAP_DAYS,
+          notifications.reduce((max, notification) => Math.max(max, getEventNotificationLeadDays(notification)), 0) + 2
+        );
+        const rangeEnd = addCalendarDays(getTodayDateKey(), maxLeadDays);
+        const occurrenceDates = event.recurrence?.json
+          ? getRecurringOccurrenceDatesBetween(event, getTodayDateKey(), rangeEnd)
+          : event.date >= getTodayDateKey() && event.date <= rangeEnd
+            ? [event.date]
+            : [];
+
+        occurrenceDates.forEach((occurrenceDate) => {
+          notifications.forEach((notification, notificationIndex) => {
+            const triggerDate = getEventNotificationTriggerDate(event, occurrenceDate, notification);
+            if (!triggerDate) return;
+            const triggerTime = triggerDate.getTime();
+            if (triggerTime < dueWindowStart || triggerTime > now) return;
+
+            const notificationId = buildEventNotificationInstanceId(event.id, occurrenceDate, notificationIndex, triggerDate);
+            if (nextLog[notificationId]) return;
+
+            const notificationBody = buildEventNotificationBody(event, occurrenceDate);
+            const browserNotification = new Notification(event.title, {
+              body: event.description ? `${notificationBody}\n${event.description}` : notificationBody,
+              tag: notificationId,
+            });
+            browserNotification.onclick = () => {
+              window.focus();
+            };
+            nextLog[notificationId] = now;
+            logChanged = true;
+          });
+        });
+      });
+
+      if (!logChanged) return;
+      notificationLogRef.current = nextLog;
+      writeCalendarNotificationLog(nextLog);
+    };
+
+    emitDueNotifications();
+    const intervalId = window.setInterval(emitDueNotifications, NOTIFICATION_POLL_INTERVAL_MS);
+    return () => window.clearInterval(intervalId);
+  }, [browserNotificationPermission, customEvents]);
   useEffect(() => {
     const loadGoogleEvents = async () => {
       if (!GOOGLE_CALENDAR_API_URL) return;
@@ -832,6 +996,7 @@ export function TakvimPage() {
   };
 
   const openEventPanelForDate = (isoDate: string) => {
+    setCalendarMutationStatus(null);
     syncSelectedDate(isoDate);
     setPanelEditingId('');
     setPanelEditingKind(null);
@@ -947,6 +1112,23 @@ export function TakvimPage() {
     setEventNotifications((prev) => prev.map((notification, currentIndex) => (currentIndex === notificationCustomIndex ? nextNotification : notification)));
     setNotificationCustomOpen(false);
     setNotificationCustomIndex(null);
+  };
+
+  const requestBrowserNotificationPermission = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setBrowserNotificationPermission('unsupported');
+      return;
+    }
+    const permission = await Notification.requestPermission();
+    setBrowserNotificationPermission(permission);
+    setCalendarMutationStatus({
+      type: permission === 'granted' ? 'success' : 'error',
+      message: permission === 'granted'
+        ? 'Tarayıcı bildirimleri açıldı.'
+        : permission === 'denied'
+          ? 'Tarayıcı bildirim izni reddedildi.'
+          : 'Tarayıcı bildirim izni beklemede kaldı.',
+    });
   };
 
   const openEventTimePicker = (target: 'start' | 'end') => {
@@ -1073,6 +1255,7 @@ export function TakvimPage() {
   };
 
   const startEditingCustomEvent = (event: CustomEvent) => {
+    setCalendarMutationStatus(null);
     setPanelEditingId(event.id);
     setPanelEditingKind('normal');
     syncSelectedDate(event.date);
@@ -1098,6 +1281,7 @@ export function TakvimPage() {
   };
 
   const startEditingFixedEvent = (event: FixedAnnualEvent) => {
+    setCalendarMutationStatus(null);
     const fixedDate = `${new Date().getFullYear()}-${event.month.padStart(2, '0')}-${event.day.padStart(2, '0')}`;
     setPanelEditingId(event.id);
     setPanelEditingKind('fixed');
@@ -1119,6 +1303,7 @@ export function TakvimPage() {
   };
 
   const openRecurringSeriesAction = (mode: RecurringSeriesActionMode, eventId: string, occurrenceDate: string) => {
+    setCalendarMutationStatus(null);
     const target = customEvents.find((event) => event.id === eventId);
     if (!target) return;
     if (!target.recurrence?.json) {
@@ -1218,6 +1403,38 @@ export function TakvimPage() {
     return nextEvents;
   };
 
+  const runCalendarMutation = async (
+    action: () => Promise<boolean | void>,
+    options: {
+      successMessage?: string;
+      validationMessage?: string;
+      errorMessage: string;
+    }
+  ) => {
+    if (calendarMutationPending) return false;
+    setCalendarMutationPending(true);
+    setCalendarMutationStatus(null);
+    try {
+      const result = await action();
+      if (result === false) {
+        if (options.validationMessage) {
+          setCalendarMutationStatus({ type: 'error', message: options.validationMessage });
+        }
+        return false;
+      }
+      if (options.successMessage) {
+        setCalendarMutationStatus({ type: 'success', message: options.successMessage });
+      }
+      return true;
+    } catch (error) {
+      console.error(error);
+      setCalendarMutationStatus({ type: 'error', message: options.errorMessage });
+      return false;
+    } finally {
+      setCalendarMutationPending(false);
+    }
+  };
+
   const removeCustomEventById = async (eventId: string) => {
     await persistCustomEvents((prev) => prev.filter((event) => event.id !== eventId));
   };
@@ -1225,6 +1442,22 @@ export function TakvimPage() {
   const removeFixedAnnualEventById = async (eventId: string) => {
     await persistFixedAnnualEvents((prev) => prev.filter((event) => event.id !== eventId));
   };
+
+  const handleRemoveCustomEvent = async (eventId: string) => runCalendarMutation(
+    () => removeCustomEventById(eventId),
+    {
+      successMessage: 'Etkinlik silindi.',
+      errorMessage: 'Etkinlik silinirken bir sorun oluştu.',
+    }
+  );
+
+  const handleRemoveFixedAnnualEvent = async (eventId: string) => runCalendarMutation(
+    () => removeFixedAnnualEventById(eventId),
+    {
+      successMessage: 'Sabit tarih silindi.',
+      errorMessage: 'Sabit tarih silinirken bir sorun oluştu.',
+    }
+  );
 
   const applyRecurringSeriesScope = async (scope: RecurringSeriesActionScope) => {
     if (!seriesActionState) return;
@@ -1325,6 +1558,27 @@ export function TakvimPage() {
       event.id === sourceEvent.id ? { ...event, recurrence: leadingRecurrence } : event
     )));
     closeSeriesActionDialog();
+  };
+
+  const handleRecurringSeriesScope = async (scope: RecurringSeriesActionScope) => {
+    if (!seriesActionState) return false;
+    const scopeLabel =
+      scope === 'single' ? 'Bu tarih için işlem tamamlandı.' :
+        scope === 'following' ? 'Seri seçilen tarihten itibaren güncellendi.' :
+          'Seri düzenleme panelinde açıldı.';
+    const deleteScopeLabel =
+      scope === 'single' ? 'Bu tarih seriden kaldırıldı.' :
+        scope === 'following' ? 'Seçilen tarih ve sonrası kaldırıldı.' :
+          'Tüm seri kaldırıldı.';
+    return runCalendarMutation(
+      () => applyRecurringSeriesScope(scope),
+      {
+        successMessage: seriesActionState.mode === 'edit' ? scopeLabel : deleteScopeLabel,
+        errorMessage: seriesActionState.mode === 'edit'
+          ? 'Yinelenen etkinlik güncellenirken bir sorun oluştu.'
+          : 'Yinelenen etkinlik silinirken bir sorun oluştu.',
+      }
+    );
   };
 
   const monthDays = useMemo(() => {
@@ -1576,6 +1830,11 @@ export function TakvimPage() {
   return (
     <section className="calendar-page">
       <p className="muted">Masaüstüne uygun modern görünümle tek seferlik ve sabit etkinlikleri yönet.</p>
+      {calendarMutationStatus ? (
+        <div className={`calendar-status-banner ${calendarMutationStatus.type}`}>
+          {calendarMutationStatus.message}
+        </div>
+      ) : null}
       <div className="calendar-summary-grid">
         <div className="calendar-summary-card">
           <span>Seçili gün</span>
@@ -1658,182 +1917,214 @@ export function TakvimPage() {
       </button>
       {calendarAction === 'event' ? (
         <div className="inline-modal-overlay" onClick={closeCalendarPanel}>
-          <div className="inline-modal-card" onClick={(event) => event.stopPropagation()}>
-            <div className="row between wrap">
+          <div className="inline-modal-card calendar-event-panel-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="row between wrap calendar-event-panel-header">
               <h3>{panelEditingId ? 'Etkinliği Düzenle' : 'Etkinlik Ekle'}</h3>
               <button className="secondary-btn" onClick={closeCalendarPanel}>Kapat</button>
             </div>
-            <div className="selected-day-label">Seçili Gün: {formatDateTurkish(selectedDate)}</div>
-            {eventKind === 'normal' ? (
-              <div className="calendar-notification-shell">
-                <div className="row between wrap">
-                  <strong>Bildirimler</strong>
-                  <button className="secondary-btn" type="button" onClick={addNotificationRow}>Bildirim ekle</button>
-                </div>
-                {eventNotifications.length === 0 ? <div className="calendar-time-help">Henüz bildirim eklenmedi.</div> : null}
-                {eventNotifications.map((notification, index) => (
-                  <div key={`notification-${index}`} className="calendar-notification-row">
-                    <select
-                      className="text-input slim"
-                      value={eventTimeMode === 'allDay' ? getAllDayNotificationPresetValue(notification) : getTimedNotificationPresetValue(notification)}
-                      onChange={(event) => updateNotificationPreset(index, event.target.value)}
-                    >
-                      {eventTimeMode === 'allDay' ? (
-                        <>
-                          <option value="same-day-09">Aynı gün saat 09:00</option>
-                          <option value="1-day-17">1 gün önce saat 17:00</option>
-                          <option value="1-day-09">1 gün önce saat 09:00</option>
-                          <option value="1-week-09">1 hafta önce saat 09:00</option>
-                          <option value="custom">Özel...</option>
-                        </>
-                      ) : (
-                        <>
-                          <option value="at-start">Etkinlik başladığında</option>
-                          <option value="5m">5 dakika önce</option>
-                          <option value="10m">10 dakika önce</option>
-                          <option value="15m">15 dakika önce</option>
-                          <option value="30m">30 dakika önce</option>
-                          <option value="1h">1 saat önce</option>
-                          <option value="1d">1 gün önce</option>
-                          <option value="custom">Özel...</option>
-                        </>
-                      )}
-                    </select>
-                    <div className="calendar-notification-summary">{getNotificationSummaryLabel(notification)}</div>
-                    <button className="danger-btn" type="button" onClick={() => removeNotificationRow(index)}>X</button>
+            <div className="calendar-event-panel-body">
+              <div className="selected-day-label">Seçili Gün: {formatDateTurkish(selectedDate)}</div>
+              {eventKind === 'normal' ? (
+                <div className="calendar-notification-shell">
+                  <div className="row between wrap">
+                    <strong>Bildirimler</strong>
+                    <button className="secondary-btn" type="button" onClick={addNotificationRow}>Bildirim ekle</button>
                   </div>
-                ))}
-              </div>
-            ) : null}
-            <div className="row wrap">
-              <div className="countdown-picker-group calendar-picker-group">
+                  <div className="calendar-time-help">
+                    {browserNotificationPermission === 'granted'
+                      ? 'Tarayıcı bildirimleri açık. Uygulama açıkken hatırlatmalar çalışır.'
+                      : browserNotificationPermission === 'unsupported'
+                        ? 'Bu tarayıcı bildirim API desteği sunmuyor.'
+                        : browserNotificationPermission === 'denied'
+                          ? 'Tarayıcı bildirim izni kapalı. Hatırlatmalar için izni yeniden açman gerekir.'
+                          : 'Hatırlatmaların görünmesi için tarayıcı bildirim iznini aç.'}
+                  </div>
+                  {browserNotificationPermission === 'default' ? (
+                    <div className="row wrap">
+                      <button className="secondary-btn" type="button" onClick={() => { void requestBrowserNotificationPermission(); }}>
+                        Bildirim izni ver
+                      </button>
+                    </div>
+                  ) : null}
+                  {eventNotifications.length === 0 ? <div className="calendar-time-help">Henüz bildirim eklenmedi.</div> : null}
+                  {eventNotifications.map((notification, index) => (
+                    <div key={`notification-${index}`} className="calendar-notification-row">
+                      <select
+                        className="text-input slim"
+                        value={eventTimeMode === 'allDay' ? getAllDayNotificationPresetValue(notification) : getTimedNotificationPresetValue(notification)}
+                        onChange={(event) => updateNotificationPreset(index, event.target.value)}
+                      >
+                        {eventTimeMode === 'allDay' ? (
+                          <>
+                            <option value="same-day-09">Aynı gün saat 09:00</option>
+                            <option value="1-day-17">1 gün önce saat 17:00</option>
+                            <option value="1-day-09">1 gün önce saat 09:00</option>
+                            <option value="1-week-09">1 hafta önce saat 09:00</option>
+                            <option value="custom">Özel...</option>
+                          </>
+                        ) : (
+                          <>
+                            <option value="at-start">Etkinlik başladığında</option>
+                            <option value="5m">5 dakika önce</option>
+                            <option value="10m">10 dakika önce</option>
+                            <option value="15m">15 dakika önce</option>
+                            <option value="30m">30 dakika önce</option>
+                            <option value="1h">1 saat önce</option>
+                            <option value="1d">1 gün önce</option>
+                            <option value="custom">Özel...</option>
+                          </>
+                        )}
+                      </select>
+                      <div className="calendar-notification-summary">{getNotificationSummaryLabel(notification)}</div>
+                      <button className="danger-btn" type="button" onClick={() => removeNotificationRow(index)}>X</button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              <div className="row wrap">
+                <div className="countdown-picker-group calendar-picker-group">
+                  <input
+                    className="text-input slim countdown-picker-input"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={10}
+                    value={eventDateInput}
+                    onChange={(event) => {
+                      const nextValue = event.target.value;
+                      setEventDateInput(nextValue);
+                      const parsedDate = parseCalendarDateInput(nextValue);
+                      if (parsedDate) syncSelectedDate(parsedDate);
+                    }}
+                    placeholder="gg.aa.yyyy"
+                  />
+                  <button className="icon-btn countdown-picker-btn" type="button" onClick={openEventDatePicker} aria-label="Tarih seç">
+                    <ToolIcon name="calendar" className="tool-icon" />
+                  </button>
+                </div>
                 <input
-                  className="text-input slim countdown-picker-input"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={10}
-                  value={eventDateInput}
-                  onChange={(event) => {
-                    const nextValue = event.target.value;
-                    setEventDateInput(nextValue);
-                    const parsedDate = parseCalendarDateInput(nextValue);
-                    if (parsedDate) syncSelectedDate(parsedDate);
-                  }}
-                  placeholder="gg.aa.yyyy"
+                  className="text-input slim"
+                  value={eventTitle}
+                  onChange={(event) => setEventTitle(event.target.value)}
+                  placeholder={eventKind === 'fixed' && fixedType === 'birthday' ? 'Kimin doğum günü?' : eventKind === 'fixed' && fixedType === 'myBirthday' ? 'Başlık (isteğe bağlı)' : 'Etkinlik başlığı'}
                 />
-                <button className="icon-btn countdown-picker-btn" type="button" onClick={openEventDatePicker} aria-label="Tarih seç">
-                  <ToolIcon name="calendar" className="tool-icon" />
-                </button>
-              </div>
-              <input
-                className="text-input slim"
-                value={eventTitle}
-                onChange={(event) => setEventTitle(event.target.value)}
-                placeholder={eventKind === 'fixed' && fixedType === 'birthday' ? 'Kimin doğum günü?' : eventKind === 'fixed' && fixedType === 'myBirthday' ? 'Başlık (isteğe bağlı)' : 'Etkinlik başlığı'}
-              />
-              <select className="text-input slim" value={eventKind} onChange={(event) => setEventKind(event.target.value as 'normal' | 'fixed')}>
-                <option value="normal">Normal Etkinlik</option>
-                <option value="fixed">Yıllık Sabit Etkinlik</option>
-              </select>
-              {eventKind === 'fixed' ? (
-                <select className="text-input slim" value={fixedType} onChange={(event) => setFixedType(event.target.value as 'birthday' | 'myBirthday' | 'other')}>
-                  <option value="other">Diğer</option>
-                  <option value="birthday">Doğum Günü</option>
-                  <option value="myBirthday" disabled={hasMyBirthdayEvent}>Kendi Doğum Günüm</option>
+                <select className="text-input slim" value={eventKind} onChange={(event) => setEventKind(event.target.value as 'normal' | 'fixed')}>
+                  <option value="normal">Normal Etkinlik</option>
+                  <option value="fixed">Yıllık Sabit Etkinlik</option>
                 </select>
+                {eventKind === 'fixed' ? (
+                  <select className="text-input slim" value={fixedType} onChange={(event) => setFixedType(event.target.value as 'birthday' | 'myBirthday' | 'other')}>
+                    <option value="other">Diğer</option>
+                    <option value="birthday">Doğum Günü</option>
+                    <option value="myBirthday" disabled={hasMyBirthdayEvent}>Kendi Doğum Günüm</option>
+                  </select>
+                ) : null}
+              </div>
+              <div className="calendar-time-help">{parsedEventDate ? 'Tarih formatı: gg.aa.yyyy' : 'Geçerli bir tarih gir: gg.aa.yyyy'}</div>
+              <textarea
+                className="editor short-editor"
+                value={eventDescription}
+                onChange={(event) => setEventDescription(event.target.value)}
+                placeholder="Açıklama (opsiyonel)"
+              />
+              {eventKind === 'normal' ? (
+                <div className="calendar-recurrence-shell">
+                  <select
+                    className="text-input slim"
+                    value={eventRecurrencePreset}
+                    onChange={(event) => {
+                      const value = event.target.value as RecurrencePreset;
+                      if (value === 'custom') {
+                        setCustomRecurrenceOpen(true);
+                        return;
+                      }
+                      setEventRecurrencePreset(value);
+                    }}
+                  >
+                    {RECURRENCE_PRESET_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>{option.label}</option>
+                    ))}
+                  </select>
+                  {activeRecurrence ? (
+                    <div className="calendar-recurrence-preview">
+                      <strong>Etkinlik Yineleme</strong>
+                      <small>{activeRecurrence.label}</small>
+                    </div>
+                  ) : null}
+                  {eventRecurrencePreset === 'custom' ? <button className="secondary-btn" type="button" onClick={() => setCustomRecurrenceOpen(true)}>Özel Ayarı Düzenle</button> : null}
+                </div>
+              ) : null}
+              {eventKind === 'normal' ? (
+                <>
+                  <div className="calendar-time-controls row wrap">
+                    <button className={eventTimeMode === 'allDay' ? 'primary-btn' : 'secondary-btn'} type="button" onClick={() => setEventTimeMode('allDay')}>Tüm Gün</button>
+                    <button className={eventTimeMode === 'range' ? 'primary-btn' : 'secondary-btn'} type="button" onClick={() => setEventTimeMode('range')}>Saat Aralığı</button>
+                  </div>
+                  <div className="selected-day-label">
+                    {eventTimeMode === 'allDay' ? 'Zaman: Tüm gün' : `Saat Aralığı: ${eventStartTime}-${eventEndTime}`}
+                  </div>
+                  <div className="calendar-time-controls row wrap">
+                    {eventTimeMode === 'range' ? (
+                      <>
+                        <div className="countdown-picker-group calendar-picker-group">
+                          <input
+                            className="text-input slim countdown-picker-input"
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={5}
+                            value={eventStartTime}
+                            onChange={(event) => setEventStartTime(formatHourMinuteInput(event.target.value))}
+                            placeholder="Başlangıç"
+                          />
+                          <button className="icon-btn countdown-picker-btn" type="button" onClick={() => openEventTimePicker('start')} aria-label="Başlangıç saati seç">
+                            <ToolIcon name="clock" className="tool-icon" />
+                          </button>
+                        </div>
+                        <div className="countdown-picker-group calendar-picker-group">
+                          <input
+                            className="text-input slim countdown-picker-input"
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={5}
+                            value={eventEndTime}
+                            onChange={(event) => setEventEndTime(formatHourMinuteInput(event.target.value))}
+                            placeholder="Bitiş"
+                          />
+                          <button className="icon-btn countdown-picker-btn" type="button" onClick={() => openEventTimePicker('end')} aria-label="Bitiş saati seç">
+                            <ToolIcon name="clock" className="tool-icon" />
+                          </button>
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                  <div className="calendar-time-help">{eventTimeMode === 'allDay' ? 'Etkinlik tüm gün sürecek şekilde kaydedilir.' : '24 saatlik aralık kullan. Örn: 09:15 - 11:30'}</div>
+                </>
               ) : null}
             </div>
-            <div className="calendar-time-help">{parsedEventDate ? 'Tarih formatı: gg.aa.yyyy' : 'Geçerli bir tarih gir: gg.aa.yyyy'}</div>
-            <textarea
-              className="editor short-editor"
-              value={eventDescription}
-              onChange={(event) => setEventDescription(event.target.value)}
-              placeholder="Açıklama (opsiyonel)"
-            />
-            {eventKind === 'normal' ? (
-              <div className="calendar-recurrence-shell">
-                <select
-                  className="text-input slim"
-                  value={eventRecurrencePreset}
-                  onChange={(event) => {
-                    const value = event.target.value as RecurrencePreset;
-                    if (value === 'custom') {
-                      setCustomRecurrenceOpen(true);
-                      return;
-                    }
-                    setEventRecurrencePreset(value);
-                  }}
-                >
-                  {RECURRENCE_PRESET_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
-                  ))}
-                </select>
-                {activeRecurrence ? (
-                  <div className="calendar-recurrence-preview">
-                    <strong>Etkinlik Yineleme</strong>
-                    <small>{activeRecurrence.label}</small>
-                  </div>
-                ) : null}
-                {eventRecurrencePreset === 'custom' ? <button className="secondary-btn" type="button" onClick={() => setCustomRecurrenceOpen(true)}>Özel Ayarı Düzenle</button> : null}
-              </div>
-            ) : null}
-            {eventKind === 'normal' ? (
-              <>
-                <div className="calendar-time-controls row wrap">
-                  <button className={eventTimeMode === 'allDay' ? 'primary-btn' : 'secondary-btn'} type="button" onClick={() => setEventTimeMode('allDay')}>Tüm Gün</button>
-                  <button className={eventTimeMode === 'range' ? 'primary-btn' : 'secondary-btn'} type="button" onClick={() => setEventTimeMode('range')}>Saat Aralığı</button>
-                </div>
-                <div className="selected-day-label">
-                  {eventTimeMode === 'allDay' ? 'Zaman: Tüm gün' : `Saat Aralığı: ${eventStartTime}-${eventEndTime}`}
-                </div>
-                <div className="calendar-time-controls row wrap">
-                  {eventTimeMode === 'range' ? (
-                    <>
-                      <div className="countdown-picker-group calendar-picker-group">
-                        <input
-                          className="text-input slim countdown-picker-input"
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={5}
-                          value={eventStartTime}
-                          onChange={(event) => setEventStartTime(formatHourMinuteInput(event.target.value))}
-                          placeholder="Başlangıç"
-                        />
-                        <button className="icon-btn countdown-picker-btn" type="button" onClick={() => openEventTimePicker('start')} aria-label="Başlangıç saati seç">
-                          <ToolIcon name="clock" className="tool-icon" />
-                        </button>
-                      </div>
-                      <div className="countdown-picker-group calendar-picker-group">
-                        <input
-                          className="text-input slim countdown-picker-input"
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={5}
-                          value={eventEndTime}
-                          onChange={(event) => setEventEndTime(formatHourMinuteInput(event.target.value))}
-                          placeholder="Bitiş"
-                        />
-                        <button className="icon-btn countdown-picker-btn" type="button" onClick={() => openEventTimePicker('end')} aria-label="Bitiş saati seç">
-                          <ToolIcon name="clock" className="tool-icon" />
-                        </button>
-                      </div>
-                    </>
-                  ) : null}
-                </div>
-                <div className="calendar-time-help">{eventTimeMode === 'allDay' ? 'Etkinlik tüm gün sürecek şekilde kaydedilir.' : '24 saatlik aralık kullan. Örn: 09:15 - 11:30'}</div>
-              </>
-            ) : null}
-            <div className="row wrap">
+            <div className="row wrap calendar-event-panel-footer">
               <button
                 className="primary-btn"
+                disabled={calendarMutationPending}
                 onClick={async () => {
-                  const isCreated = panelEditingId ? await savePanelEdits() : eventKind === 'fixed' ? addFixedEvent() : addCustomEvent();
+                  const isCreated = await runCalendarMutation(
+                    () => (panelEditingId ? savePanelEdits() : eventKind === 'fixed' ? addFixedEvent() : addCustomEvent()),
+                    {
+                      successMessage: panelEditingId
+                        ? (panelEditingKind === 'fixed' ? 'Sabit tarih güncellendi.' : 'Etkinlik güncellendi.')
+                        : (eventKind === 'fixed' ? 'Sabit tarih eklendi.' : 'Etkinlik eklendi.'),
+                      validationMessage: panelEditingId || eventKind === 'fixed'
+                        ? 'Tarih ve gerekli alanları kontrol et.'
+                        : 'Tarih, başlık ve saat bilgisini kontrol et.',
+                      errorMessage: panelEditingId
+                        ? 'Kayıt güncellenirken bir sorun oluştu.'
+                        : 'Kayıt eklenirken bir sorun oluştu.',
+                    }
+                  );
                   if (isCreated) closeCalendarPanel();
                 }}
               >
-                {panelEditingId ? 'Kaydet' : 'Ekle'}
+                {calendarMutationPending ? 'İşleniyor...' : panelEditingId ? 'Kaydet' : 'Ekle'}
               </button>
-              <button className="secondary-btn" onClick={closeCalendarPanel}>Vazgeç</button>
+              <button className="secondary-btn" onClick={closeCalendarPanel} disabled={calendarMutationPending}>Vazgeç</button>
             </div>
           </div>
         </div>
@@ -1942,15 +2233,15 @@ export function TakvimPage() {
               <small>{formatDateTurkish(seriesActionState.occurrenceDate)} için işlem seç</small>
             </div>
             <div className="calendar-series-actions">
-              <button className="calendar-series-action" type="button" onClick={() => { void applyRecurringSeriesScope('single'); }}>
+              <button className="calendar-series-action" type="button" disabled={calendarMutationPending} onClick={() => { void handleRecurringSeriesScope('single'); }}>
                 <strong>Sadece bu etkinlik</strong>
                 <small>Bu tarihi seriden ayır ve yalnız bu kopyayı {seriesActionState.mode === 'edit' ? 'düzenle' : 'sil'}.</small>
               </button>
-              <button className="calendar-series-action" type="button" onClick={() => { void applyRecurringSeriesScope('following'); }}>
+              <button className="calendar-series-action" type="button" disabled={calendarMutationPending} onClick={() => { void handleRecurringSeriesScope('following'); }}>
                 <strong>Bu ve sonraki etkinlikler</strong>
                 <small>Seriyi bu tarihten itibaren böl ve devamını {seriesActionState.mode === 'edit' ? 'ayrı bir seri olarak düzenle' : 'kaldır'}.</small>
               </button>
-              <button className="calendar-series-action" type="button" onClick={() => { void applyRecurringSeriesScope('all'); }}>
+              <button className="calendar-series-action" type="button" disabled={calendarMutationPending} onClick={() => { void handleRecurringSeriesScope('all'); }}>
                 <strong>Tüm etkinlikler</strong>
                 <small>Serinin tamamına uygula.</small>
               </button>
@@ -2184,6 +2475,7 @@ export function TakvimPage() {
                   {event.recurrence ? <span className="calendar-recurring-badge">Yinelenen</span> : null}
                   <button
                     className="secondary-btn"
+                    disabled={calendarMutationPending}
                     onClick={() => {
                       if (event.recurrence?.json) {
                         openRecurringSeriesAction('edit', event.sourceEventId, event.occurrenceDate);
@@ -2197,12 +2489,13 @@ export function TakvimPage() {
                   </button>
                   <button
                     className="danger-btn"
+                    disabled={calendarMutationPending}
                     onClick={() => {
                       if (event.recurrence?.json) {
                         openRecurringSeriesAction('delete', event.sourceEventId, event.occurrenceDate);
                         return;
                       }
-                      void removeCustomEventById(event.sourceEventId);
+                      void handleRemoveCustomEvent(event.sourceEventId);
                     }}
                   >
                     Sil
@@ -2235,7 +2528,7 @@ export function TakvimPage() {
                   <div className="muted">Yıllık sabit tarih</div>
                 </div>
                 <span className={getFixedEventChipClassName(event.type)}>{getFixedEventTypeLabel(event.type)}</span>
-                <button className="danger-btn" onClick={() => { void removeFixedAnnualEventById(event.id); }}>Sil</button>
+                <button className="danger-btn" disabled={calendarMutationPending} onClick={() => { void handleRemoveFixedAnnualEvent(event.id); }}>Sil</button>
               </div>
             ))}
             {selectedDayEvents.length === 0 && selectedDayGoogleEvents.length === 0 && selectedDayBuiltInEvents.length === 0 && selectedDayFixedEvents.length === 0 ? <p className="muted">Seçili gün için etkinlik yok.</p> : null}
@@ -2265,6 +2558,7 @@ export function TakvimPage() {
                           {item.kind === 'custom' && item.recurring ? <span className="calendar-recurring-badge">Yinelenen</span> : null}
                           <button
                             className="secondary-btn"
+                            disabled={calendarMutationPending || item.kind === 'builtIn'}
                             onClick={() => {
                               if (item.kind === 'custom') {
                                 if (item.recurring) {
@@ -2280,26 +2574,25 @@ export function TakvimPage() {
                                 if (target) startEditingFixedEvent(target);
                               }
                             }}
-                            disabled={item.kind === 'builtIn'}
                           >
                             Düzenle
                           </button>
                           <button
                             className="danger-btn"
+                            disabled={calendarMutationPending || item.kind === 'builtIn'}
                             onClick={() => {
                               if (item.kind === 'custom') {
                                 if (item.recurring) {
                                   openRecurringSeriesAction('delete', item.eventId, item.occurrenceDate);
                                   return;
                                 }
-                                void removeCustomEventById(item.eventId);
+                                void handleRemoveCustomEvent(item.eventId);
                                 return;
                               }
                               if (item.kind === 'fixed') {
-                                void removeFixedAnnualEventById(item.eventId);
+                                void handleRemoveFixedAnnualEvent(item.eventId);
                               }
                             }}
-                            disabled={item.kind === 'builtIn'}
                           >
                             Sil
                           </button>
