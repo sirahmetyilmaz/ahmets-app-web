@@ -35,6 +35,14 @@
   align-items: center;
   justify-content: space-between;
   margin-bottom: 12px;
+  gap: 16px;
+}
+
+.calendar-month-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
 }
 
 .calendar-nav-btn {
@@ -52,6 +60,35 @@
 
 .calendar-nav-btn:hover {
   background: #1a1a1a;
+}
+
+.calendar-today-shortcut {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(180deg, rgba(14, 14, 14, 0.98), rgba(7, 7, 7, 1));
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  box-shadow: 0 10px 20px rgba(0, 0, 0, 0.24);
+  transition: transform 160ms ease, border-color 160ms ease, background 160ms ease;
+}
+
+.calendar-today-shortcut:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, 0.2);
+  background: linear-gradient(180deg, rgba(20, 20, 20, 0.98), rgba(10, 10, 10, 1));
+}
+
+.calendar-today-shortcut-day {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
 }
 
 .calendar-grid {
@@ -211,6 +248,56 @@
   color: #9fb3d8;
   font-size: 12px;
   margin-top: 6px;
+}
+
+.calendar-fab {
+  position: fixed;
+  right: 32px;
+  bottom: 32px;
+  width: 58px;
+  height: 58px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #1f7ef8, #0d63cf);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 34px;
+  line-height: 1;
+  box-shadow: 0 18px 36px rgba(15, 79, 167, 0.38);
+  z-index: 30;
+  transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease;
+}
+
+.calendar-fab:hover {
+  transform: translateY(-2px) scale(1.02);
+  box-shadow: 0 22px 42px rgba(15, 79, 167, 0.44);
+}
+
+.calendar-fab.open {
+  background: linear-gradient(180deg, #2d2d2d, #161616);
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.3);
+  transform: rotate(45deg);
+}
+
+@media (max-width: 720px) {
+  .calendar-head {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .calendar-month-nav {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .calendar-fab {
+    right: 18px;
+    bottom: 18px;
+    width: 54px;
+    height: 54px;
+  }
 }
 
 .list-wrap {

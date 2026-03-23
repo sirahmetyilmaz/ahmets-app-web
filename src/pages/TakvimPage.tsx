@@ -267,47 +267,16 @@ export function TakvimPage() {
   );
 
   const todayDateKey = getTodayDateKey();
-  const after45DateKey = new Date(Date.now() + 45 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const thisYear = new Date().getFullYear();
-  const upcomingEvents = useMemo<Array<{ id: string; date: string; endDate?: string; title: string; time: string; source: string }>>(() => {
-    const fixedMapped = fixedAnnualEvents.map((event) => ({
-      id: `fixed-upcoming-${event.id}`,
-      date: `${thisYear}-${event.month.padStart(2, '0')}-${event.day.padStart(2, '0')}`,
-      time: '',
-      title: getFixedEventDisplayTitle(event.title, event.type),
-      source: getFixedEventTypeLabel(event.type),
-    }));
-    const googleMapped = googleEvents.map((event) => ({
-      id: `google-upcoming-${event.id}`,
-      date: event.date,
-      time: '',
-      title: event.title,
-      source: 'Google' as const,
-    }));
-    const builtInMapped = collapseBuiltInSpecialDaysForList(resolveBuiltInSpecialDaysForYears([thisYear, thisYear + 1]))
-      .filter((event) => event.date <= after45DateKey && (event.endDate || event.date) >= todayDateKey)
-      .map((event) => ({
-        id: `builtin-upcoming-${event.id}`,
-        date: event.date,
-        endDate: event.endDate,
-        time: '',
-        title: event.title,
-        source: event.source,
-      }));
-    return [
-      ...customEvents.map((event) => ({ id: event.id, date: event.date, title: event.title, time: event.time || '', source: 'Normal' })),
-      ...fixedMapped,
-      ...builtInMapped,
-      ...googleMapped,
-    ]
-      .filter((event) => event.date >= todayDateKey && event.date <= after45DateKey)
-      .sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || ''))
-      .slice(0, 45);
-  }, [after45DateKey, customEvents, fixedAnnualEvents, googleEvents, thisYear, todayDateKey]);
+  const todayDateNumber = new Date(`${todayDateKey}T00:00:00`).getDate();
   const selectedDayTotal = selectedDayEvents.length + selectedDayGoogleEvents.length + selectedDayFixedEvents.length + selectedDayBuiltInEvents.length;
   const monthlyVisibleEvents = monthDays
     .filter((cell) => cell.isCurrentMonth)
     .reduce((total, cell) => total + (eventMap.get(cell.date)?.length || 0), 0);
+  const jumpToToday = () => {
+    setSelectedDate(todayDateKey);
+    const todayDate = new Date(`${todayDateKey}T00:00:00`);
+    setDisplayMonth(new Date(todayDate.getFullYear(), todayDate.getMonth(), 1));
+  };
 
   return (
     <section className="calendar-page">
@@ -331,60 +300,15 @@ export function TakvimPage() {
       </div>
       <div className="card calendar-main-card">
         <div className="calendar-head">
-          <button className="calendar-nav-btn" onClick={() => setDisplayMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))} aria-label="Önceki ay">‹</button>
-          <strong>{displayMonth.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })}</strong>
-          <button className="calendar-nav-btn" onClick={() => setDisplayMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))} aria-label="Sonraki ay">›</button>
-        </div>
-        <div className="row wrap calendar-panel-switches">
-          <button className={calendarAction === 'event' ? 'primary-btn' : 'secondary-btn'} onClick={() => setCalendarAction((prev) => (prev === 'event' ? null : 'event'))}>Etkinlik Ekle</button>
-        </div>
-        {calendarAction ? (
-          <div className="calendar-expand-panel">
-            <div className="selected-day-label">Seçili Gün: {formatDateTurkish(selectedDate)}</div>
-            <div className="row wrap">
-              <input className="text-input slim" type="date" value={selectedDate} onChange={(event) => setSelectedDate(event.target.value)} />
-              <input
-                className="text-input slim"
-                value={eventTitle}
-                onChange={(event) => setEventTitle(event.target.value)}
-                placeholder={eventKind === 'fixed' && fixedType === 'birthday' ? 'Kimin doğum günü?' : eventKind === 'fixed' && fixedType === 'myBirthday' ? 'Başlık (isteğe bağlı)' : 'Etkinlik başlığı'}
-              />
-              <select className="text-input slim" value={eventKind} onChange={(event) => setEventKind(event.target.value as 'normal' | 'fixed')}>
-                <option value="normal">Normal Etkinlik</option>
-                <option value="fixed">Yıllık Sabit Etkinlik</option>
-              </select>
-              {eventKind === 'fixed' ? (
-                <select className="text-input slim" value={fixedType} onChange={(event) => setFixedType(event.target.value as 'birthday' | 'myBirthday' | 'other')}>
-                  <option value="other">Diğer</option>
-                  <option value="birthday">Doğum Günü</option>
-                  <option value="myBirthday" disabled={hasMyBirthdayEvent}>Kendi Doğum Günüm</option>
-                </select>
-              ) : null}
-              <button className="primary-btn" onClick={() => {
-                const isCreated = eventKind === 'fixed' ? addFixedEvent() : addCustomEvent();
-                if (isCreated) setCalendarAction(null);
-              }}>
-                Ekle
-              </button>
-            </div>
-            {eventKind === 'normal' ? (
-              <>
-                <div className="selected-day-label">Seçilen Saat: {eventTime || 'Saat seçilmedi (saatsiz etkinlik oluşur)'}</div>
-                <div className="calendar-time-controls row wrap">
-                  <input
-                    className="text-input slim"
-                    type="time"
-                    step={60}
-                    value={eventTime}
-                    onChange={(event) => setEventTime(formatHourMinuteInput(event.target.value))}
-                  />
-                  {eventTime ? <button className="secondary-btn" onClick={() => setEventTime('')}>Saati Temizle</button> : null}
-                </div>
-                <div className="calendar-time-help">Dakikalı saat girebilirsin. Örn: 09:15</div>
-              </>
-            ) : null}
+          <div className="calendar-month-nav">
+            <button className="calendar-nav-btn" onClick={() => setDisplayMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))} aria-label="Önceki ay">‹</button>
+            <strong>{displayMonth.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })}</strong>
+            <button className="calendar-nav-btn" onClick={() => setDisplayMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))} aria-label="Sonraki ay">›</button>
           </div>
-        ) : null}
+          <button className="calendar-today-shortcut" onClick={jumpToToday} aria-label="Bugünün tarihine git" title="Bugünün tarihine git">
+            <span className="calendar-today-shortcut-day">{todayDateNumber}</span>
+          </button>
+        </div>
         <div className="calendar-grid week">
           {['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'].map((label) => (
             <div key={label} className="calendar-weekday">{label}</div>
@@ -408,11 +332,9 @@ export function TakvimPage() {
                 key={cell.date}
                 className={className}
                 onClick={() => {
-                  const isSameDay = selectedDate === cell.date;
                   setSelectedDate(cell.date);
                   const nextMonth = new Date(`${cell.date}T00:00:00`);
                   setDisplayMonth(new Date(nextMonth.getFullYear(), nextMonth.getMonth(), 1));
-                  setCalendarAction(isSameDay ? 'event' : null);
                   setEventKind('normal');
                 }}
               >
@@ -429,6 +351,76 @@ export function TakvimPage() {
           })}
         </div>
       </div>
+      <button
+        type="button"
+        className={`calendar-fab ${calendarAction === 'event' ? 'open' : ''}`}
+        onClick={() => setCalendarAction((prev) => (prev === 'event' ? null : 'event'))}
+        aria-label={calendarAction === 'event' ? 'Etkinlik ekleme panelini kapat' : 'Etkinlik ekleme panelini aç'}
+        title={calendarAction === 'event' ? 'Etkinlik panelini kapat' : 'Etkinlik ekle'}
+      >
+        +
+      </button>
+      {calendarAction === 'event' ? (
+        <div className="inline-modal-overlay" onClick={() => setCalendarAction(null)}>
+          <div className="inline-modal-card" onClick={(event) => event.stopPropagation()}>
+            <div className="row between wrap">
+              <h3>Etkinlik Ekle</h3>
+              <button className="secondary-btn" onClick={() => setCalendarAction(null)}>Kapat</button>
+            </div>
+            <div className="selected-day-label">Seçili Gün: {formatDateTurkish(selectedDate)}</div>
+            <div className="row wrap">
+              <input className="text-input slim" type="date" value={selectedDate} onChange={(event) => setSelectedDate(event.target.value)} />
+              <input
+                className="text-input slim"
+                value={eventTitle}
+                onChange={(event) => setEventTitle(event.target.value)}
+                placeholder={eventKind === 'fixed' && fixedType === 'birthday' ? 'Kimin doğum günü?' : eventKind === 'fixed' && fixedType === 'myBirthday' ? 'Başlık (isteğe bağlı)' : 'Etkinlik başlığı'}
+              />
+              <select className="text-input slim" value={eventKind} onChange={(event) => setEventKind(event.target.value as 'normal' | 'fixed')}>
+                <option value="normal">Normal Etkinlik</option>
+                <option value="fixed">Yıllık Sabit Etkinlik</option>
+              </select>
+              {eventKind === 'fixed' ? (
+                <select className="text-input slim" value={fixedType} onChange={(event) => setFixedType(event.target.value as 'birthday' | 'myBirthday' | 'other')}>
+                  <option value="other">Diğer</option>
+                  <option value="birthday">Doğum Günü</option>
+                  <option value="myBirthday" disabled={hasMyBirthdayEvent}>Kendi Doğum Günüm</option>
+                </select>
+              ) : null}
+            </div>
+            {eventKind === 'normal' ? (
+              <>
+                <div className="selected-day-label">Seçilen Saat: {eventTime || 'Saat seçilmedi (saatsiz etkinlik oluşur)'}</div>
+                <div className="calendar-time-controls row wrap">
+                  <input
+                    className="text-input slim"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={5}
+                    value={eventTime}
+                    onChange={(event) => setEventTime(formatHourMinuteInput(event.target.value))}
+                    placeholder="24 saat • 09:15"
+                  />
+                  {eventTime ? <button className="secondary-btn" onClick={() => setEventTime('')}>Saati Temizle</button> : null}
+                </div>
+                <div className="calendar-time-help">24 saatlik format kullan. Örn: 09:15 veya 21:30</div>
+              </>
+            ) : null}
+            <div className="row wrap">
+              <button
+                className="primary-btn"
+                onClick={() => {
+                  const isCreated = eventKind === 'fixed' ? addFixedEvent() : addCustomEvent();
+                  if (isCreated) setCalendarAction(null);
+                }}
+              >
+                Ekle
+              </button>
+              <button className="secondary-btn" onClick={() => setCalendarAction(null)}>Vazgeç</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <div className="two-col">
         <div className="card calendar-detail-card">
@@ -497,10 +489,12 @@ export function TakvimPage() {
                           {editingDateKind === 'normal' ? (
                             <input
                               className="text-input slim"
-                              type="time"
-                              step={60}
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={5}
                               value={editingTime}
                               onChange={(currentEvent) => setEditingTime(formatHourMinuteInput(currentEvent.target.value))}
+                              placeholder="24 saat • 09:15"
                             />
                           ) : (
                             <select className="text-input slim" value={editingFixedType} onChange={(currentEvent) => setEditingFixedType(currentEvent.target.value as 'birthday' | 'myBirthday' | 'other')}>
@@ -563,22 +557,6 @@ export function TakvimPage() {
         </div>
       </div>
 
-      <div className="card">
-        <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="clock" className="tool-icon" /></span><span>Yaklaşan Etkinlikler</span></h3>
-        <div className="list-wrap">
-          {upcomingEvents
-            .map((event) => (
-              <div key={`upcoming-${event.id}`} className="list-item">
-                <div>
-                  <strong>{event.endDate ? formatDateRangeTurkish(event.date, event.endDate) : formatDateTimeTurkish(event.date, event.time)}</strong>
-                  <div>{event.title}</div>
-                </div>
-                <span className={getSourceChipClassName(event.source)}>{getSourceChipLabel(event.source)}</span>
-              </div>
-            ))}
-          {upcomingEvents.length === 0 ? <p className="muted">Önümüzdeki 45 günde etkinlik yok.</p> : null}
-        </div>
-      </div>
     </section>
   );
 }
