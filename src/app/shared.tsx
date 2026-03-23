@@ -488,6 +488,18 @@ export const getTodayDateKey = () => {
   return `${now.getFullYear()}-${month}-${day}`;
 };
 
+export const getCurrentWeekDateKey = () => {
+  const now = new Date();
+  const startOfWeek = new Date(now);
+  const dayOfWeek = startOfWeek.getDay();
+  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+  startOfWeek.setDate(startOfWeek.getDate() + diffToMonday);
+  startOfWeek.setHours(0, 0, 0, 0);
+  const month = String(startOfWeek.getMonth() + 1).padStart(2, '0');
+  const day = String(startOfWeek.getDate()).padStart(2, '0');
+  return `${startOfWeek.getFullYear()}-${month}-${day}`;
+};
+
 export const downloadTextFile = (fileName: string, content: string) => {
   const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
