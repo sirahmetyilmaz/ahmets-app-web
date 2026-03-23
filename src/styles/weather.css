@@ -146,6 +146,7 @@
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
   min-width: 0;
+  width: 100%;
 }
 
 .countdown-picker-btn {
@@ -160,6 +161,59 @@
 
 .countdown-picker-btn .tool-icon {
   font-size: 15px;
+}
+
+.countdown-custom-modal {
+  width: min(100%, 560px);
+  background:
+    radial-gradient(circle at top right, rgba(56, 189, 248, 0.14), transparent 34%),
+    linear-gradient(180deg, rgba(14, 14, 14, 0.98), rgba(8, 8, 8, 1));
+}
+
+.countdown-custom-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.countdown-custom-field {
+  display: grid;
+  gap: 8px;
+}
+
+.countdown-custom-field span {
+  color: #b8c7df;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.countdown-custom-preview {
+  border: 1px solid rgba(99, 169, 255, 0.22);
+  border-radius: 16px;
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #eef4ff;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-align: center;
+}
+
+.countdown-custom-preview small {
+  display: block;
+  margin-top: 6px;
+  color: #a9bfdc;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+@media (max-width: 640px) {
+  .countdown-custom-picker-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .settings-panel {

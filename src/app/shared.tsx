@@ -202,11 +202,39 @@ export interface CountdownItem {
   targetDate: string;
 }
 
+export type EventNotification =
+  | {
+    type: 'notification';
+    offsetMinutes: number;
+  }
+  | {
+    type: 'notification';
+    daysBefore: number;
+    atTime: string;
+  };
+
 export interface CustomEvent {
   id: string;
   date: string;
   title: string;
+  description?: string;
   time?: string;
+  notifications?: EventNotification[];
+  recurrence?: {
+    label: string;
+    rrule: string;
+    exdates?: string[];
+    json: {
+      freq: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
+      interval?: number;
+      byDay?: string[];
+      bySetPos?: number;
+      byMonth?: number;
+      byMonthDay?: number;
+      until?: string;
+      count?: number;
+    };
+  };
   isImportant?: boolean;
 }
 
@@ -215,6 +243,7 @@ export interface FixedAnnualEvent {
   month: string;
   day: string;
   title: string;
+  description?: string;
   type?: 'birthday' | 'myBirthday' | 'other';
 }
 

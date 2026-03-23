@@ -1,0 +1,302 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  writeBatch,
+} from 'firebase/firestore';
+
+import { db } from './firebase';
+import { SYNC_STORAGE_KEYS, type SyncStorageKey } from './syncKeys';
+
+export type StorageSnapshot = Record<string, string>;
+export type FirestoreReadableValue = null | string | number | boolean | FirestoreReadableValue[] | { [key: string]: FirestoreReadableValue };
+
+type CloudSyncDescriptor = {
+  key: SyncStorageKey;
+  collectionId: string;
+  docId: string;
+};
+
+const CLOUD_SYNC_DESCRIPTORS: CloudSyncDescriptor[] = [
+  { key: '@HomeScreen:goal', collectionId: 'home', docId: 'goal' },
+  { key: '@HomeScreen:weeklyChecklist', collectionId: 'home', docId: 'weeklyChecklist' },
+  { key: '@HomeScreen:countdownsArray', collectionId: 'home', docId: 'countdowns' },
+  { key: '@HomeScreen:draft', collectionId: 'home', docId: 'draft' },
+  { key: '@TakvimScreen:customEvents', collectionId: 'calendar', docId: 'customEvents' },
+  { key: '@TakvimScreen:fixedAnnualEvents', collectionId: 'calendar', docId: 'fixedAnnualEvents' },
+  { key: '@TakvimScreen:draft', collectionId: 'calendar', docId: 'draft' },
+  { key: '@Settings:birthday', collectionId: 'settings', docId: 'birthday' },
+  { key: '@CeviriScreen:learnedWords', collectionId: 'translation', docId: 'learnedWords' },
+  { key: '@CeviriScreen:recentSearches', collectionId: 'translation', docId: 'recentSearches' },
+  { key: '@AhmetGPT:chats', collectionId: 'chat', docId: 'sessions' },
+  { key: '@AhmetGPT:currentChatId', collectionId: 'chat', docId: 'currentSession' },
+  { key: '@TtsScreen:text', collectionId: 'tts', docId: 'text' },
+  { key: '@TtsScreen:settings', collectionId: 'tts', docId: 'settings' },
+  { key: '@AhmetApp:notesArray', collectionId: 'notes', docId: 'items' },
+  { key: '@AhmetApp:notesTrash', collectionId: 'notes', docId: 'trash' },
+  { key: '@Kitaplik:books', collectionId: 'library', docId: 'books' },
+  { key: '@Kitaplik:draft', collectionId: 'library', docId: 'draft' },
+  { key: '@OrtalamaApp:vizeYuzde', collectionId: 'average', docId: 'vizeYuzde' },
+  { key: '@OrtalamaApp:finalYuzde', collectionId: 'average', docId: 'finalYuzde' },
+  { key: '@OrtalamaApp:passingAverage', collectionId: 'average', docId: 'passingAverage' },
+  { key: '@OrtalamaApp:minFinalGrade', collectionId: 'average', docId: 'minFinalGrade' },
+  { key: '@MetinAnaliz:text', collectionId: 'analysis', docId: 'text' },
+  { key: '@Cekilis:state', collectionId: 'draw', docId: 'state' },
+  { key: '@Sinema:list', collectionId: 'cinema', docId: 'items' },
+  { key: '@Sinema:draft', collectionId: 'cinema', docId: 'draft' },
+  { key: '@Finance:krediKartiAsgariDraft', collectionId: 'finance', docId: 'creditCardMinimumDraft' },
+  { key: '@Finance:krediKartiGecikmeDraft', collectionId: 'finance', docId: 'creditCardDelayDraft' },
+  { key: '@Finance:taksitliNakitAvansDraft', collectionId: 'finance', docId: 'cashAdvanceDraft' },
+];
+
+const DESCRIPTOR_BY_KEY = new Map<SyncStorageKey, CloudSyncDescriptor>(CLOUD_SYNC_DESCRIPTORS.map((descriptor) => [descriptor.key, descriptor]));
+const DESCRIPTOR_BY_PATH = new Map<string, CloudSyncDescriptor>(CLOUD_SYNC_DESCRIPTORS.map((descriptor) => [`${descriptor.collectionId}/${descriptor.docId}`, descriptor]));
+const UNIQUE_COLLECTION_IDS = [...new Set(CLOUD_SYNC_DESCRIPTORS.map((descriptor) => descriptor.collectionId))];
+
+export const hasSnapshotData = (snapshot: StorageSnapshot) => Object.keys(snapshot).length > 0;
+
+export const parseReadableValue = (value: string): FirestoreReadableValue => {
+  try {
+    return JSON.parse(value) as FirestoreReadableValue;
+  } catch {
+    return value;
+  }
+};
+
+export const buildStructuredSnapshot = (snapshot: StorageSnapshot) => {
+  const sections: Record<string, Record<string, FirestoreReadableValue>> = {};
+
+  Object.entries(snapshot).forEach(([key, value]) => {
+    const normalized = key.startsWith('@') ? key.slice(1) : key;
+    const [sectionName, ...rest] = normalized.split(':');
+    const itemName = rest.join(':') || 'value';
+    const sectionKey = sectionName || 'misc';
+
+    if (!sections[sectionKey]) {
+      sections[sectionKey] = {};
+    }
+
+    sections[sectionKey][itemName] = parseReadableValue(value);
+  });
+
+  return sections;
+};
+
+export const snapshotsEqual = (left: StorageSnapshot, right: StorageSnapshot) => {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every((key) => right[key] === left[key]);
+};
+
+export const fetchLegacyAppDataSnapshot = async (uid: string): Promise<StorageSnapshot> => {
+  if (!db) return {};
+  const firestore = db;
+  const ref = doc(firestore, 'users', uid, 'appData', 'main');
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return {};
+  const data = snap.data()?.data;
+  if (!data || typeof data !== 'object') return {};
+  return Object.entries(data).reduce<StorageSnapshot>((acc, [key, value]) => {
+    if (typeof value === 'string') acc[key] = value;
+    return acc;
+  }, {});
+};
+
+export const fetchModularCloudSnapshot = async (uid: string): Promise<StorageSnapshot> => {
+  if (!db) return {};
+  const firestore = db;
+  const snapshot: StorageSnapshot = {};
+  const collections = await Promise.all(
+    UNIQUE_COLLECTION_IDS.map(async (collectionId) => {
+      const docsSnapshot = await getDocs(collection(firestore, 'users', uid, collectionId));
+      return { collectionId, docsSnapshot };
+    })
+  );
+
+  collections.forEach(({ collectionId, docsSnapshot }) => {
+    docsSnapshot.forEach((docSnap) => {
+      const descriptor = DESCRIPTOR_BY_PATH.get(`${collectionId}/${docSnap.id}`);
+      const value = docSnap.data()?.value;
+      if (!descriptor || typeof value !== 'string') return;
+      snapshot[descriptor.key] = value;
+    });
+  });
+
+  return snapshot;
+};
+
+export const backupSnapshotToAppMeta = async (uid: string, snapshot: StorageSnapshot, reason: string) => {
+  if (!db || !hasSnapshotData(snapshot)) return;
+  const firestore = db;
+  const payload = {
+    data: snapshot,
+    structuredData: buildStructuredSnapshot(snapshot),
+    updatedAt: serverTimestamp(),
+    reason,
+    schemaVersion: 2,
+  };
+  const batch = writeBatch(firestore);
+  batch.set(
+    doc(firestore, 'users', uid, 'appMeta', 'snapshotBackup'),
+    payload,
+    { merge: true }
+  );
+  batch.set(
+    doc(collection(firestore, 'users', uid, 'appMeta', 'snapshotHistory')),
+    {
+      ...payload,
+      createdAt: serverTimestamp(),
+    }
+  );
+  await batch.commit();
+};
+
+export const markMigrationCompleted = async (uid: string, migratedKeys: string[]) => {
+  if (!db) return;
+  const firestore = db;
+  await setDoc(
+    doc(firestore, 'users', uid, 'appMeta', 'migrationStatus'),
+    {
+      migratedAt: serverTimestamp(),
+      migratedKeys,
+      schemaVersion: 2,
+    },
+    { merge: true }
+  );
+};
+
+export const uploadSnapshotToCollections = async (
+  uid: string,
+  nextSnapshot: StorageSnapshot,
+  previousSnapshot: StorageSnapshot
+) => {
+  if (!db) return { uploaded: false };
+  const firestore = db;
+
+  const batch = writeBatch(firestore);
+  let hasChanges = false;
+
+  for (const key of SYNC_STORAGE_KEYS) {
+    const descriptor = DESCRIPTOR_BY_KEY.get(key);
+    if (!descriptor) continue;
+    const nextValue = nextSnapshot[key];
+    const previousValue = previousSnapshot[key];
+    if (nextValue === previousValue) continue;
+    const targetDoc = doc(firestore, 'users', uid, descriptor.collectionId, descriptor.docId);
+    hasChanges = true;
+    if (typeof nextValue === 'string') {
+      batch.set(
+        targetDoc,
+        {
+          key,
+          value: nextValue,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } else {
+      batch.delete(targetDoc);
+    }
+  }
+
+  if (!hasChanges) return { uploaded: false };
+  await batch.commit();
+  return { uploaded: true };
+};
+
+export const transactManagedJsonValue = async <T,>(
+  uid: string,
+  key: SyncStorageKey,
+  fallback: T,
+  updater: (currentValue: T) => T
+): Promise<T> => {
+  if (!db) return updater(fallback);
+  const firestore = db;
+  const descriptor = DESCRIPTOR_BY_KEY.get(key);
+  if (!descriptor) return updater(fallback);
+
+  const targetDoc = doc(firestore, 'users', uid, descriptor.collectionId, descriptor.docId);
+
+  return runTransaction(firestore, async (transaction) => {
+    const snap = await transaction.get(targetDoc);
+    let currentValue = fallback;
+    const rawValue = snap.data()?.value;
+
+    if (typeof rawValue === 'string') {
+      try {
+        currentValue = JSON.parse(rawValue) as T;
+      } catch {
+        currentValue = fallback;
+      }
+    }
+
+    const nextValue = updater(currentValue);
+    transaction.set(
+      targetDoc,
+      {
+        key,
+        value: JSON.stringify(nextValue),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return nextValue;
+  });
+};
+
+export const migrateLegacySnapshotToCollections = async (uid: string, legacySnapshot: StorageSnapshot) => {
+  if (!db || !hasSnapshotData(legacySnapshot)) return { migrated: false };
+  const firestore = db;
+
+  const batch = writeBatch(firestore);
+  let migratedKeys = 0;
+
+  for (const key of SYNC_STORAGE_KEYS) {
+    const descriptor = DESCRIPTOR_BY_KEY.get(key);
+    const value = legacySnapshot[key];
+    if (!descriptor || typeof value !== 'string') continue;
+    batch.set(
+      doc(firestore, 'users', uid, descriptor.collectionId, descriptor.docId),
+      {
+        key,
+        value,
+        migratedFrom: 'appData/main',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    migratedKeys += 1;
+  }
+
+  if (!migratedKeys) return { migrated: false };
+  await batch.commit();
+  await backupSnapshotToAppMeta(uid, legacySnapshot, 'legacy-appData-migration');
+  await markMigrationCompleted(uid, Object.keys(legacySnapshot));
+  return { migrated: true, migratedKeys };
+};
+
+export const createManagedLocalSnapshot = () => {
+  const snapshot: StorageSnapshot = {};
+  for (const key of SYNC_STORAGE_KEYS) {
+    const value = localStorage.getItem(key);
+    if (value !== null) snapshot[key] = value;
+  }
+  return snapshot;
+};
+
+export const writeManagedLocalSnapshot = (snapshot: StorageSnapshot) => {
+  Object.entries(snapshot).forEach(([key, value]) => {
+    localStorage.setItem(key, value);
+  });
+};
+
+export const clearManagedLocalSnapshot = () => {
+  for (const key of SYNC_STORAGE_KEYS) {
+    localStorage.removeItem(key);
+  }
+};

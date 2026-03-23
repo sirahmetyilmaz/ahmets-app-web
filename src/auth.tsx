@@ -6,14 +6,23 @@ import {
   signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
-import { auth, db, firebaseEnabled } from './firebase';
+import { auth, firebaseEnabled } from './firebase';
+import {
+  backupSnapshotToAppMeta,
+  clearManagedLocalSnapshot,
+  createManagedLocalSnapshot,
+  fetchLegacyAppDataSnapshot,
+  fetchModularCloudSnapshot,
+  hasSnapshotData,
+  migrateLegacySnapshotToCollections,
+  snapshotsEqual,
+  type StorageSnapshot,
+  uploadSnapshotToCollections,
+  writeManagedLocalSnapshot,
+} from './cloudSync';
 import { SYNC_STORAGE_KEYS } from './syncKeys';
-
-type StorageSnapshot = Record<string, string>;
-type FirestoreReadableValue = null | string | number | boolean | FirestoreReadableValue[] | { [key: string]: FirestoreReadableValue };
 
 interface AuthContextValue {
   user: User | null;
@@ -30,94 +39,6 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 const MANAGED_SYNC_KEYS = new Set<string>(SYNC_STORAGE_KEYS);
 const AUTO_SYNC_DEBOUNCE_MS = 900;
 const ACTIVE_USER_ID_KEY = '@Auth:activeUserId';
-const CLOUD_MAIN_DOC_ID = 'main';
-const CLOUD_BACKUP_DOC_ID = 'mainBackup';
-
-const readLocalSnapshot = (): StorageSnapshot => {
-  const snapshot: StorageSnapshot = {};
-  for (const key of SYNC_STORAGE_KEYS) {
-    const value = localStorage.getItem(key);
-    if (value !== null) snapshot[key] = value;
-  }
-  return snapshot;
-};
-
-const writeLocalSnapshot = (snapshot: StorageSnapshot) => {
-  Object.entries(snapshot).forEach(([key, value]) => {
-    localStorage.setItem(key, value);
-  });
-};
-
-const clearManagedLocalSnapshot = () => {
-  for (const key of SYNC_STORAGE_KEYS) {
-    localStorage.removeItem(key);
-  }
-};
-
-const hasSnapshotData = (snapshot: StorageSnapshot) => Object.keys(snapshot).length > 0;
-
-const parseReadableValue = (value: string): FirestoreReadableValue => {
-  try {
-    return JSON.parse(value) as FirestoreReadableValue;
-  } catch {
-    return value;
-  }
-};
-
-const buildStructuredSnapshot = (snapshot: StorageSnapshot) => {
-  const sections: Record<string, Record<string, FirestoreReadableValue>> = {};
-
-  Object.entries(snapshot).forEach(([key, value]) => {
-    const normalized = key.startsWith('@') ? key.slice(1) : key;
-    const [sectionName, ...rest] = normalized.split(':');
-    const itemName = rest.join(':') || 'value';
-    const sectionKey = sectionName || 'misc';
-
-    if (!sections[sectionKey]) {
-      sections[sectionKey] = {};
-    }
-
-    sections[sectionKey][itemName] = parseReadableValue(value);
-  });
-
-  return sections;
-};
-
-const snapshotsEqual = (left: StorageSnapshot, right: StorageSnapshot) => {
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  if (leftKeys.length !== rightKeys.length) return false;
-  return leftKeys.every((key) => right[key] === left[key]);
-};
-
-const fetchCloudSnapshot = async (uid: string): Promise<StorageSnapshot> => {
-  if (!db) return {};
-  const ref = doc(db, 'users', uid, 'appData', CLOUD_MAIN_DOC_ID);
-  const snap = await getDoc(ref);
-  if (!snap.exists()) return {};
-  const data = snap.data()?.data;
-  if (!data || typeof data !== 'object') return {};
-  return Object.entries(data).reduce<StorageSnapshot>((acc, [key, value]) => {
-    if (typeof value === 'string') acc[key] = value;
-    return acc;
-  }, {});
-};
-
-const backupCloudSnapshot = async (uid: string, snapshot: StorageSnapshot, reason: string) => {
-  if (!db || !hasSnapshotData(snapshot)) return;
-  await setDoc(
-    doc(db, 'users', uid, 'appData', CLOUD_BACKUP_DOC_ID),
-    {
-      data: snapshot,
-      structuredData: buildStructuredSnapshot(snapshot),
-      updatedAt: serverTimestamp(),
-      reason,
-      source: 'web',
-      backupVersion: 2,
-    },
-    { merge: true }
-  );
-};
 
 const uploadLocalToCloud = async (
   uid: string,
@@ -127,9 +48,8 @@ const uploadLocalToCloud = async (
     allowEmpty?: boolean;
   }
 ) => {
-  if (!db) return { uploaded: false, skipped: 'db-unavailable' as const };
-  const localSnapshot = readLocalSnapshot();
-  const cloudSnapshot = options?.cloudSnapshot ?? (await fetchCloudSnapshot(uid));
+  const localSnapshot = createManagedLocalSnapshot();
+  const cloudSnapshot = options?.cloudSnapshot ?? (await fetchModularCloudSnapshot(uid));
   const hasLocal = hasSnapshotData(localSnapshot);
   const hasCloud = hasSnapshotData(cloudSnapshot);
 
@@ -146,20 +66,10 @@ const uploadLocalToCloud = async (
   }
 
   if (hasCloud && !snapshotsEqual(localSnapshot, cloudSnapshot)) {
-    await backupCloudSnapshot(uid, cloudSnapshot, options?.reason || 'pre-upload');
+    await backupSnapshotToAppMeta(uid, cloudSnapshot, options?.reason || 'pre-upload');
   }
 
-  await setDoc(
-    doc(db, 'users', uid, 'appData', CLOUD_MAIN_DOC_ID),
-    {
-      data: localSnapshot,
-      structuredData: buildStructuredSnapshot(localSnapshot),
-      updatedAt: serverTimestamp(),
-      lastSyncReason: options?.reason || 'manual',
-      lastSyncSource: 'web',
-    },
-    { merge: true }
-  );
+  await uploadSnapshotToCollections(uid, localSnapshot, cloudSnapshot);
 
   return { uploaded: true, skipped: null };
 };
@@ -244,7 +154,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (nextUser) {
         const previousUserId = localStorage.getItem(ACTIVE_USER_ID_KEY);
         const userChanged = Boolean(previousUserId) && previousUserId !== nextUser.uid;
-        const cloud = await fetchCloudSnapshot(nextUser.uid);
+        let cloud = await fetchModularCloudSnapshot(nextUser.uid);
+        if (!hasSnapshotData(cloud)) {
+          const legacySnapshot = await fetchLegacyAppDataSnapshot(nextUser.uid);
+          if (hasSnapshotData(legacySnapshot)) {
+            await migrateLegacySnapshotToCollections(nextUser.uid, legacySnapshot);
+            cloud = await fetchModularCloudSnapshot(nextUser.uid);
+          }
+        }
         suppressAutoSyncRef.current = true;
         try {
           if (userChanged) {
@@ -252,9 +169,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
           if (hasSnapshotData(cloud)) {
             clearManagedLocalSnapshot();
-            writeLocalSnapshot(cloud);
+            writeManagedLocalSnapshot(cloud);
           } else {
-            const localSnapshot = readLocalSnapshot();
+            const localSnapshot = createManagedLocalSnapshot();
             if (hasSnapshotData(localSnapshot)) {
               await uploadLocalToCloud(nextUser.uid, {
                 cloudSnapshot: cloud,

@@ -25,6 +25,36 @@ import type {
   UpcomingMonthlyEvent, CreditCardRates
 } from '../app/shared';
 
+const parseCountdownDateTimeInput = (value: string) => {
+  const trimmed = value.trim();
+  const match = trimmed.match(/^(\d{2})[./-](\d{2})[./-](\d{4})\s+([01]\d|2[0-3]):([0-5]\d)$/);
+  if (!match) return null;
+  const [, day, month, year, hour, minute] = match;
+  const normalized = `${year}-${month}-${day}T${hour}:${minute}:00`;
+  const parsed = new Date(normalized);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const isSameDate =
+    parsed.getFullYear() === Number(year) &&
+    parsed.getMonth() + 1 === Number(month) &&
+    parsed.getDate() === Number(day) &&
+    parsed.getHours() === Number(hour) &&
+    parsed.getMinutes() === Number(minute);
+  return isSameDate ? parsed : null;
+};
+
+const formatCountdownDateTime = (value: string) => {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  const pad = (num: number) => String(num).padStart(2, '0');
+  return `${pad(parsed.getDate())}.${pad(parsed.getMonth() + 1)}.${parsed.getFullYear()} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`;
+};
+
+const getWeekdayLabelFromParts = (year: string, month: string, day: string) => {
+  const parsed = new Date(`${year}-${month}-${day}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return parsed.toLocaleDateString('tr-TR', { weekday: 'long' });
+};
+
 export function HomePage() {
   const hourlyScrollRef = useRef<HTMLDivElement | null>(null);
   const hourlyDragStartXRef = useRef(0);
@@ -84,7 +114,12 @@ export function HomePage() {
   const [countdownTitle, setCountdownTitle] = useState(() => homeDraft.countdownTitle || '');
   const [countdownDateTime, setCountdownDateTime] = useState(() => homeDraft.countdownDateTime || '');
   const [countdowns, setCountdowns] = useState<CountdownItem[]>(() => loadJson<CountdownItem[]>(COUNTDOWNS_ARRAY_KEY, []));
-  const countdownDateTimeInputRef = useRef<HTMLInputElement | null>(null);
+  const [countdownPickerOpen, setCountdownPickerOpen] = useState(false);
+  const [countdownPickerDay, setCountdownPickerDay] = useState('01');
+  const [countdownPickerMonth, setCountdownPickerMonth] = useState('01');
+  const [countdownPickerYear, setCountdownPickerYear] = useState(String(new Date().getFullYear()));
+  const [countdownPickerHour, setCountdownPickerHour] = useState('12');
+  const [countdownPickerMinute, setCountdownPickerMinute] = useState('00');
   const [weatherCity, setWeatherCity] = useState(() => localStorage.getItem(WEATHER_CITY_KEY) || 'Istanbul');
   const [weatherDistrict, setWeatherDistrict] = useState(() => localStorage.getItem(WEATHER_DISTRICT_KEY) || '');
   const [weatherNeighborhood, setWeatherNeighborhood] = useState(() => localStorage.getItem(WEATHER_NEIGHBORHOOD_KEY) || '');
@@ -326,8 +361,8 @@ export function HomePage() {
 
   const addCountdown = () => {
     if (!countdownDateTime) return;
-    const parsed = new Date(countdownDateTime);
-    if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) return;
+    const parsed = parseCountdownDateTimeInput(countdownDateTime);
+    if (!parsed || Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) return;
     const title = countdownTitle.trim() || 'Yeni Geri Sayım';
     setCountdowns((prev) => [{ id: `${Date.now()}`, title, targetDate: parsed.toISOString() }, ...prev]);
     setCountdownTitle('');
@@ -335,14 +370,44 @@ export function HomePage() {
   };
 
   const openCountdownDatePicker = () => {
-    const input = countdownDateTimeInputRef.current;
-    if (!input) return;
-    if ('showPicker' in input && typeof input.showPicker === 'function') {
-      input.showPicker();
-      return;
+    const parsed = parseCountdownDateTimeInput(countdownDateTime);
+    const fallback = new Date(Date.now() + 60 * 60 * 1000);
+    const source = parsed || fallback;
+    setCountdownPickerDay(String(source.getDate()).padStart(2, '0'));
+    setCountdownPickerMonth(String(source.getMonth() + 1).padStart(2, '0'));
+    setCountdownPickerYear(String(source.getFullYear()));
+    setCountdownPickerHour(String(source.getHours()).padStart(2, '0'));
+    setCountdownPickerMinute(String(source.getMinutes()).padStart(2, '0'));
+    setCountdownPickerOpen(true);
+  };
+
+  const countdownPickerDayOptions = useMemo(() => {
+    const year = Number(countdownPickerYear);
+    const month = Number(countdownPickerMonth);
+    if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return ['01'];
+    const dayCount = new Date(year, month, 0).getDate();
+    return Array.from({ length: dayCount }, (_, index) => String(index + 1).padStart(2, '0'));
+  }, [countdownPickerMonth, countdownPickerYear]);
+
+  useEffect(() => {
+    if (!countdownPickerDayOptions.includes(countdownPickerDay)) {
+      setCountdownPickerDay(countdownPickerDayOptions[countdownPickerDayOptions.length - 1] || '01');
     }
-    input.focus();
-    input.click();
+  }, [countdownPickerDay, countdownPickerDayOptions]);
+
+  const applyCountdownPicker = () => {
+    const normalized = `${countdownPickerYear}-${countdownPickerMonth}-${countdownPickerDay}T${countdownPickerHour}:${countdownPickerMinute}:00`;
+    const parsed = new Date(normalized);
+    if (Number.isNaN(parsed.getTime())) return;
+    const isSame =
+      parsed.getFullYear() === Number(countdownPickerYear) &&
+      parsed.getMonth() + 1 === Number(countdownPickerMonth) &&
+      parsed.getDate() === Number(countdownPickerDay) &&
+      parsed.getHours() === Number(countdownPickerHour) &&
+      parsed.getMinutes() === Number(countdownPickerMinute);
+    if (!isSame) return;
+    setCountdownDateTime(formatCountdownDateTime(parsed.toISOString()));
+    setCountdownPickerOpen(false);
   };
 
   const getCountdownRemaining = (targetDate: string) => {
@@ -853,13 +918,14 @@ export function HomePage() {
           <input className="text-input slim" value={countdownTitle} onChange={(event) => setCountdownTitle(event.target.value)} placeholder="Başlık" />
           <div className="countdown-picker-group">
             <input
-              ref={countdownDateTimeInputRef}
               className="text-input slim countdown-picker-input"
-              type="datetime-local"
+              type="text"
+              inputMode="numeric"
+              maxLength={16}
               value={countdownDateTime}
               onChange={(event) => setCountdownDateTime(event.target.value)}
-              min={new Date().toISOString().slice(0, 16)}
               aria-label="Geri sayım tarih ve saati"
+              placeholder="gg.aa.yyyy ss:dd"
             />
             <button className="icon-btn countdown-picker-btn" type="button" onClick={openCountdownDatePicker} aria-label="Takvimden tarih ve saat seç">
               <ToolIcon name="calendar" className="tool-icon" />
@@ -867,12 +933,16 @@ export function HomePage() {
           </div>
           <button className="primary-btn" onClick={addCountdown}>Geri Sayım Ekle</button>
         </div>
+        <div className="calendar-time-help">
+          {countdownDateTime && !parseCountdownDateTimeInput(countdownDateTime) ? 'Geçerli format: gg.aa.yyyy ss:dd' : 'Format: gg.aa.yyyy ss:dd (24 saat)'}
+        </div>
         <div className="list-wrap">
           {countdowns.map((countdown) => (
             <div key={countdown.id} className="list-item">
               <div>
                 <strong>{countdown.title}</strong>
                 <div className="muted">{getCountdownRemaining(countdown.targetDate)}</div>
+                <div className="muted">{formatCountdownDateTime(countdown.targetDate)}</div>
               </div>
               <button className="danger-btn" onClick={() => setCountdowns((prev) => prev.filter((item) => item.id !== countdown.id))}>Sil</button>
             </div>
@@ -880,6 +950,80 @@ export function HomePage() {
           {countdowns.length === 0 ? <p className="muted">Henüz geri sayım yok.</p> : null}
         </div>
       </div>
+      {countdownPickerOpen ? (
+        <div className="inline-modal-overlay" onClick={() => setCountdownPickerOpen(false)}>
+          <div className="inline-modal-card countdown-custom-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="row between wrap">
+              <h3>Geri Sayım Tarihi Seç</h3>
+              <button className="secondary-btn" onClick={() => setCountdownPickerOpen(false)}>Kapat</button>
+            </div>
+            <div className="calendar-time-help">Sıralama gün, ay, yıl ve 24 saat biçimindedir.</div>
+            <div className="countdown-custom-picker-grid">
+              <label className="countdown-custom-field">
+                <span>Gün</span>
+                <select className="text-input slim" value={countdownPickerDay} onChange={(event) => setCountdownPickerDay(event.target.value)}>
+                  {countdownPickerDayOptions.map((day) => (
+                    <option key={day} value={day}>{day}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="countdown-custom-field">
+                <span>Ay</span>
+                <select className="text-input slim" value={countdownPickerMonth} onChange={(event) => setCountdownPickerMonth(event.target.value)}>
+                  {[
+                    ['01', 'Ocak'],
+                    ['02', 'Şubat'],
+                    ['03', 'Mart'],
+                    ['04', 'Nisan'],
+                    ['05', 'Mayıs'],
+                    ['06', 'Haziran'],
+                    ['07', 'Temmuz'],
+                    ['08', 'Ağustos'],
+                    ['09', 'Eylül'],
+                    ['10', 'Ekim'],
+                    ['11', 'Kasım'],
+                    ['12', 'Aralık'],
+                  ].map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="countdown-custom-field">
+                <span>Yıl</span>
+                <select className="text-input slim" value={countdownPickerYear} onChange={(event) => setCountdownPickerYear(event.target.value)}>
+                  {Array.from({ length: 8 }, (_, index) => String(new Date().getFullYear() + index)).map((year) => (
+                    <option key={year} value={year}>{year}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="countdown-custom-field">
+                <span>Saat</span>
+                <select className="text-input slim" value={countdownPickerHour} onChange={(event) => setCountdownPickerHour(event.target.value)}>
+                  {Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0')).map((hour) => (
+                    <option key={hour} value={hour}>{hour}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="countdown-custom-field">
+                <span>Dakika</span>
+                <select className="text-input slim" value={countdownPickerMinute} onChange={(event) => setCountdownPickerMinute(event.target.value)}>
+                  {Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0')).map((minute) => (
+                    <option key={minute} value={minute}>{minute}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="countdown-custom-preview">
+              <div>{`${countdownPickerDay}.${countdownPickerMonth}.${countdownPickerYear} ${countdownPickerHour}:${countdownPickerMinute}`}</div>
+              <small>{getWeekdayLabelFromParts(countdownPickerYear, countdownPickerMonth, countdownPickerDay)}</small>
+            </div>
+            <div className="row wrap">
+              <button className="primary-btn" onClick={applyCountdownPicker}>Uygula</button>
+              <button className="secondary-btn" onClick={() => setCountdownPickerOpen(false)}>Vazgeç</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
