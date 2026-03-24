@@ -38,7 +38,138 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 const MANAGED_SYNC_KEYS = new Set<string>(SYNC_STORAGE_KEYS);
 const AUTO_SYNC_DEBOUNCE_MS = 900;
+const PERIODIC_SYNC_INTERVAL_MS = 20000;
 const ACTIVE_USER_ID_KEY = '@Auth:activeUserId';
+const PENDING_SYNC_KEYS_KEY = '@Sync:pendingKeys';
+
+const safeParseJson = (value: string): unknown => {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+};
+
+const mergeArrayValues = (cloudArray: unknown[], localArray: unknown[]) => {
+  const mergedById = new Map<string, unknown>();
+  const mergedWithoutId: unknown[] = [];
+  const seenSerialized = new Set<string>();
+
+  const append = (item: unknown) => {
+    if (item && typeof item === 'object' && 'id' in (item as Record<string, unknown>)) {
+      const idValue = (item as Record<string, unknown>).id;
+      if (typeof idValue === 'string' || typeof idValue === 'number') {
+        mergedById.set(String(idValue), item);
+        return;
+      }
+    }
+
+    const serialized = JSON.stringify(item);
+    if (seenSerialized.has(serialized)) return;
+    seenSerialized.add(serialized);
+    mergedWithoutId.push(item);
+  };
+
+  cloudArray.forEach(append);
+  localArray.forEach(append);
+
+  return [...mergedById.values(), ...mergedWithoutId];
+};
+
+const mergeStorageValue = (cloudValue: string, localValue: string) => {
+  const cloudParsed = safeParseJson(cloudValue);
+  const localParsed = safeParseJson(localValue);
+
+  if (Array.isArray(cloudParsed) && Array.isArray(localParsed)) {
+    return JSON.stringify(mergeArrayValues(cloudParsed, localParsed));
+  }
+
+  if (
+    cloudParsed &&
+    localParsed &&
+    typeof cloudParsed === 'object' &&
+    typeof localParsed === 'object' &&
+    !Array.isArray(cloudParsed) &&
+    !Array.isArray(localParsed)
+  ) {
+    return JSON.stringify({ ...cloudParsed, ...localParsed });
+  }
+
+  return localValue;
+};
+
+const readPendingSyncKeys = () => {
+  const raw = localStorage.getItem(PENDING_SYNC_KEYS_KEY);
+  if (!raw) return new Set<string>();
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set<string>();
+    return new Set(parsed.filter((item): item is string => typeof item === 'string'));
+  } catch {
+    return new Set<string>();
+  }
+};
+
+const writePendingSyncKeys = (keys: Set<string>) => {
+  if (!keys.size) {
+    localStorage.removeItem(PENDING_SYNC_KEYS_KEY);
+    return;
+  }
+  localStorage.setItem(PENDING_SYNC_KEYS_KEY, JSON.stringify([...keys]));
+};
+
+const markPendingSyncKey = (key: string) => {
+  const nextKeys = readPendingSyncKeys();
+  nextKeys.add(key);
+  writePendingSyncKeys(nextKeys);
+};
+
+const clearPendingSyncKeys = (keys?: Iterable<string>) => {
+  if (!keys) {
+    localStorage.removeItem(PENDING_SYNC_KEYS_KEY);
+    return;
+  }
+
+  const nextKeys = readPendingSyncKeys();
+  Array.from(keys).forEach((key) => nextKeys.delete(key));
+  writePendingSyncKeys(nextKeys);
+};
+
+const replaceManagedLocalSnapshot = (snapshot: StorageSnapshot) => {
+  clearManagedLocalSnapshot();
+  writeManagedLocalSnapshot(snapshot);
+};
+
+const buildResolvedSnapshot = (
+  cloudSnapshot: StorageSnapshot,
+  localSnapshot: StorageSnapshot,
+  pendingKeys: Set<string>,
+  mode: 'local-pending' | 'merge-pending'
+) => {
+  const nextSnapshot: StorageSnapshot = {};
+
+  for (const key of SYNC_STORAGE_KEYS) {
+    const cloudValue = cloudSnapshot[key];
+    const localValue = localSnapshot[key];
+
+    if (pendingKeys.has(key)) {
+      if (typeof localValue === 'string') {
+        nextSnapshot[key] =
+          mode === 'merge-pending' && typeof cloudValue === 'string'
+            ? mergeStorageValue(cloudValue, localValue)
+            : localValue;
+      }
+      continue;
+    }
+
+    if (typeof cloudValue === 'string') {
+      nextSnapshot[key] = cloudValue;
+    }
+  }
+
+  return nextSnapshot;
+};
 
 const uploadLocalToCloud = async (
   uid: string,
@@ -46,22 +177,31 @@ const uploadLocalToCloud = async (
     cloudSnapshot?: StorageSnapshot;
     reason?: string;
     allowEmpty?: boolean;
+    force?: boolean;
   }
 ) => {
   const localSnapshot = createManagedLocalSnapshot();
   const cloudSnapshot = options?.cloudSnapshot ?? (await fetchModularCloudSnapshot(uid));
+  const pendingKeys = readPendingSyncKeys();
   const hasLocal = hasSnapshotData(localSnapshot);
   const hasCloud = hasSnapshotData(cloudSnapshot);
 
-  if (!hasLocal && hasCloud && !options?.allowEmpty) {
+  if (!options?.force && pendingKeys.size === 0) {
+    return { uploaded: false, skipped: 'no-pending-keys' as const };
+  }
+
+  if (!hasLocal && hasCloud && !options?.allowEmpty && !options?.force) {
+    if (pendingKeys.size) clearPendingSyncKeys(pendingKeys);
     return { uploaded: false, skipped: 'empty-local-with-cloud' as const };
   }
 
-  if (!hasLocal && !hasCloud && !options?.allowEmpty) {
+  if (!hasLocal && !hasCloud && !options?.allowEmpty && !options?.force) {
+    if (pendingKeys.size) clearPendingSyncKeys(pendingKeys);
     return { uploaded: false, skipped: 'empty-local-and-cloud' as const };
   }
 
   if (hasCloud && snapshotsEqual(localSnapshot, cloudSnapshot)) {
+    if (pendingKeys.size) clearPendingSyncKeys(pendingKeys);
     return { uploaded: false, skipped: 'unchanged' as const };
   }
 
@@ -74,6 +214,7 @@ const uploadLocalToCloud = async (
   }
 
   await uploadSnapshotToCollections(uid, localSnapshot, cloudSnapshot);
+  if (pendingKeys.size) clearPendingSyncKeys(pendingKeys);
 
   return { uploaded: true, skipped: null };
 };
@@ -102,26 +243,91 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const runManagedSync = async () => {
-    const activeUser = userRef.current;
-    if (!activeUser || syncingRef.current) return;
+  const runManagedSync = async (
+    targetUserId?: string,
+    options?: {
+      cloudSnapshot?: StorageSnapshot;
+      reason?: string;
+      allowEmpty?: boolean;
+      force?: boolean;
+    }
+  ) => {
+    const activeUserId = targetUserId ?? userRef.current?.uid;
+    if (!activeUserId || syncingRef.current) return false;
+
     setSyncing(true);
     try {
-      await uploadLocalToCloud(activeUser.uid, { reason: 'auto-sync' });
+      const result = await uploadLocalToCloud(activeUserId, options);
+      return result.uploaded;
     } catch (error) {
       console.error('Managed sync failed.', error);
+      return false;
     } finally {
       setSyncing(false);
     }
   };
 
-  const scheduleManagedSync = () => {
+  const scheduleManagedSync = (reason: string) => {
     if (!userRef.current || suppressAutoSyncRef.current) return;
     clearAutoSyncTimeout();
     autoSyncTimeoutRef.current = window.setTimeout(() => {
       autoSyncTimeoutRef.current = null;
-      void runManagedSync();
+      void runManagedSync(undefined, { reason });
     }, AUTO_SYNC_DEBOUNCE_MS);
+  };
+
+  const hydrateLocalFromCloudIfNeeded = async (uid: string) => {
+    const previousUserId = localStorage.getItem(ACTIVE_USER_ID_KEY);
+    const userChanged = Boolean(previousUserId) && previousUserId !== uid;
+    let localSnapshot = createManagedLocalSnapshot();
+    let pendingKeys = readPendingSyncKeys();
+
+    let cloudSnapshot = await fetchModularCloudSnapshot(uid);
+    if (!hasSnapshotData(cloudSnapshot)) {
+      const legacySnapshot = await fetchLegacyAppDataSnapshot(uid);
+      if (hasSnapshotData(legacySnapshot)) {
+        await migrateLegacySnapshotToCollections(uid, legacySnapshot);
+        cloudSnapshot = await fetchModularCloudSnapshot(uid);
+      }
+    }
+
+    suppressAutoSyncRef.current = true;
+    try {
+      if (userChanged) {
+        clearManagedLocalSnapshot();
+        clearPendingSyncKeys();
+        localSnapshot = {};
+        pendingKeys = new Set<string>();
+      }
+
+      if (hasSnapshotData(cloudSnapshot)) {
+        const nextSnapshot = buildResolvedSnapshot(
+          cloudSnapshot,
+          localSnapshot,
+          pendingKeys,
+          'local-pending'
+        );
+        replaceManagedLocalSnapshot(nextSnapshot);
+
+        if (pendingKeys.size > 0) {
+          const refreshedCloudSnapshot = pendingKeys.size === 0 ? cloudSnapshot : await fetchModularCloudSnapshot(uid);
+          await runManagedSync(uid, {
+            cloudSnapshot: refreshedCloudSnapshot,
+            reason: userChanged ? 'initial-seed-after-user-change' : 'pending-local-sync',
+          });
+        }
+      } else if (hasSnapshotData(localSnapshot)) {
+        await runManagedSync(uid, {
+          cloudSnapshot,
+          reason: userChanged ? 'initial-seed-after-user-change' : 'initial-seed',
+          force: pendingKeys.size > 0 || true,
+        });
+      }
+
+      localStorage.setItem(ACTIVE_USER_ID_KEY, uid);
+    } finally {
+      suppressAutoSyncRef.current = false;
+    }
   };
 
   useEffect(() => {
@@ -130,15 +336,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     Storage.prototype.setItem = function patchedSetItem(key: string, value: string) {
       originalSetItem.call(this, key, value);
-      if (this === localStorage && MANAGED_SYNC_KEYS.has(key)) {
-        scheduleManagedSync();
+      if (this === localStorage && MANAGED_SYNC_KEYS.has(key) && !suppressAutoSyncRef.current) {
+        markPendingSyncKey(key);
+        scheduleManagedSync('storage-set');
       }
     };
 
     Storage.prototype.removeItem = function patchedRemoveItem(key: string) {
       originalRemoveItem.call(this, key);
-      if (this === localStorage && MANAGED_SYNC_KEYS.has(key)) {
-        scheduleManagedSync();
+      if (this === localStorage && MANAGED_SYNC_KEYS.has(key) && !suppressAutoSyncRef.current) {
+        markPendingSyncKey(key);
+        scheduleManagedSync('storage-remove');
       }
     };
 
@@ -154,42 +362,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
       return;
     }
+
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setLoading(true);
       setUser(nextUser);
+
       try {
         if (nextUser) {
-          const previousUserId = localStorage.getItem(ACTIVE_USER_ID_KEY);
-          const userChanged = Boolean(previousUserId) && previousUserId !== nextUser.uid;
-          let cloud = await fetchModularCloudSnapshot(nextUser.uid);
-          if (!hasSnapshotData(cloud)) {
-            const legacySnapshot = await fetchLegacyAppDataSnapshot(nextUser.uid);
-            if (hasSnapshotData(legacySnapshot)) {
-              await migrateLegacySnapshotToCollections(nextUser.uid, legacySnapshot);
-              cloud = await fetchModularCloudSnapshot(nextUser.uid);
-            }
-          }
-          suppressAutoSyncRef.current = true;
-          try {
-            if (userChanged) {
-              clearManagedLocalSnapshot();
-            }
-            if (hasSnapshotData(cloud)) {
-              clearManagedLocalSnapshot();
-              writeManagedLocalSnapshot(cloud);
-            } else {
-              const localSnapshot = createManagedLocalSnapshot();
-              if (hasSnapshotData(localSnapshot)) {
-                await uploadLocalToCloud(nextUser.uid, {
-                  cloudSnapshot: cloud,
-                  reason: userChanged ? 'initial-seed-after-user-change' : 'initial-seed',
-                });
-              }
-            }
-            localStorage.setItem(ACTIVE_USER_ID_KEY, nextUser.uid);
-          } finally {
-            suppressAutoSyncRef.current = false;
-          }
+          await hydrateLocalFromCloudIfNeeded(nextUser.uid);
         }
       } catch (error) {
         console.error('Auth bootstrap failed.', error);
@@ -198,23 +378,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setLoading(false);
       }
     });
+
     return () => unsub();
   }, []);
 
   useEffect(() => {
     if (!user) return;
-    const id = window.setInterval(() => {
-      void runManagedSync();
-    }, 20000);
+
+    const intervalId = window.setInterval(() => {
+      void hydrateLocalFromCloudIfNeeded(user.uid).catch((error) => {
+        console.error('Periodic sync hydration failed.', error);
+      });
+    }, PERIODIC_SYNC_INTERVAL_MS);
+
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
         clearAutoSyncTimeout();
-        void runManagedSync();
+        void runManagedSync(user.uid, { reason: 'visibility-hidden' });
+        return;
+      }
+
+      if (document.visibilityState === 'visible') {
+        void hydrateLocalFromCloudIfNeeded(user.uid).catch((error) => {
+          console.error('Visibility sync hydration failed.', error);
+        });
       }
     };
+
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      window.clearInterval(id);
+      window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [user]);
@@ -225,29 +418,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loading,
       syncing,
       login: async (email, password) => {
-        if (!auth) throw new Error('Firebase yapılandırması eksik.');
+        if (!auth) throw new Error('Firebase yapilandirmasi eksik.');
         await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
       },
       register: async (email, password) => {
-        if (!auth) throw new Error('Firebase yapılandırması eksik.');
+        if (!auth) throw new Error('Firebase yapilandirmasi eksik.');
         await createUserWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
       },
       resetPassword: async (email) => {
-        if (!auth) throw new Error('Firebase yapılandırması eksik.');
+        if (!auth) throw new Error('Firebase yapilandirmasi eksik.');
         await sendPasswordResetEmail(auth, email.trim().toLowerCase());
       },
       logout: async () => {
         if (!auth) return;
         if (auth.currentUser) {
           clearAutoSyncTimeout();
-          await runManagedSync();
+          await runManagedSync(auth.currentUser.uid, { reason: 'logout-flush' });
         }
         await signOut(auth);
       },
       syncNow: async () => {
         if (!user) return;
         clearAutoSyncTimeout();
-        await runManagedSync();
+        await hydrateLocalFromCloudIfNeeded(user.uid);
       },
     }),
     [loading, syncing, user]

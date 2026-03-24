@@ -24,6 +24,7 @@ import type {
   CinemaDrawType, FilmLengthFilter, TtsPersistedSettings, CinemaItem, BookItem, BookCoverSuggestion, HomeWeather, HomeHourlyForecastItem,
   UpcomingMonthlyEvent, CreditCardRates
 } from '../app/shared';
+import { appendArchiveItems, createArchiveItem } from '../archive';
 
 export function SinemaPage() {
   const cinemaDraft = useMemo(
@@ -273,6 +274,14 @@ export function SinemaPage() {
   const handleBulkDeleteFiltered = () => {
     if (filtered.length === 0) return;
     if (!window.confirm(`${filtered.length} kaydı silmek istediğinize emin misiniz?`)) return;
+    appendArchiveItems(...filtered.map((item) => createArchiveItem({
+      source: 'cinema',
+      reason: 'deleted',
+      title: item.title,
+      description: `${item.category}${item.year ? ` • ${item.year}` : ''}`,
+      originalId: item.id,
+      payload: item,
+    })));
     const filteredIds = new Set(filtered.map((item) => item.id));
     setItems((prev) => prev.filter((item) => !filteredIds.has(item.id)));
   };
@@ -280,6 +289,14 @@ export function SinemaPage() {
   const handleBulkDeleteAll = () => {
     if (items.length === 0) return;
     if (!window.confirm(`Listedeki ${items.length} kaydı silmek istediğinize emin misiniz?`)) return;
+    appendArchiveItems(...items.map((item) => createArchiveItem({
+      source: 'cinema',
+      reason: 'deleted',
+      title: item.title,
+      description: `${item.category}${item.year ? ` • ${item.year}` : ''}`,
+      originalId: item.id,
+      payload: item,
+    })));
     setItems([]);
     setGenreFilter('Tümü');
     setStatusFilter('Tümü');
@@ -348,6 +365,18 @@ export function SinemaPage() {
   const watchLaterCount = items.filter((item) => item.status === 'İzleyeceğim').length;
   const watchingCount = items.filter((item) => item.status === 'İzliyorum').length;
   const watchedCount = items.filter((item) => item.status === 'İzledim').length;
+
+  const deleteCinemaItem = (item: CinemaItem) => {
+    appendArchiveItems(createArchiveItem({
+      source: 'cinema',
+      reason: 'deleted',
+      title: item.title,
+      description: `${item.category}${item.year ? ` • ${item.year}` : ''}`,
+      originalId: item.id,
+      payload: item,
+    }));
+    setItems((prev) => prev.filter((row) => row.id !== item.id));
+  };
 
   return (
     <section>
@@ -449,7 +478,7 @@ export function SinemaPage() {
                 <button className={`secondary-btn action-btn-main status-cycle-btn ${item.status === 'İzleyeceğim' ? 'is-waiting' : item.status === 'İzliyorum' ? 'is-active' : 'is-done'}`} onClick={() => setItems((prev) => prev.map((row) => row.id === item.id ? normalizeCinemaItem({ ...row, status: nextCinemaStatus(row.status) }) || row : row))}>{item.status}</button>
                 <button className={`${item.startedAt ? 'chip-action watching' : 'chip-action waiting'} action-btn-state`} onClick={() => handleMarkStarted(item.id)}>{item.startedAt ? 'Başlamayı Sil' : 'Başlama'}</button>
                 <button className={`${item.finishedAt ? 'chip-action watched' : 'chip-action waiting'} action-btn-state`} onClick={() => handleMarkFinished(item.id)}>{item.finishedAt ? 'Bitişi Sil' : 'Bitiş'}</button>
-                <button className="danger-btn action-btn-danger" onClick={() => { if (!window.confirm('Bu kaydı silmek istediğinize emin misiniz?')) return; setItems((prev) => prev.filter((row) => row.id !== item.id)); }}>Sil</button>
+                <button className="danger-btn action-btn-danger" onClick={() => { if (!window.confirm('Bu kaydı silmek istediğinize emin misiniz?')) return; deleteCinemaItem(item); }}>Sil</button>
               </div>
             </div>
           ))}

@@ -1,33 +1,22 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../auth';
-import { collapseBuiltInSpecialDaysForList, resolveBuiltInSpecialDaysForYears } from '../builtInSpecialDays';
-import { auth, firebaseEnabled } from '../firebase';
-import type { SyncStorageKey } from '../syncKeys';
+import React, { useEffect, useRef, useState } from 'react';
+
 import {
-  tools, ToolIcon, WORKER_BASE_URL, OPENROUTER_MODEL, DEEPL_TRANSLATE_URL, AI_CHAT_API_URL, WEATHER_API_URL, GOOGLE_CALENDAR_API_URL,
-  TURKISH_HOLIDAYS_CALENDAR_ID, OMDB_API_URL, CARD_RATES_API_URL, CHATS_STORAGE_KEY, CURRENT_CHAT_ID_KEY, LEARNED_WORDS_KEY, RECENT_SEARCHES_KEY, NOTES_ARRAY_KEY,
-  NOTES_TRASH_KEY, NOTES_DRAFT_KEY, HOME_DRAFT_KEY, CALENDAR_DRAFT_KEY, SINEMA_DRAFT_KEY, KITAPLIK_DRAFT_KEY, CREDIT_CARD_MIN_DRAFT_KEY, CREDIT_CARD_DELAY_DRAFT_KEY,
-  CASH_ADVANCE_DRAFT_KEY, NOTES_TRASH_RETENTION_MS, HIDDEN_ROLE_PROMPT, GOAL_KEY, WEEKLY_CHECKLIST_KEY, COUNTDOWNS_ARRAY_KEY, CUSTOM_EVENTS_KEY, FIXED_ANNUAL_EVENTS_KEY,
-  ORTALAMA_VIZE_YUZDE_KEY, ORTALAMA_FINAL_YUZDE_KEY, ORTALAMA_PASSING_AVERAGE_KEY, ORTALAMA_MIN_FINAL_GRADE_KEY, TTS_TEXT_KEY, TTS_SETTINGS_KEY, CEKILIS_STATE_KEY, SINEMA_LIST_KEY,
-  KITAPLIK_BOOKS_KEY, METIN_ANALIZ_TEXT_KEY, WEATHER_CITY_KEY, WEATHER_DISTRICT_KEY, WEATHER_NEIGHBORHOOD_KEY, HOME_USER_NAME_KEY, DEFAULT_CREDIT_CARD_RATES, loadJson,
-  saveJson, getFixedEventTypeLabel, getFixedEventDisplayTitle, getFixedEventQuickLookTitle, getNextFixedAnnualEventDate, getSourceChipClassName, getFixedEventChipClassName, getSourceChipLabel,
-  getTurkishPossessiveName, normalizeNote, loadNoteDraft, getTodayDateKey, downloadTextFile, copyText, chunkSpeechText, normalizeUrl,
-  normalizeBookSuggestionToken, dedupeBookSuggestions, fetchWithWorkerAuth, normalizeCinemaStatus, normalizeCinemaCategory, formatMinutesLabel, normalizeDurationByCategory, formatTimestamp,
-  normalizeCinemaItem, nextCinemaStatus, normalizeBookStatus, inferDatesByBookStatus, normalizeBook, getNextBookStatus, parseDurationToMinutes, getGreetingByHour,
-  getSeasonInfo, getOutfitSuggestion, formatHourMinuteInput, isValidHourMinute, toMinuteValue, formatDateTurkish, formatDateRangeTurkish, formatDateTimeTurkish,
-  getDailyStableIndex, pickDailyStableItem, normalizeLocationText, buildLocationLabel, mapFirebaseAuthError, fetchCreditCardRates
+  NOTES_ARRAY_KEY,
+  NOTES_DRAFT_KEY,
+  NOTES_TRASH_KEY,
+  NOTES_TRASH_RETENTION_MS,
+  ToolIcon,
+  loadJson,
+  loadNoteDraft,
+  normalizeNote,
+  saveJson,
 } from '../app/shared';
-import type {
-  ToolDefinition, IconName, TranslationDirection, LearnedWordItem, RecentSearchItem, ApiHistoryItem, AhmetMessage, ChatSession,
-  NoteItem, DeletedNoteItem, GoalItem, WeeklyChecklistItem, CountdownItem, CustomEvent, FixedAnnualEvent, CekilisPersistedState,
-  CinemaDrawType, FilmLengthFilter, TtsPersistedSettings, CinemaItem, BookItem, BookCoverSuggestion, HomeWeather, HomeHourlyForecastItem,
-  UpcomingMonthlyEvent, CreditCardRates
-} from '../app/shared';
+import type { DeletedNoteItem, NoteItem } from '../app/shared';
 
 export function NotDefteriPage() {
   const [notes, setNotes] = useState<NoteItem[]>(() => loadJson<Partial<NoteItem>[]>(NOTES_ARRAY_KEY, []).map(normalizeNote));
   const [trash, setTrash] = useState<DeletedNoteItem[]>(() => loadJson<DeletedNoteItem[]>(NOTES_TRASH_KEY, []));
+  const [trashOpen, setTrashOpen] = useState(false);
   const [title, setTitle] = useState(() => loadNoteDraft()?.title || '');
   const [content, setContent] = useState(() => loadNoteDraft()?.content || '');
   const [isPinnedDraft, setIsPinnedDraft] = useState(() => loadNoteDraft()?.isPinned || false);
@@ -115,6 +104,7 @@ export function NotDefteriPage() {
       if (!a.isPinned && b.isPinned) return 1;
       return b.createdAt - a.createdAt;
     });
+
   const pinnedNotesCount = notes.filter((item) => item.isPinned).length;
   const editingNote = editingId ? notes.find((item) => item.id === editingId) || null : null;
 
@@ -137,12 +127,17 @@ export function NotDefteriPage() {
           <small>30 gün dolmadan geri alınabilir</small>
         </div>
       </div>
+
       <div className="card notes-composer-card" ref={composerRef}>
         <div className="notes-composer-head">
           <div>
             <span className={editingId ? 'notes-mode-badge editing' : 'notes-mode-badge'}>{editingId ? 'Düzenleme modu' : 'Yeni not'}</span>
             <h3>{editingId ? (editingNote?.title || 'Başlıksız not') : 'Yeni not oluştur'}</h3>
-            <p className="muted">{editingId ? 'Seçtiğin not doğrudan aşağıdaki editörde güncellenir.' : 'Hızlı not eklemek için başlık ve içerik alanını doldur. Yazdıkların taslak olarak korunur.'}</p>
+            <p className="muted">
+              {editingId
+                ? 'Seçtiğin not doğrudan aşağıdaki editörde güncellenir.'
+                : 'Hızlı not eklemek için başlık ve içerik alanını doldur. Yazdıkların taslak olarak korunur.'}
+            </p>
           </div>
           {editingId ? <div className="notes-edit-meta">{editingNote ? new Date(editingNote.createdAt).toLocaleString('tr-TR') : ''}</div> : null}
         </div>
@@ -157,7 +152,11 @@ export function NotDefteriPage() {
             </label>
             <div className="card-actions">
               <button className="primary-btn" onClick={submit}>{editingId ? 'Notu Güncelle' : 'Not Ekle'}</button>
-              {editingId ? <button className="secondary-btn" onClick={() => { setEditingId(null); setTitle(''); setContent(''); setIsPinnedDraft(false); }}>Düzenlemeyi İptal Et</button> : null}
+              {editingId ? (
+                <button className="secondary-btn" onClick={() => { setEditingId(null); setTitle(''); setContent(''); setIsPinnedDraft(false); }}>
+                  Düzenlemeyi İptal Et
+                </button>
+              ) : null}
             </div>
           </div>
           <div className="notes-editor-preview">
@@ -168,6 +167,7 @@ export function NotDefteriPage() {
           </div>
         </div>
       </div>
+
       <div className="two-col">
         <div className="card notes-list-card">
           <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="notes" className="tool-icon" /></span><span>Notlar</span></h3>
@@ -195,42 +195,58 @@ export function NotDefteriPage() {
             {filtered.length === 0 ? <div className="empty-state compact">Aramana uyan not bulunamadı.</div> : null}
           </div>
         </div>
+
         <div className="card notes-trash-card">
-          <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="trash" className="tool-icon" /></span><span>Çöp Kutusu</span></h3>
-          <div className="list-wrap">
-            {trash.length === 0 ? <p className="muted">Çöp kutusu boş.</p> : trash.map((item) => (
-              <div key={item.id} className="list-item note-trash-item">
-                <div>
-                  <strong>{item.note.title || 'Başlıksız Not'}</strong>
-                  <div className="muted">{new Date(item.deletedAt).toLocaleString('tr-TR')}</div>
-                  <div>{item.note.content}</div>
-                </div>
-                <div className="row">
-                  <button className="secondary-btn" onClick={() => restoreNote(item.id)}>Geri Yükle</button>
-                  <button
-                    className="danger-btn"
-                    onClick={() => {
-                      if (!window.confirm('Bu notu kalıcı olarak silmek istediğinize emin misiniz?')) return;
-                      setTrash((prev) => prev.filter((trashItem) => trashItem.id !== item.id));
-                    }}
-                  >
-                    Kalıcı Sil
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-          {trash.length > 0 ? (
-            <button
-              className="danger-btn full"
-              onClick={() => {
-                if (!window.confirm('Çöp kutusundaki tüm notları kalıcı olarak silmek istediğinize emin misiniz?')) return;
-                setTrash([]);
-              }}
-            >
-              Çöp Kutusunu Boşalt
+          <div className="card-title-row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="card-title-row" style={{ margin: 0 }}>
+              <span className="card-title-icon"><ToolIcon name="trash" className="tool-icon" /></span>
+              <span>Çöp Kutusu</span>
+            </div>
+            <button className="secondary-btn" onClick={() => setTrashOpen((prev) => !prev)}>
+              {trashOpen ? 'Kapat' : `Aç${trash.length > 0 ? ` (${trash.length})` : ''}`}
             </button>
-          ) : null}
+          </div>
+
+          {trashOpen ? (
+            <>
+              <div className="list-wrap">
+                {trash.length === 0 ? <p className="muted">Çöp kutusu boş.</p> : trash.map((item) => (
+                  <div key={item.id} className="list-item note-trash-item">
+                    <div>
+                      <strong>{item.note.title || 'Başlıksız Not'}</strong>
+                      <div className="muted">{new Date(item.deletedAt).toLocaleString('tr-TR')}</div>
+                      <div>{item.note.content}</div>
+                    </div>
+                    <div className="row">
+                      <button className="secondary-btn" onClick={() => restoreNote(item.id)}>Geri Yükle</button>
+                      <button
+                        className="danger-btn"
+                        onClick={() => {
+                          if (!window.confirm('Bu notu kalıcı olarak silmek istediğinize emin misiniz?')) return;
+                          setTrash((prev) => prev.filter((trashItem) => trashItem.id !== item.id));
+                        }}
+                      >
+                        Kalıcı Sil
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {trash.length > 0 ? (
+                <button
+                  className="danger-btn full"
+                  onClick={() => {
+                    if (!window.confirm('Çöp kutusundaki tüm notları kalıcı olarak silmek istediğinize emin misiniz?')) return;
+                    setTrash([]);
+                  }}
+                >
+                  Çöp Kutusunu Boşalt
+                </button>
+              ) : null}
+            </>
+          ) : (
+            <p className="muted">Çöp kutusu gizli. İstersen açıp içeriğini görebilirsin.</p>
+          )}
         </div>
       </div>
     </section>

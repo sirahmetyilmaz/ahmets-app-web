@@ -24,6 +24,7 @@ type CloudSyncDescriptor = {
 };
 
 const CLOUD_SYNC_DESCRIPTORS: CloudSyncDescriptor[] = [
+  { key: '@Archive:items', collectionId: 'archive', docId: 'items' },
   { key: '@HomeScreen:goal', collectionId: 'home', docId: 'goal' },
   { key: '@HomeScreen:weeklyChecklist', collectionId: 'home', docId: 'weeklyChecklist' },
   { key: '@HomeScreen:countdownsArray', collectionId: 'home', docId: 'countdowns' },

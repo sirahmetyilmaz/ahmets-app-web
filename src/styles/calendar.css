@@ -224,9 +224,33 @@
   font-weight: 600;
 }
 
+.calendar-collection-chip.personal {
+  border-color: rgba(139, 92, 246, 0.36);
+  background: rgba(109, 40, 217, 0.12);
+  color: #ddd6fe;
+}
+
+.calendar-collection-chip.family {
+  border-color: rgba(251, 113, 133, 0.36);
+  background: rgba(190, 24, 93, 0.12);
+  color: #fecdd3;
+}
+
+.calendar-collection-chip.work {
+  border-color: rgba(245, 158, 11, 0.36);
+  background: rgba(146, 64, 14, 0.12);
+  color: #fcd34d;
+}
+
+.calendar-collection-chip.health {
+  border-color: rgba(34, 197, 94, 0.36);
+  background: rgba(20, 83, 45, 0.12);
+  color: #bbf7d0;
+}
+
 .calendar-collection-chip.active {
-  border-color: rgba(255, 255, 255, 0.18);
-  background: #171717;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08) inset;
+  transform: translateY(-1px);
 }
 
 .calendar-collection-chip-dot {
@@ -236,10 +260,10 @@
   display: inline-block;
 }
 
-.calendar-collection-chip-dot.personal { background: #3B82F6; }
-.calendar-collection-chip-dot.family { background: #F97316; }
-.calendar-collection-chip-dot.work { background: #14B8A6; }
-.calendar-collection-chip-dot.health { background: #A855F7; }
+.calendar-collection-chip-dot.personal { background: #8B5CF6; }
+.calendar-collection-chip-dot.family { background: #FB7185; }
+.calendar-collection-chip-dot.work { background: #F59E0B; }
+.calendar-collection-chip-dot.health { background: #22C55E; }
 
 .selected-day-label {
   color: #9fb3d8;
@@ -524,9 +548,9 @@
   justify-content: center;
   padding: 5px 10px;
   border-radius: 999px;
-  background: rgba(52, 211, 153, 0.12);
-  border: 1px solid rgba(52, 211, 153, 0.24);
-  color: #9bf3d2;
+  background: rgba(37, 99, 235, 0.14);
+  border: 1px solid rgba(129, 140, 248, 0.32);
+  color: #c7d2fe;
   font-size: 11px;
   font-weight: 700;
 }

@@ -54,6 +54,7 @@ export const tools: ToolDefinition[] = [
   { path: '/kredi-karti-asgari', title: 'Kredi Kartı Asgari', description: 'Asgari ödeme aracı verileri', keys: [], icon: 'card' },
   { path: '/kredi-karti-gecikme', title: 'Kredi Kartı Gecikme', description: 'Gecikme faizi aracı verileri', keys: [], icon: 'clock' },
   { path: '/taksitli-nakit-avans', title: 'Taksitli Nakit Avans', description: 'Nakit avans hesap aracı verileri', keys: [], icon: 'card' },
+  { path: '/arsiv', title: 'Arşiv', description: 'Silinenler, tamamlananlar ve geçmiş kayıtlar', keys: ['@Archive:items'], icon: 'refresh' },
 ];
 
 export function ToolIcon({ name, className }: { name: IconName; className?: string }) {
@@ -200,6 +201,24 @@ export interface CountdownItem {
   id: string;
   title: string;
   targetDate: string;
+}
+
+export type ArchiveSource = 'goal' | 'checklist' | 'countdown' | 'calendar' | 'note' | 'book' | 'cinema';
+export type ArchiveReason = 'deleted' | 'completed' | 'expired' | 'past' | 'trash';
+
+export interface ArchiveItem {
+  id: string;
+  source: ArchiveSource;
+  reason: ArchiveReason;
+  title: string;
+  description?: string;
+  date?: string;
+  endDate?: string;
+  time?: string;
+  endTime?: string;
+  archivedAt: number;
+  originalId: string;
+  payload?: unknown;
 }
 
 export type ReminderUnit = 'minute' | 'hour' | 'day';
@@ -403,6 +422,7 @@ export const WEEKLY_CHECKLIST_KEY = '@HomeScreen:weeklyChecklist';
 export const COUNTDOWNS_ARRAY_KEY = '@HomeScreen:countdownsArray';
 export const CUSTOM_EVENTS_KEY = '@TakvimScreen:customEvents';
 export const FIXED_ANNUAL_EVENTS_KEY = '@TakvimScreen:fixedAnnualEvents';
+export const ARCHIVE_ITEMS_KEY = '@Archive:items';
 export const ORTALAMA_VIZE_YUZDE_KEY = '@OrtalamaApp:vizeYuzde';
 export const ORTALAMA_FINAL_YUZDE_KEY = '@OrtalamaApp:finalYuzde';
 export const ORTALAMA_PASSING_AVERAGE_KEY = '@OrtalamaApp:passingAverage';

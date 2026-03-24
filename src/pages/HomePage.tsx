@@ -25,6 +25,7 @@ import type {
   CinemaDrawType, FilmLengthFilter, TtsPersistedSettings, CinemaItem, BookItem, BookCoverSuggestion, HomeWeather, HomeHourlyForecastItem,
   UpcomingMonthlyEvent, CreditCardRates, CalendarCollectionId
 } from '../app/shared';
+import { appendArchiveItems, createArchiveItem } from '../archive';
 
 const parseCountdownDateTimeInput = (value: string) => {
   const trimmed = value.trim();
@@ -452,6 +453,28 @@ export function HomePage() {
     setChecklistInput('');
   };
 
+  const deleteGoal = (goal: GoalItem) => {
+    appendArchiveItems(createArchiveItem({
+      source: 'goal',
+      reason: 'deleted',
+      title: goal.text,
+      originalId: goal.id,
+      payload: goal,
+    }));
+    setGoals((prev) => prev.filter((item) => item.id !== goal.id));
+  };
+
+  const deleteChecklistItem = (item: WeeklyChecklistItem) => {
+    appendArchiveItems(createArchiveItem({
+      source: 'checklist',
+      reason: item.done ? 'completed' : 'deleted',
+      title: item.text,
+      originalId: item.id,
+      payload: item,
+    }));
+    setWeeklyChecklist((prev) => prev.filter((check) => check.id !== item.id));
+  };
+
   const addCountdown = () => {
     if (!countdownDateTime) return;
     const parsed = parseCountdownDateTimeInput(countdownDateTime);
@@ -460,6 +483,18 @@ export function HomePage() {
     setCountdowns((prev) => [{ id: `${Date.now()}`, title, targetDate: parsed.toISOString() }, ...prev]);
     setCountdownTitle('');
     setCountdownDateTime('');
+  };
+
+  const deleteCountdown = (countdown: CountdownItem) => {
+    appendArchiveItems(createArchiveItem({
+      source: 'countdown',
+      reason: 'deleted',
+      title: countdown.title,
+      originalId: countdown.id,
+      date: countdown.targetDate.slice(0, 10),
+      payload: countdown,
+    }));
+    setCountdowns((prev) => prev.filter((item) => item.id !== countdown.id));
   };
 
   const openCountdownDatePicker = () => {
@@ -928,7 +963,7 @@ export function HomePage() {
                   <button className="secondary-btn" onClick={() => setGoals((prev) => prev.map((item) => item.id === goal.id ? { ...item, isPinned: !item.isPinned } : item))}>
                     {goal.isPinned ? 'Sabiti Kaldır' : 'Sabitle'}
                   </button>
-                  <button className="danger-btn" onClick={() => setGoals((prev) => prev.filter((item) => item.id !== goal.id))}>Sil</button>
+                  <button className="danger-btn" onClick={() => deleteGoal(goal)}>Sil</button>
                 </div>
               </div>
             ))}
@@ -953,7 +988,7 @@ export function HomePage() {
                   />
                   <span className={item.done ? 'done-text' : ''}>{item.text}</span>
                 </label>
-                <button className="danger-btn" onClick={() => setWeeklyChecklist((prev) => prev.filter((check) => check.id !== item.id))}>Sil</button>
+                <button className="danger-btn" onClick={() => deleteChecklistItem(item)}>Sil</button>
               </div>
             ))}
             {weeklyChecklist.length === 0 ? <p className="muted">Henüz checklist maddesi yok.</p> : null}
@@ -1060,7 +1095,7 @@ export function HomePage() {
                 <div className="muted">{getCountdownRemaining(countdown.targetDate)}</div>
                 <div className="muted">{formatCountdownDateTime(countdown.targetDate)}</div>
               </div>
-              <button className="danger-btn" onClick={() => setCountdowns((prev) => prev.filter((item) => item.id !== countdown.id))}>Sil</button>
+              <button className="danger-btn" onClick={() => deleteCountdown(countdown)}>Sil</button>
             </div>
           ))}
           {countdowns.length === 0 ? <p className="muted">Henüz geri sayım yok.</p> : null}

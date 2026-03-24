@@ -18,6 +18,7 @@ import {
   getSeasonInfo, getOutfitSuggestion, formatHourMinuteInput, isValidHourMinute, toMinuteValue, formatDateTurkish, formatDateRangeTurkish, formatDateTimeTurkish,
   getDailyStableIndex, pickDailyStableItem, normalizeLocationText, buildLocationLabel, mapFirebaseAuthError, fetchCreditCardRates
 } from '../app/shared';
+import { appendArchiveItems, createArchiveItem } from '../archive';
 import type {
   ToolDefinition, IconName, TranslationDirection, LearnedWordItem, RecentSearchItem, ApiHistoryItem, AhmetMessage, ChatSession,
   NoteItem, DeletedNoteItem, GoalItem, WeeklyChecklistItem, CountdownItem, CustomEvent, FixedAnnualEvent, CekilisPersistedState,
@@ -313,6 +314,14 @@ export function KitaplikPage() {
   const handleBulkDeleteFiltered = () => {
     if (filtered.length === 0) return;
     if (!window.confirm(`${filtered.length} kitabı silmek istediğinize emin misiniz?`)) return;
+    appendArchiveItems(...filtered.map((book) => createArchiveItem({
+      source: 'book',
+      reason: 'deleted',
+      title: book.title,
+      description: book.author,
+      originalId: book.id,
+      payload: book,
+    })));
     const ids = new Set(filtered.map((book) => book.id));
     setBooks((prev) => prev.filter((book) => !ids.has(book.id)));
   };
@@ -320,6 +329,14 @@ export function KitaplikPage() {
   const handleDeleteAll = () => {
     if (books.length === 0) return;
     if (!window.confirm(`Kitaplıktaki ${books.length} kaydı silmek istediğinize emin misiniz?`)) return;
+    appendArchiveItems(...books.map((book) => createArchiveItem({
+      source: 'book',
+      reason: 'deleted',
+      title: book.title,
+      description: book.author,
+      originalId: book.id,
+      payload: book,
+    })));
     setBooks([]);
     setStatusFilter('Tümü');
     setCategoryFilter('Tümü');
@@ -378,6 +395,18 @@ export function KitaplikPage() {
 
   const cycleBookStatus = (id: string) => {
     setBooks((prev) => prev.map((book) => (book.id === id ? normalizeBook({ ...book, status: getNextBookStatus(book.status) }) || book : book)));
+  };
+
+  const deleteBook = (book: BookItem) => {
+    appendArchiveItems(createArchiveItem({
+      source: 'book',
+      reason: 'deleted',
+      title: book.title,
+      description: book.author,
+      originalId: book.id,
+      payload: book,
+    }));
+    setBooks((prev) => prev.filter((row) => row.id !== book.id));
   };
 
   const queuedBooksCount = books.filter((book) => book.status === 'Okuyacağım').length;
@@ -479,7 +508,7 @@ export function KitaplikPage() {
                 <button className={`secondary-btn action-btn-main status-cycle-btn ${book.status === 'Okuyacağım' ? 'is-waiting' : book.status === 'Okuyorum' ? 'is-active' : 'is-done'}`} onClick={() => cycleBookStatus(book.id)}>{book.status}</button>
                 <button className={`${book.startedAt ? 'chip-action watching' : 'chip-action waiting'} action-btn-state`} onClick={() => openBookDateModal('start', book.id)}>{book.startedAt ? 'Başlamayı Sil' : 'Başlama'}</button>
                 <button className={`${book.finishedAt ? 'chip-action watched' : 'chip-action waiting'} action-btn-state`} onClick={() => openBookDateModal('finish', book.id)}>{book.finishedAt ? 'Bitişi Sil' : 'Bitiş'}</button>
-                <button className="danger-btn action-btn-danger" onClick={() => { if (!window.confirm('Bu kitabı silmek istediğinize emin misiniz?')) return; setBooks((prev) => prev.filter((row) => row.id !== book.id)); }}>Sil</button>
+                <button className="danger-btn action-btn-danger" onClick={() => { if (!window.confirm('Bu kitabı silmek istediğinize emin misiniz?')) return; deleteBook(book); }}>Sil</button>
               </div>
             </div>
           ))}

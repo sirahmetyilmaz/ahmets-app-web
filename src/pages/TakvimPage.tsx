@@ -26,6 +26,7 @@ import type {
   CinemaDrawType, FilmLengthFilter, TtsPersistedSettings, CinemaItem, BookItem, BookCoverSuggestion, HomeWeather, HomeHourlyForecastItem,
   UpcomingMonthlyEvent, CreditCardRates, EventNotification
 } from '../app/shared';
+import { appendArchiveItems, createArchiveItem } from '../archive';
 
 const formatCalendarDateInput = (isoDate: string) => {
   const [year, month, day] = isoDate.split('-');
@@ -130,6 +131,7 @@ const buildRRuleString = (json: {
 
 const ALL_DAY_EVENT_LABEL = 'Tüm gün';
 const ALL_DAY_EVENT_LABELS = ['tüm gün', 'tum gün', 'all day'];
+const UNTITLED_EVENT_LABEL = 'Başlıksız';
 
 const parseEventTimeRange = (value: string) => {
   const trimmed = value.trim();
@@ -191,6 +193,7 @@ const normalizeCustomEventForWeb = (event: CustomEvent): CustomEvent => {
   const allDay = isAllDayEventValue(event.time, event.allDay);
   return {
     ...event,
+    title: String(event.title || '').trim() || UNTITLED_EVENT_LABEL,
     allDay,
     time: allDay ? ALL_DAY_EVENT_LABEL : (parsedRange?.start || event.time),
     endTime: allDay ? undefined : (event.endTime || parsedRange?.end),
@@ -592,6 +595,15 @@ const getNextRecurringOccurrenceDate = (event: CustomEvent, fromIso: string) => 
   return next ? formatUtcDateAsIso(next) : null;
 };
 
+const getNonRecurringDateRangeBetween = (event: CustomEvent, startIso: string, endIso: string) => {
+  const rangeEnd = event.endDate && event.endDate >= event.date ? event.endDate : event.date;
+  const dates: string[] = [];
+  for (let cursor = event.date; cursor <= rangeEnd; cursor = addCalendarDays(cursor, 1)) {
+    if (cursor >= startIso && cursor <= endIso) dates.push(cursor);
+  }
+  return dates;
+};
+
 const getFiniteRecurringOccurrenceDates = (event: CustomEvent) => {
   if (!event.recurrence?.json || typeof event.recurrence.json.count !== 'number') return null;
   const set = buildEventRRuleSet(event);
@@ -602,11 +614,12 @@ const getFiniteRecurringOccurrenceDates = (event: CustomEvent) => {
 export function TakvimPage() {
   const { user } = useAuth();
   const calendarDraft = useMemo(
-    () => loadJson<Partial<{ eventTitle: string; eventDescription: string; eventTime: string; eventTimeMode: 'allDay' | 'range'; eventStartTime: string; eventEndTime: string; eventKind: 'normal' | 'fixed'; fixedType: 'birthday' | 'myBirthday' | 'other'; eventNotifications: EventNotification[]; eventCollectionId: CalendarCollectionId }>>(CALENDAR_DRAFT_KEY, {}),
+    () => loadJson<Partial<{ eventTitle: string; eventDescription: string; eventTime: string; eventTimeMode: 'allDay' | 'range'; eventStartTime: string; eventEndTime: string; eventDateInput: string; eventEndDateInput: string; eventKind: 'normal' | 'fixed'; fixedType: 'birthday' | 'myBirthday' | 'other'; eventNotifications: EventNotification[]; eventCollectionId: CalendarCollectionId }>>(CALENDAR_DRAFT_KEY, {}),
     []
   );
   const [selectedDate, setSelectedDate] = useState(getTodayDateKey());
-  const [eventDateInput, setEventDateInput] = useState(() => formatCalendarDateInput(getTodayDateKey()));
+  const [eventDateInput, setEventDateInput] = useState(() => calendarDraft.eventDateInput || formatCalendarDateInput(getTodayDateKey()));
+  const [eventEndDateInput, setEventEndDateInput] = useState(() => calendarDraft.eventEndDateInput || '');
   const [displayMonth, setDisplayMonth] = useState(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
@@ -635,6 +648,7 @@ export function TakvimPage() {
   const [eventKind, setEventKind] = useState<'normal' | 'fixed'>(() => calendarDraft.eventKind || 'normal');
   const [fixedType, setFixedType] = useState<'birthday' | 'myBirthday' | 'other'>(() => calendarDraft.fixedType || 'other');
   const [eventDatePickerOpen, setEventDatePickerOpen] = useState(false);
+  const [eventDatePickerTarget, setEventDatePickerTarget] = useState<'start' | 'end'>('start');
   const [eventPickerDay, setEventPickerDay] = useState('01');
   const [eventPickerMonth, setEventPickerMonth] = useState('01');
   const [eventPickerYear, setEventPickerYear] = useState(String(new Date().getFullYear()));
@@ -671,8 +685,8 @@ export function TakvimPage() {
   useEffect(() => saveJson(CUSTOM_EVENTS_KEY, customEvents), [customEvents]);
   useEffect(() => saveJson(FIXED_ANNUAL_EVENTS_KEY, fixedAnnualEvents), [fixedAnnualEvents]);
   useEffect(() => {
-    saveJson(CALENDAR_DRAFT_KEY, { eventTitle, eventDescription, eventTime, eventTimeMode, eventStartTime, eventEndTime, eventKind, fixedType, eventNotifications, eventCollectionId });
-  }, [eventCollectionId, eventDescription, eventEndTime, eventKind, eventNotifications, eventStartTime, eventTime, eventTimeMode, eventTitle, fixedType]);
+    saveJson(CALENDAR_DRAFT_KEY, { eventTitle, eventDescription, eventTime, eventTimeMode, eventStartTime, eventEndTime, eventDateInput, eventEndDateInput, eventKind, fixedType, eventNotifications, eventCollectionId });
+  }, [eventCollectionId, eventDateInput, eventDescription, eventEndDateInput, eventEndTime, eventKind, eventNotifications, eventStartTime, eventTime, eventTimeMode, eventTitle, fixedType]);
   useEffect(() => {
     setEventDateInput(formatCalendarDateInput(selectedDate));
   }, [selectedDate]);
@@ -784,6 +798,7 @@ export function TakvimPage() {
   );
   const hasMyBirthdayEvent = fixedAnnualEvents.some((event) => event.type === 'myBirthday');
   const parsedEventDate = parseCalendarDateInput(eventDateInput);
+  const parsedEventEndDate = parseCalendarDateInput(eventEndDateInput);
   const parsedCustomRecurrenceUntil = parseCalendarDateInput(customRecurrenceUntilInput);
   const eventPickerDayOptions = useMemo(() => {
     const year = Number(eventPickerYear);
@@ -1052,6 +1067,8 @@ export function TakvimPage() {
     setEventTimeMode('allDay');
     setEventStartTime('09:00');
     setEventEndTime('10:00');
+    setEventDateInput(formatCalendarDateInput(isoDate));
+    setEventEndDateInput('');
     setEventRecurrencePreset('none');
     resetCustomRecurrenceState(isoDate);
     setEventTitle('');
@@ -1062,11 +1079,13 @@ export function TakvimPage() {
     setCalendarAction('event');
   };
 
-  const openEventDatePicker = () => {
-    const source = parsedEventDate ? new Date(`${parsedEventDate}T00:00:00`) : new Date(`${selectedDate}T00:00:00`);
+  const openEventDatePicker = (target: 'start' | 'end' = 'start') => {
+    const sourceValue = target === 'start' ? parsedEventDate : parsedEventEndDate || parsedEventDate;
+    const source = sourceValue ? new Date(`${sourceValue}T00:00:00`) : new Date(`${selectedDate}T00:00:00`);
     setEventPickerDay(String(source.getDate()).padStart(2, '0'));
     setEventPickerMonth(String(source.getMonth() + 1).padStart(2, '0'));
     setEventPickerYear(String(source.getFullYear()));
+    setEventDatePickerTarget(target);
     setEventDatePickerOpen(true);
   };
 
@@ -1074,8 +1093,12 @@ export function TakvimPage() {
     const normalized = `${eventPickerYear}-${eventPickerMonth}-${eventPickerDay}`;
     const parsed = parseCalendarDateInput(formatCalendarDateInput(normalized));
     if (!parsed) return;
-    setEventDateInput(formatCalendarDateInput(parsed));
-    syncSelectedDate(parsed);
+    if (eventDatePickerTarget === 'start') {
+      setEventDateInput(formatCalendarDateInput(parsed));
+      syncSelectedDate(parsed);
+    } else {
+      setEventEndDateInput(formatCalendarDateInput(parsed));
+    }
     setEventDatePickerOpen(false);
   };
 
@@ -1209,16 +1232,17 @@ export function TakvimPage() {
 
   const addCustomEvent = async () => {
     if (!parsedEventDate) return false;
-    const title = eventTitle.trim();
-    if (!title) return false;
+    const title = eventTitle.trim() || UNTITLED_EVENT_LABEL;
     const description = eventDescription.trim();
     const timeValue = eventTimeMode === 'allDay' ? ALL_DAY_EVENT_LABEL : `${eventStartTime}-${eventEndTime}`;
     const validRange = eventTimeMode === 'range' ? parseEventTimeRange(timeValue) : null;
     if (eventTimeMode === 'range' && !validRange) return false;
+    if (eventTimeMode === 'allDay' && parsedEventEndDate && parsedEventEndDate < parsedEventDate) return false;
     await persistCustomEvents((prev) => [
       {
         id: `event-${Date.now()}`,
         date: parsedEventDate,
+        endDate: eventTimeMode === 'allDay' && parsedEventEndDate && parsedEventEndDate > parsedEventDate ? parsedEventEndDate : undefined,
         title,
         description: description || undefined,
         time: timeValue,
@@ -1235,6 +1259,7 @@ export function TakvimPage() {
     setEventTitle('');
     setEventDescription('');
     setEventTimeMode('allDay');
+    setEventEndDateInput('');
     setEventStartTime('09:00');
     setEventEndTime('10:00');
     setEventNotifications([DEFAULT_ALL_DAY_NOTIFICATION]);
@@ -1271,19 +1296,20 @@ export function TakvimPage() {
 
   const savePanelEdits = async () => {
     if (!panelEditingId || !panelEditingKind || !parsedEventDate) return false;
-    const title = eventTitle.trim();
+    const title = eventTitle.trim() || UNTITLED_EVENT_LABEL;
     const description = eventDescription.trim();
     if (panelEditingKind === 'normal') {
-      if (!title) return false;
       const timeValue = eventTimeMode === 'allDay' ? ALL_DAY_EVENT_LABEL : `${eventStartTime}-${eventEndTime}`;
       const validRange = eventTimeMode === 'range' ? parseEventTimeRange(timeValue) : null;
       if (eventTimeMode === 'range' && !validRange) return false;
+      if (eventTimeMode === 'allDay' && parsedEventEndDate && parsedEventEndDate < parsedEventDate) return false;
       const existingRecurrenceExdates = customEvents.find((event) => event.id === panelEditingId)?.recurrence?.exdates || [];
       await persistCustomEvents((prev) => prev.map((event) => (
         event.id === panelEditingId
           ? {
             ...event,
             date: parsedEventDate,
+            endDate: eventTimeMode === 'allDay' && parsedEventEndDate && parsedEventEndDate > parsedEventDate ? parsedEventEndDate : undefined,
             title,
             description: description || undefined,
             time: timeValue,
@@ -1324,6 +1350,7 @@ export function TakvimPage() {
     setPanelEditingKind('normal');
     syncSelectedDate(event.date);
     setEventDateInput(formatCalendarDateInput(event.date));
+    setEventEndDateInput(event.endDate ? formatCalendarDateInput(event.endDate) : '');
     setEventKind('normal');
     setEventTitle(event.title);
     setEventDescription(event.description || '');
@@ -1352,6 +1379,7 @@ export function TakvimPage() {
     setPanelEditingKind('fixed');
     syncSelectedDate(fixedDate);
     setEventDateInput(formatCalendarDateInput(fixedDate));
+    setEventEndDateInput('');
     setEventKind('fixed');
     setEventTitle(event.title);
     setEventDescription(event.description || '');
@@ -1502,10 +1530,36 @@ export function TakvimPage() {
   };
 
   const removeCustomEventById = async (eventId: string) => {
+    const target = customEvents.find((event) => event.id === eventId);
+    if (target) {
+      appendArchiveItems(createArchiveItem({
+        source: 'calendar',
+        reason: 'deleted',
+        title: target.title || 'Başlıksız',
+        description: target.description,
+        originalId: target.id,
+        date: target.date,
+        endDate: target.endDate,
+        time: target.time,
+        endTime: target.endTime,
+        payload: target,
+      }));
+    }
     await persistCustomEvents((prev) => prev.filter((event) => event.id !== eventId));
   };
 
   const removeFixedAnnualEventById = async (eventId: string) => {
+    const target = fixedAnnualEvents.find((event) => event.id === eventId);
+    if (target) {
+      appendArchiveItems(createArchiveItem({
+        source: 'calendar',
+        reason: 'deleted',
+        title: target.title || 'Başlıksız',
+        originalId: target.id,
+        date: `****-${target.month}-${target.day}`,
+        payload: target,
+      }));
+    }
     await persistFixedAnnualEvents((prev) => prev.filter((event) => event.id !== eventId));
   };
 
@@ -1592,6 +1646,18 @@ export function TakvimPage() {
     }
 
     if (scope === 'all') {
+      appendArchiveItems(createArchiveItem({
+        source: 'calendar',
+        reason: 'deleted',
+        title: sourceEvent.title || 'Başlıksız',
+        description: sourceEvent.description,
+        originalId: sourceEvent.id,
+        date: sourceEvent.date,
+        endDate: sourceEvent.endDate,
+        time: sourceEvent.time,
+        endTime: sourceEvent.endTime,
+        payload: sourceEvent,
+      }));
       await persistCustomEvents((prev) => prev.filter((event) => event.id !== sourceEvent.id));
       closeSeriesActionDialog();
       return;
@@ -1695,9 +1761,7 @@ export function TakvimPage() {
     customEvents.forEach((event) => {
       const occurrenceDates = event.recurrence?.json
         ? getRecurringOccurrenceDatesBetween(event, rangeStart, rangeEnd)
-        : relevantDates.includes(event.date)
-          ? [event.date]
-          : [];
+        : getNonRecurringDateRangeBetween(event, rangeStart, rangeEnd);
 
       occurrenceDates.forEach((occurrenceDate) => {
         if (!nextMap.has(occurrenceDate)) return;
@@ -1820,8 +1884,10 @@ export function TakvimPage() {
         title: event.title,
         description: event.description,
         dateValue: event.date,
-        dateLabel: formatDateTurkish(event.date),
-        secondaryLabel: getCustomEventTimeLabel(event.time, event.endTime, event.allDay),
+        dateLabel: event.endDate ? formatDateRangeTurkish(event.date, event.endDate) : formatDateTurkish(event.date),
+        secondaryLabel: event.allDay && event.endDate
+          ? `${formatDateTurkish(event.date)} - ${formatDateTurkish(event.endDate)}`
+          : getCustomEventTimeLabel(event.time, event.endTime, event.allDay),
         chipLabel: getCalendarCollectionLabel(event.collectionId),
         chipClassName: getCalendarCollectionChipClassName(event.collectionId),
         recurring: false,
@@ -2007,15 +2073,31 @@ export function TakvimPage() {
                     }}
                     placeholder="gg.aa.yyyy"
                   />
-                  <button className="icon-btn countdown-picker-btn" type="button" onClick={openEventDatePicker} aria-label="Tarih seç">
+                  <button className="icon-btn countdown-picker-btn" type="button" onClick={() => openEventDatePicker('start')} aria-label="Tarih seç">
                     <ToolIcon name="calendar" className="tool-icon" />
                   </button>
                 </div>
+                {eventTimeMode === 'allDay' && eventKind === 'normal' ? (
+                  <div className="countdown-picker-group calendar-picker-group">
+                    <input
+                      className="text-input slim countdown-picker-input"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={10}
+                      value={eventEndDateInput}
+                      onChange={(event) => setEventEndDateInput(event.target.value)}
+                      placeholder="Bitiş tarihi (opsiyonel)"
+                    />
+                    <button className="icon-btn countdown-picker-btn" type="button" onClick={() => openEventDatePicker('end')} aria-label="Bitiş tarihi seç">
+                      <ToolIcon name="calendar" className="tool-icon" />
+                    </button>
+                  </div>
+                ) : null}
                 <input
                   className="text-input slim"
                   value={eventTitle}
                   onChange={(event) => setEventTitle(event.target.value)}
-                  placeholder={eventKind === 'fixed' && fixedType === 'birthday' ? 'Kimin doğum günü?' : eventKind === 'fixed' && fixedType === 'myBirthday' ? 'Başlık (isteğe bağlı)' : 'Etkinlik başlığı'}
+                  placeholder={eventKind === 'fixed' && fixedType === 'birthday' ? 'Kimin doğum günü?' : eventKind === 'fixed' && fixedType === 'myBirthday' ? 'Başlık (isteğe bağlı)' : 'Etkinlik başlığı (opsiyonel)'}
                 />
                 <select className="text-input slim" value={eventKind} onChange={(event) => setEventKind(event.target.value as 'normal' | 'fixed')}>
                   <option value="normal">Normal Etkinlik</option>
@@ -2041,7 +2123,7 @@ export function TakvimPage() {
                   {CALENDAR_COLLECTIONS.map((collection) => (
                     <button
                       key={collection.id}
-                      className={`calendar-collection-chip ${eventCollectionId === collection.id ? 'active' : ''}`}
+                      className={`calendar-collection-chip ${collection.id} ${eventCollectionId === collection.id ? 'active' : ''}`}
                       type="button"
                       onClick={() => setEventCollectionId(collection.id)}
                     >
@@ -2121,7 +2203,7 @@ export function TakvimPage() {
                       </>
                     ) : null}
                   </div>
-                  <div className="calendar-time-help">{eventTimeMode === 'allDay' ? 'Etkinlik tüm gün sürecek şekilde kaydedilir.' : '24 saatlik aralık kullan. Örn: 09:15 - 11:30'}</div>
+                  <div className="calendar-time-help">{eventTimeMode === 'allDay' ? 'Bitiş tarihi girersen etkinlik o tarihe kadar tüm günlerde görünür.' : '24 saatlik aralık kullan. Örn: 09:15 - 11:30'}</div>
                 </>
               ) : null}
               {eventKind === 'normal' ? (
@@ -2195,7 +2277,7 @@ export function TakvimPage() {
                         : (eventKind === 'fixed' ? 'Sabit tarih eklendi.' : 'Etkinlik eklendi.'),
                       validationMessage: panelEditingId || eventKind === 'fixed'
                         ? 'Tarih ve gerekli alanları kontrol et.'
-                        : 'Tarih, başlık ve saat bilgisini kontrol et.',
+                        : 'Tarih ve saat bilgisini kontrol et.',
                       errorMessage: panelEditingId
                         ? 'Kayıt güncellenirken bir sorun oluştu.'
                         : 'Kayıt eklenirken bir sorun oluştu.',
