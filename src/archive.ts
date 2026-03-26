@@ -88,7 +88,7 @@ export const buildDynamicArchiveItems = () => {
       source: 'checklist',
       reason: 'completed',
       title: item.text,
-      archivedAt: Date.now(),
+      archivedAt: item.completedAt || item.createdAt || now,
       originalId: item.id,
       payload: item,
     } satisfies ArchiveItem));

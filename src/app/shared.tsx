@@ -195,6 +195,11 @@ export interface WeeklyChecklistItem {
   id: string;
   text: string;
   done: boolean;
+  category?: string;
+  durationMinutes?: number | null;
+  createdAt?: number;
+  completedAt?: number;
+  migratedFromGoalId?: string;
 }
 
 export interface CountdownItem {
