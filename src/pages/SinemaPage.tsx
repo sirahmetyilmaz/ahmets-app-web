@@ -27,6 +27,7 @@ import type {
 import { appendArchiveItems, createArchiveItem } from '../archive';
 
 export function SinemaPage() {
+  type EntryFormMode = 'quick' | 'detail' | 'bulk';
   const cinemaDraft = useMemo(
     () =>
       loadJson<Partial<{
@@ -50,6 +51,7 @@ export function SinemaPage() {
   const [genreFilter, setGenreFilter] = useState('Tümü');
   const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'title' | 'imdbDesc' | 'imdbAsc' | 'yearDesc' | 'yearAsc'>('newest');
   const [showForm, setShowForm] = useState(() => Boolean(cinemaDraft.showForm || cinemaDraft.title || cinemaDraft.bulkInput));
+  const [entryFormMode, setEntryFormMode] = useState<EntryFormMode>('quick');
   const [title, setTitle] = useState(() => cinemaDraft.title || '');
   const [category, setCategory] = useState<CinemaItem['category']>(() => cinemaDraft.category || 'Film');
   const [year, setYear] = useState(() => cinemaDraft.year || '');
@@ -62,6 +64,7 @@ export function SinemaPage() {
   const [bulkInput, setBulkInput] = useState(() => cinemaDraft.bulkInput || '');
   const [bulkStatus, setBulkStatus] = useState('');
   const [suggestions, setSuggestions] = useState<Array<{ id: string; title: string; year?: string; poster?: string; type: 'Film' | 'Dizi' }>>([]);
+  const [suggestionApplied, setSuggestionApplied] = useState(false);
   const [formStatus, setFormStatus] = useState('');
   const [dateModalOpen, setDateModalOpen] = useState(false);
   const [dateModalMode, setDateModalMode] = useState<'start' | 'finish' | null>(null);
@@ -117,7 +120,7 @@ export function SinemaPage() {
       return b.createdAt - a.createdAt;
     });
 
-  const resetForm = () => {
+  const clearEntryForm = () => {
     setTitle('');
     setCategory('Film');
     setYear('');
@@ -128,6 +131,13 @@ export function SinemaPage() {
     setStatusInput('İzleyeceğim');
     setEditingId(null);
     setSuggestions([]);
+    setSuggestionApplied(false);
+    setFormStatus('');
+  };
+
+  const resetForm = () => {
+    clearEntryForm();
+    setEntryFormMode('quick');
   };
 
   const timestampToInputValue = (value?: number) => {
@@ -218,6 +228,8 @@ export function SinemaPage() {
     setCategory(suggestion.type);
     setYear(suggestion.year || '');
     if (suggestion.poster) setCoverUrl(suggestion.poster);
+    setEntryFormMode('detail');
+    setSuggestionApplied(true);
     try {
       if (!OMDB_API_URL) return;
       const detailResponse = await fetchWithWorkerAuth(`${OMDB_API_URL}?${new URLSearchParams({ i: id }).toString()}`);
@@ -399,7 +411,15 @@ export function SinemaPage() {
       </div>
       <div className="card">
         <div className="media-toolbar">
-          <button className="primary-btn toolbar-btn-primary" onClick={() => { setShowForm((prev) => !prev); if (showForm) resetForm(); }}>
+          <button className="primary-btn toolbar-btn-primary" onClick={() => {
+            if (showForm) {
+              resetForm();
+              setShowForm(false);
+              return;
+            }
+            setEntryFormMode('quick');
+            setShowForm(true);
+          }}>
             {showForm ? 'Yeni Kayıt Bölümünü Kapat' : 'Yeni Kayıt'}
           </button>
           <button className="secondary-btn toolbar-btn-secondary" onClick={handleExport} disabled={filtered.length === 0}>Dışa Aktar</button>
@@ -408,36 +428,64 @@ export function SinemaPage() {
         </div>
         {showForm ? (
           <div className="list-wrap">
-            <div className="row wrap">
-              <input className="text-input slim" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Film/Dizi adı" />
-              <select className="text-input slim" value={category} onChange={(event) => setCategory(event.target.value as CinemaItem['category'])}><option value="Film">Film</option><option value="Dizi">Dizi</option></select>
-              <select className="text-input slim" value={statusInput} onChange={(event) => setStatusInput(event.target.value as CinemaItem['status'])}><option value="İzleyeceğim">İzleyeceğim</option><option value="İzliyorum">İzliyorum</option><option value="İzledim">İzledim</option></select>
-              <input className="text-input slim" value={year} onChange={(event) => setYear(event.target.value)} placeholder={category === 'Dizi' ? 'Yayın aralığı' : 'Yıl'} />
-              <input className="text-input slim" value={duration} onChange={(event) => setDuration(event.target.value)} placeholder={category === 'Dizi' ? 'Sezon (3 sezon)' : 'Süre (1h 30min)'} />
-              <input className="text-input slim" value={genre} onChange={(event) => setGenre(event.target.value)} placeholder="Tür" />
-              <input className="text-input slim" value={imdbRating} onChange={(event) => setImdbRating(event.target.value)} placeholder="IMDb" />
-              <input className="text-input slim" value={coverUrl} onChange={(event) => setCoverUrl(event.target.value)} placeholder="Kapak URL" />
-              <button className="secondary-btn" onClick={() => void loadSuggestions()}>Kapak/Detay Öner</button>
-              <button className="primary-btn" onClick={saveItem}>{editingId ? 'Kaydet' : 'Ekle'}</button>
+            <div className="chips-row filter-chip-row">
+              <button type="button" className={entryFormMode === 'quick' ? 'filter-chip active' : 'filter-chip'} onClick={() => setEntryFormMode('quick')}>Hızlı Ekle</button>
+              <button type="button" className={entryFormMode === 'detail' ? 'filter-chip active' : 'filter-chip'} onClick={() => setEntryFormMode('detail')}>Detaylı</button>
+              <button type="button" className={entryFormMode === 'bulk' ? 'filter-chip active' : 'filter-chip'} onClick={() => setEntryFormMode('bulk')}>Toplu</button>
             </div>
-            {formStatus ? <div className="muted">{formStatus}</div> : null}
-            {suggestions.length > 0 ? (
-              <div className="suggestion-grid">
-                {suggestions.map((suggestion) => (
-                  <button key={suggestion.id} className="suggestion-card" onClick={() => void applySuggestion(suggestion.id)}>
-                    {suggestion.poster ? <img src={suggestion.poster} alt={suggestion.title} className="mini-cover" /> : <div className="mini-cover fallback-cover">?</div>}
-                    <div>{suggestion.title}</div>
-                    <small className="muted">{suggestion.year || suggestion.type}</small>
-                  </button>
-                ))}
+            {entryFormMode === 'quick' ? (
+              <div className="row wrap">
+                <input className="text-input slim" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Film/Dizi adı" />
+                <select className="text-input slim" value={category} onChange={(event) => setCategory(event.target.value as CinemaItem['category'])}><option value="Film">Film</option><option value="Dizi">Dizi</option></select>
+                <select className="text-input slim" value={statusInput} onChange={(event) => setStatusInput(event.target.value as CinemaItem['status'])}><option value="İzleyeceğim">İzleyeceğim</option><option value="İzliyorum">İzliyorum</option><option value="İzledim">İzledim</option></select>
+                <button type="button" className="secondary-btn" onClick={() => void loadSuggestions()}>Film Bul</button>
+                <button type="button" className="primary-btn" onClick={saveItem}>{editingId ? 'Kaydet' : 'Ekle'}</button>
               </div>
             ) : null}
-            <div className="panel-title">PC’den Toplu Ekle</div>
-            <textarea className="editor short-editor" value={bulkInput} onChange={(event) => setBulkInput(event.target.value)} placeholder="Ad | Film/Dizi | Yıl | Süre | Tür | IMDb | Durum | KapakURL" />
-            <div className="row wrap">
-              <button className="primary-btn" onClick={handleBulkImport}>Toplu Ekle</button>
-              {bulkStatus ? <span className="muted">{bulkStatus}</span> : null}
-            </div>
+            {entryFormMode === 'detail' ? (
+              <>
+                <div className="row wrap">
+                  <input className="text-input slim" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Film/Dizi adı" />
+                  <select className="text-input slim" value={category} onChange={(event) => setCategory(event.target.value as CinemaItem['category'])}><option value="Film">Film</option><option value="Dizi">Dizi</option></select>
+                  <select className="text-input slim" value={statusInput} onChange={(event) => setStatusInput(event.target.value as CinemaItem['status'])}><option value="İzleyeceğim">İzleyeceğim</option><option value="İzliyorum">İzliyorum</option><option value="İzledim">İzledim</option></select>
+                  <input className="text-input slim" value={year} onChange={(event) => setYear(event.target.value)} placeholder={category === 'Dizi' ? 'Yayın aralığı' : 'Yıl'} />
+                  <input className="text-input slim" value={duration} onChange={(event) => setDuration(event.target.value)} placeholder={category === 'Dizi' ? 'Sezon (3 sezon)' : 'Süre (1h 30min)'} />
+                  <input className="text-input slim" value={genre} onChange={(event) => setGenre(event.target.value)} placeholder="Tür" />
+                  <input className="text-input slim" value={imdbRating} onChange={(event) => setImdbRating(event.target.value)} placeholder="IMDb" />
+                  <input className="text-input slim" value={coverUrl} onChange={(event) => setCoverUrl(event.target.value)} placeholder="Kapak URL" />
+                  <button type="button" className="secondary-btn" onClick={() => void loadSuggestions()}>Film Bul</button>
+                  <button type="button" className="primary-btn" onClick={saveItem}>{editingId ? 'Kaydet' : 'Ekle'}</button>
+                </div>
+              </>
+            ) : null}
+            {entryFormMode !== 'bulk' && suggestionApplied ? (
+              <div className="row wrap" style={{ gap: 8, alignItems: 'center', marginTop: 8 }}>
+                <span className="muted">Öneriden dolduruldu.</span>
+                <button type="button" className="secondary-btn" onClick={clearEntryForm}>Temizle</button>
+              </div>
+            ) : null}
+            {entryFormMode !== 'bulk' && suggestions.length > 0 ? (
+                  <div className="suggestion-grid">
+                    {suggestions.map((suggestion) => (
+                      <button key={suggestion.id} className="suggestion-card" onClick={() => void applySuggestion(suggestion.id)}>
+                        {suggestion.poster ? <img src={suggestion.poster} alt={suggestion.title} className="mini-cover" /> : <div className="mini-cover fallback-cover">?</div>}
+                        <div>{suggestion.title}</div>
+                        <small className="muted">{suggestion.year || suggestion.type}</small>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+            {entryFormMode === 'bulk' ? (
+              <>
+                <div className="panel-title">PC’den Toplu Ekle</div>
+                <textarea className="editor short-editor" value={bulkInput} onChange={(event) => setBulkInput(event.target.value)} placeholder="Ad | Film/Dizi | Yıl | Süre | Tür | IMDb | Durum | KapakURL" />
+                <div className="row wrap">
+                  <button className="primary-btn" onClick={handleBulkImport}>Toplu Ekle</button>
+                  {bulkStatus ? <span className="muted">{bulkStatus}</span> : null}
+                </div>
+              </>
+            ) : null}
+            {formStatus ? <div className="muted">{formStatus}</div> : null}
           </div>
         ) : null}
       </div>
@@ -474,7 +522,7 @@ export function SinemaPage() {
                 </div>
               </div>
               <div className="row wrap media-card-actions">
-                <button className="secondary-btn action-btn-meta" onClick={() => { setEditingId(item.id); setShowForm(true); setTitle(item.title); setCategory(item.category); setYear(item.year || ''); setDuration(item.duration || ''); setGenre(item.genre || ''); setImdbRating(item.imdbRating || ''); setCoverUrl(item.coverUrl || ''); setStatusInput(item.status); }}>Düzenle</button>
+                <button className="secondary-btn action-btn-meta" onClick={() => { setSuggestionApplied(false); setEditingId(item.id); setEntryFormMode('detail'); setShowForm(true); setTitle(item.title); setCategory(item.category); setYear(item.year || ''); setDuration(item.duration || ''); setGenre(item.genre || ''); setImdbRating(item.imdbRating || ''); setCoverUrl(item.coverUrl || ''); setStatusInput(item.status); }}>Düzenle</button>
                 <button className={`secondary-btn action-btn-main status-cycle-btn ${item.status === 'İzleyeceğim' ? 'is-waiting' : item.status === 'İzliyorum' ? 'is-active' : 'is-done'}`} onClick={() => setItems((prev) => prev.map((row) => row.id === item.id ? normalizeCinemaItem({ ...row, status: nextCinemaStatus(row.status) }) || row : row))}>{item.status}</button>
                 <button className={`${item.startedAt ? 'chip-action watching' : 'chip-action waiting'} action-btn-state`} onClick={() => handleMarkStarted(item.id)}>{item.startedAt ? 'Başlamayı Sil' : 'Başlama'}</button>
                 <button className={`${item.finishedAt ? 'chip-action watched' : 'chip-action waiting'} action-btn-state`} onClick={() => handleMarkFinished(item.id)}>{item.finishedAt ? 'Bitişi Sil' : 'Bitiş'}</button>

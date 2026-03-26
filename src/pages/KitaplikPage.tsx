@@ -27,6 +27,7 @@ import type {
 } from '../app/shared';
 
 export function KitaplikPage() {
+  type EntryFormMode = 'quick' | 'detail' | 'bulk';
   const kitaplikDraft = useMemo(
     () =>
       loadJson<Partial<{
@@ -54,6 +55,7 @@ export function KitaplikPage() {
   const [categoryFilter, setCategoryFilter] = useState('Tümü');
   const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'title' | 'author'>('newest');
   const [showForm, setShowForm] = useState(() => Boolean(kitaplikDraft.showForm || kitaplikDraft.title || kitaplikDraft.bulkInput));
+  const [entryFormMode, setEntryFormMode] = useState<EntryFormMode>('quick');
   const [title, setTitle] = useState(() => kitaplikDraft.title || '');
   const [author, setAuthor] = useState(() => kitaplikDraft.author || '');
   const [category, setCategory] = useState(() => kitaplikDraft.category || 'Genel');
@@ -66,6 +68,7 @@ export function KitaplikPage() {
   const [bulkInput, setBulkInput] = useState(() => kitaplikDraft.bulkInput || '');
   const [bulkStatus, setBulkStatus] = useState('');
   const [coverSuggestions, setCoverSuggestions] = useState<BookCoverSuggestion[]>([]);
+  const [suggestionApplied, setSuggestionApplied] = useState(false);
   const [formStatus, setFormStatus] = useState('');
   const [coverLanguageFilter, setCoverLanguageFilter] = useState<'all' | 'tur' | 'eng'>(() => kitaplikDraft.coverLanguageFilter || 'all');
   const [dateModalOpen, setDateModalOpen] = useState(false);
@@ -105,7 +108,7 @@ export function KitaplikPage() {
     return Number.isFinite(parsed) ? parsed : undefined;
   };
 
-  const resetForm = () => {
+  const clearEntryForm = () => {
     setTitle('');
     setAuthor('');
     setCategory('Genel');
@@ -116,6 +119,13 @@ export function KitaplikPage() {
     setStatusInput('Okuyacağım');
     setEditingId(null);
     setCoverSuggestions([]);
+    setSuggestionApplied(false);
+    setFormStatus('');
+  };
+
+  const resetForm = () => {
+    clearEntryForm();
+    setEntryFormMode('quick');
   };
 
   const categoryCounts = useMemo(() => {
@@ -434,44 +444,72 @@ export function KitaplikPage() {
       </div>
       <div className="card">
         <div className="media-toolbar">
-          <button className="primary-btn toolbar-btn-primary" onClick={() => { setShowForm((prev) => !prev); if (showForm) resetForm(); }}>{showForm ? 'Yeni Kayıt Bölümünü Kapat' : 'Yeni Kayıt'}</button>
+          <button className="primary-btn toolbar-btn-primary" onClick={() => { if (showForm) { resetForm(); setShowForm(false); return; } setEntryFormMode('quick'); setShowForm(true); }}>{showForm ? 'Yeni Kayıt Bölümünü Kapat' : 'Yeni Kayıt'}</button>
           <button className="secondary-btn toolbar-btn-secondary" onClick={handleExport} disabled={filtered.length === 0}>Dışa Aktar</button>
           <button className="secondary-btn toolbar-btn-secondary" onClick={handleBulkDeleteFiltered} disabled={filtered.length === 0}>Filtredekileri Sil</button>
           <button className="danger-btn toolbar-btn-danger" onClick={handleDeleteAll} disabled={books.length === 0}>Tümünü Sil</button>
         </div>
         {showForm ? (
           <div className="list-wrap">
-            <div className="row wrap">
-              <input className="text-input slim" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Kitap adı" />
-              <input className="text-input slim" value={author} onChange={(event) => setAuthor(event.target.value)} placeholder="Yazar" />
-              <input className="text-input slim" value={category} onChange={(event) => setCategory(event.target.value)} placeholder="Kategori" />
-              <input className="text-input slim" value={publisher} onChange={(event) => setPublisher(event.target.value)} placeholder="Yayınevi" />
-              <input className="text-input slim" value={coverUrl} onChange={(event) => setCoverUrl(event.target.value)} placeholder="Kapak URL" />
-              <select className="text-input slim" value={statusInput} onChange={(event) => setStatusInput(event.target.value as BookItem['status'])}><option value="Okuyacağım">Okuyacağım</option><option value="Okuyorum">Okuyorum</option><option value="Okudum">Okudum</option></select>
-              <select className="text-input slim" value={coverLanguageFilter} onChange={(event) => setCoverLanguageFilter(event.target.value as 'all' | 'tur' | 'eng')}><option value="all">Kapak dili: Tümü</option><option value="tur">Kapak dili: TR</option><option value="eng">Kapak dili: EN</option></select>
-              <input className="text-input slim" type="datetime-local" value={manualStartedAtInput} onChange={(event) => setManualStartedAtInput(event.target.value)} placeholder="Başlama" />
-              <input className="text-input slim" type="datetime-local" value={manualFinishedAtInput} onChange={(event) => setManualFinishedAtInput(event.target.value)} placeholder="Bitiş" />
-              <button className="secondary-btn" onClick={() => void suggestCover()}>Kapak/Detay Öner</button>
-              <button className="primary-btn" onClick={saveBook}>{editingId ? 'Kaydet' : 'Ekle'}</button>
+            <div className="chips-row filter-chip-row">
+              <button type="button" className={entryFormMode === 'quick' ? 'filter-chip active' : 'filter-chip'} onClick={() => setEntryFormMode('quick')}>Hızlı Ekle</button>
+              <button type="button" className={entryFormMode === 'detail' ? 'filter-chip active' : 'filter-chip'} onClick={() => setEntryFormMode('detail')}>Detaylı</button>
+              <button type="button" className={entryFormMode === 'bulk' ? 'filter-chip active' : 'filter-chip'} onClick={() => setEntryFormMode('bulk')}>Toplu</button>
             </div>
-            {formStatus ? <div className="muted">{formStatus}</div> : null}
-            {coverSuggestions.length > 0 ? (
-              <div className="suggestion-grid">
-                {coverSuggestions.map((item) => (
-                  <button key={item.id} className="suggestion-card" onClick={() => { setCoverUrl(item.url); setTitle((prev) => prev || item.title); setAuthor((prev) => prev || item.author || ''); setPublisher((prev) => prev || item.publisher || ''); setCategory((prev) => prev || item.category || 'Genel'); }}>
-                    <img src={item.url} alt={item.title} className="mini-cover" />
-                    <div>{item.title}</div>
-                    <small className="muted">{item.subtitle || item.author || '-'}</small>
-                  </button>
-                ))}
+            {entryFormMode === 'quick' ? (
+              <div className="row wrap">
+                <input className="text-input slim" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Kitap adı" />
+                <input className="text-input slim" value={author} onChange={(event) => setAuthor(event.target.value)} placeholder="Yazar" />
+                <select className="text-input slim" value={statusInput} onChange={(event) => setStatusInput(event.target.value as BookItem['status'])}><option value="Okuyacağım">Okuyacağım</option><option value="Okuyorum">Okuyorum</option><option value="Okudum">Okudum</option></select>
+                <button type="button" className="secondary-btn" onClick={() => void suggestCover()}>Kitap Bul</button>
+                <button type="button" className="primary-btn" onClick={saveBook}>{editingId ? 'Kaydet' : 'Ekle'}</button>
               </div>
             ) : null}
-            <div className="panel-title">PC’den Toplu Ekle</div>
-            <textarea className="editor short-editor" value={bulkInput} onChange={(event) => setBulkInput(event.target.value)} placeholder="Kitap | Yazar | Kategori | Yayınevi | Durum | KapakURL" />
-            <div className="row wrap">
-              <button className="primary-btn" onClick={handleBulkImport}>Toplu Ekle</button>
-              {bulkStatus ? <span className="muted">{bulkStatus}</span> : null}
-            </div>
+            {entryFormMode === 'detail' ? (
+              <>
+                <div className="row wrap">
+                  <input className="text-input slim" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Kitap adı" />
+                  <input className="text-input slim" value={author} onChange={(event) => setAuthor(event.target.value)} placeholder="Yazar" />
+                  <input className="text-input slim" value={category} onChange={(event) => setCategory(event.target.value)} placeholder="Kategori" />
+                  <input className="text-input slim" value={publisher} onChange={(event) => setPublisher(event.target.value)} placeholder="Yayınevi" />
+                  <input className="text-input slim" value={coverUrl} onChange={(event) => setCoverUrl(event.target.value)} placeholder="Kapak URL" />
+                  <select className="text-input slim" value={statusInput} onChange={(event) => setStatusInput(event.target.value as BookItem['status'])}><option value="Okuyacağım">Okuyacağım</option><option value="Okuyorum">Okuyorum</option><option value="Okudum">Okudum</option></select>
+                  <select className="text-input slim" value={coverLanguageFilter} onChange={(event) => setCoverLanguageFilter(event.target.value as 'all' | 'tur' | 'eng')}><option value="all">Kapak dili: Tümü</option><option value="tur">Kapak dili: TR</option><option value="eng">Kapak dili: EN</option></select>
+                  <input className="text-input slim" type="datetime-local" value={manualStartedAtInput} onChange={(event) => setManualStartedAtInput(event.target.value)} placeholder="Başlama" />
+                  <input className="text-input slim" type="datetime-local" value={manualFinishedAtInput} onChange={(event) => setManualFinishedAtInput(event.target.value)} placeholder="Bitiş" />
+                  <button type="button" className="secondary-btn" onClick={() => void suggestCover()}>Kitap Bul</button>
+                  <button type="button" className="primary-btn" onClick={saveBook}>{editingId ? 'Kaydet' : 'Ekle'}</button>
+                </div>
+              </>
+            ) : null}
+            {entryFormMode !== 'bulk' && suggestionApplied ? (
+              <div className="row wrap" style={{ gap: 8, alignItems: 'center', marginTop: 8 }}>
+                <span className="muted">Öneriden dolduruldu.</span>
+                <button type="button" className="secondary-btn" onClick={clearEntryForm}>Temizle</button>
+              </div>
+            ) : null}
+            {entryFormMode !== 'bulk' && coverSuggestions.length > 0 ? (
+                  <div className="suggestion-grid">
+                    {coverSuggestions.map((item) => (
+                      <button key={item.id} className="suggestion-card" onClick={() => { setSuggestionApplied(true); setEntryFormMode('detail'); setCoverUrl(item.url); setTitle((prev) => prev || item.title); setAuthor((prev) => prev || item.author || ''); setPublisher((prev) => prev || item.publisher || ''); setCategory((prev) => prev || item.category || 'Genel'); }}>
+                        <img src={item.url} alt={item.title} className="mini-cover" />
+                        <div>{item.title}</div>
+                        <small className="muted">{item.subtitle || item.author || '-'}</small>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+            {entryFormMode === 'bulk' ? (
+              <>
+                <div className="panel-title">PC’den Toplu Ekle</div>
+                <textarea className="editor short-editor" value={bulkInput} onChange={(event) => setBulkInput(event.target.value)} placeholder="Kitap | Yazar | Kategori | Yayınevi | Durum | KapakURL" />
+                <div className="row wrap">
+                  <button className="primary-btn" onClick={handleBulkImport}>Toplu Ekle</button>
+                  {bulkStatus ? <span className="muted">{bulkStatus}</span> : null}
+                </div>
+              </>
+            ) : null}
+            {formStatus ? <div className="muted">{formStatus}</div> : null}
           </div>
         ) : null}
       </div>
@@ -504,7 +542,7 @@ export function KitaplikPage() {
                 </div>
               </div>
               <div className="row wrap media-card-actions">
-                <button className="secondary-btn action-btn-meta" onClick={() => { setEditingId(book.id); setShowForm(true); setTitle(book.title); setAuthor(book.author || ''); setCategory(book.category); setPublisher(book.publisher || ''); setCoverUrl(book.coverUrl || ''); setStatusInput(book.status); setManualStartedAtInput(timestampToInputValue(book.startedAt)); setManualFinishedAtInput(timestampToInputValue(book.finishedAt)); }}>Düzenle</button>
+                <button className="secondary-btn action-btn-meta" onClick={() => { setSuggestionApplied(false); setEditingId(book.id); setEntryFormMode('detail'); setShowForm(true); setTitle(book.title); setAuthor(book.author || ''); setCategory(book.category); setPublisher(book.publisher || ''); setCoverUrl(book.coverUrl || ''); setStatusInput(book.status); setManualStartedAtInput(timestampToInputValue(book.startedAt)); setManualFinishedAtInput(timestampToInputValue(book.finishedAt)); }}>Düzenle</button>
                 <button className={`secondary-btn action-btn-main status-cycle-btn ${book.status === 'Okuyacağım' ? 'is-waiting' : book.status === 'Okuyorum' ? 'is-active' : 'is-done'}`} onClick={() => cycleBookStatus(book.id)}>{book.status}</button>
                 <button className={`${book.startedAt ? 'chip-action watching' : 'chip-action waiting'} action-btn-state`} onClick={() => openBookDateModal('start', book.id)}>{book.startedAt ? 'Başlamayı Sil' : 'Başlama'}</button>
                 <button className={`${book.finishedAt ? 'chip-action watched' : 'chip-action waiting'} action-btn-state`} onClick={() => openBookDateModal('finish', book.id)}>{book.finishedAt ? 'Bitişi Sil' : 'Bitiş'}</button>
