@@ -899,9 +899,10 @@ export function HomePage() {
   const filteredChecklist = activeChecklistCategoryFilter === 'all'
     ? weeklyChecklist
     : weeklyChecklist.filter((item) => normalizeChecklistCategory(item.category) === activeChecklistCategoryFilter);
-  const collapsedChecklistPreview = filteredChecklist.slice(0, 4);
+  const collapsedChecklistSource = filteredChecklist.filter((item) => !item.done);
+  const collapsedChecklistPreview = collapsedChecklistSource.slice(0, 4);
   const visibleChecklist = isChecklistExpanded ? filteredChecklist : collapsedChecklistPreview;
-  const hiddenChecklistCount = Math.max(filteredChecklist.length - visibleChecklist.length, 0);
+  const hiddenChecklistCount = Math.max(collapsedChecklistSource.length - visibleChecklist.length, 0);
   const remainingChecklistCount = weeklyChecklist.length - completedChecklistCount;
   const nextTimedChecklistItem = weeklyChecklist
     .filter((item) => !item.done && item.durationMinutes && item.createdAt)
@@ -1338,7 +1339,13 @@ export function HomePage() {
               );
             })()
           ))}
-          {filteredChecklist.length === 0 ? <p className="muted">{activeChecklistCategoryFilter === 'all' ? 'Henüz checklist maddesi yok.' : 'Bu kategoride checklist maddesi yok.'}</p> : null}
+          {visibleChecklist.length === 0 ? (
+            <p className="muted">
+              {isChecklistExpanded
+                ? (activeChecklistCategoryFilter === 'all' ? 'Henüz checklist maddesi yok.' : 'Bu kategoride checklist maddesi yok.')
+                : 'Tamamlanmamış checklist maddesi yok.'}
+            </p>
+          ) : null}
         </div>
         {hiddenChecklistCount > 0 ? <p className="muted home-checklist-collapsed-note">+{hiddenChecklistCount} madde daha gizli</p> : null}
         {isChecklistExpanded ? <p className="muted home-checklist-help">Sürükleyip bırakarak sırayı değiştirebilir, kategori yazabilir ve hazır süre seçeneklerinden birini seçebilirsin.</p> : null}
