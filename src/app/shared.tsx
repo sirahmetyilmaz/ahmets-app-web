@@ -196,9 +196,15 @@ export interface WeeklyChecklistItem {
   text: string;
   done: boolean;
   category?: string;
+  note?: string;
+  focusToday?: boolean;
   durationMinutes?: number | null;
   createdAt?: number;
   completedAt?: number;
+  deferredUntil?: number;
+  dateOverrideOriginalCreatedAt?: number;
+  dateOverrideMode?: 'today' | 'tomorrow';
+  restorePendingIndex?: number;
   migratedFromGoalId?: string;
 }
 
@@ -326,6 +332,9 @@ export interface CinemaItem {
   imdbRating?: string;
   coverUrl?: string;
   status: 'İzleyeceğim' | 'İzliyorum' | 'İzledim';
+  personalRating?: number;
+  isFavorite?: boolean;
+  wouldRevisit?: boolean;
   createdAt: number;
   startedAt?: number;
   finishedAt?: number;
@@ -339,6 +348,9 @@ export interface BookItem {
   publisher?: string;
   status: 'Okuyacağım' | 'Okuyorum' | 'Okudum';
   coverUrl?: string;
+  personalRating?: number;
+  isFavorite?: boolean;
+  wouldRevisit?: boolean;
   createdAt: number;
   startedAt?: number;
   finishedAt?: number;
@@ -745,6 +757,22 @@ export const formatTimestamp = (timestamp?: number) => {
   });
 };
 
+export const normalizePersonalRating = (value: unknown) => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const normalized = Number(value.toFixed(1));
+    return normalized > 0 && normalized <= 10 ? normalized : undefined;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    const numeric = Number(trimmed.replace(',', '.'));
+    if (!Number.isFinite(numeric)) return undefined;
+    const normalized = Number(numeric.toFixed(1));
+    return normalized > 0 && normalized <= 10 ? normalized : undefined;
+  }
+  return undefined;
+};
+
 export const normalizeCinemaItem = (item: Partial<CinemaItem>): CinemaItem | null => {
   const title = typeof item.title === 'string' ? item.title.trim() : '';
   if (!title) return null;
@@ -762,6 +790,9 @@ export const normalizeCinemaItem = (item: Partial<CinemaItem>): CinemaItem | nul
     imdbRating: typeof item.imdbRating === 'string' ? item.imdbRating.trim() || undefined : undefined,
     coverUrl: normalizeUrl(item.coverUrl),
     status,
+    personalRating: status === 'İzleyeceğim' ? undefined : normalizePersonalRating(item.personalRating),
+    isFavorite: Boolean(item.isFavorite),
+    wouldRevisit: Boolean(item.wouldRevisit),
     createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
     startedAt: status === 'İzleyeceğim' ? undefined : startedAt,
     finishedAt: status === 'İzledim' ? (startedAt && finishedAt && finishedAt < startedAt ? startedAt : finishedAt) : undefined,
@@ -811,6 +842,9 @@ export const normalizeBook = (book: Partial<BookItem>): BookItem | null => {
     publisher: typeof book.publisher === 'string' ? book.publisher.trim() || undefined : undefined,
     status,
     coverUrl: normalizeUrl(book.coverUrl),
+    personalRating: status === 'Okuyacağım' ? undefined : normalizePersonalRating(book.personalRating),
+    isFavorite: Boolean(book.isFavorite),
+    wouldRevisit: status === 'Okuyacağım' ? false : Boolean(book.wouldRevisit),
     createdAt: typeof book.createdAt === 'number' ? book.createdAt : Date.now(),
     startedAt: inferredDates.startedAt,
     finishedAt: inferredDates.finishedAt,

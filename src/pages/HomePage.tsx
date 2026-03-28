@@ -152,7 +152,9 @@ const formatHomeCustomEventTime = (event: CustomEvent) => {
 type HomeDraftState = Partial<{
   checklistInput: string;
   checklistCategoryInput: string;
+  checklistNoteInput: string;
   checklistDurationPreset: string;
+  checklistFocusToday: boolean;
   isChecklistExpanded: boolean;
   countdownTitle: string;
   countdownDateTime: string;
@@ -170,6 +172,11 @@ const normalizeChecklistDurationMinutes = (value: unknown) => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null;
   const normalized = Math.round(value);
   return normalized > 0 ? normalized : null;
+};
+
+const normalizeChecklistNote = (value: unknown) => {
+  if (typeof value !== 'string') return '';
+  return value.trim();
 };
 
 const CHECKLIST_DURATION_PRESETS = [
@@ -241,6 +248,71 @@ const formatChecklistRemainingTime = (item: WeeklyChecklistItem, language: 'tr' 
   return language === 'en' ? `${label} overdue` : `${label} gecikti`;
 };
 
+const CHECKLIST_CATEGORY_TONES = [
+  { backgroundColor: 'rgba(29, 50, 77, 0.88)', borderColor: 'rgba(90, 146, 214, 0.72)', textColor: '#E4F0FF', activeBackgroundColor: 'rgba(33, 68, 109, 0.98)', activeBorderColor: 'rgba(132, 185, 255, 0.9)' },
+  { backgroundColor: 'rgba(36, 57, 36, 0.88)', borderColor: 'rgba(88, 165, 106, 0.72)', textColor: '#DBFBE3', activeBackgroundColor: 'rgba(44, 80, 49, 0.98)', activeBorderColor: 'rgba(123, 214, 143, 0.9)' },
+  { backgroundColor: 'rgba(70, 50, 33, 0.88)', borderColor: 'rgba(200, 148, 77, 0.72)', textColor: '#FFEAD2', activeBackgroundColor: 'rgba(91, 65, 41, 0.98)', activeBorderColor: 'rgba(242, 183, 107, 0.9)' },
+  { backgroundColor: 'rgba(63, 38, 63, 0.88)', borderColor: 'rgba(183, 119, 198, 0.72)', textColor: '#F9E1FF', activeBackgroundColor: 'rgba(85, 48, 92, 0.98)', activeBorderColor: 'rgba(217, 154, 232, 0.9)' },
+  { backgroundColor: 'rgba(45, 52, 70, 0.88)', borderColor: 'rgba(127, 148, 199, 0.72)', textColor: '#E3EBFF', activeBackgroundColor: 'rgba(55, 65, 91, 0.98)', activeBorderColor: 'rgba(161, 181, 242, 0.9)' },
+  { backgroundColor: 'rgba(60, 40, 40, 0.88)', borderColor: 'rgba(202, 114, 114, 0.72)', textColor: '#FFE1E1', activeBackgroundColor: 'rgba(85, 50, 50, 0.98)', activeBorderColor: 'rgba(242, 154, 154, 0.9)' },
+] as const;
+
+const getChecklistCategoryTone = (category?: string) => {
+  const normalized = normalizeChecklistCategory(category);
+  if (!normalized) return CHECKLIST_CATEGORY_TONES[0];
+  const hash = Array.from(normalized).reduce((total, char) => total + char.charCodeAt(0), 0);
+  return CHECKLIST_CATEGORY_TONES[hash % CHECKLIST_CATEGORY_TONES.length];
+};
+
+const getTomorrowStart = (timestamp = Date.now()) => {
+  const tomorrow = new Date(timestamp);
+  tomorrow.setHours(0, 0, 0, 0);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return tomorrow.getTime();
+};
+
+const getDayEnd = (mode: 'today' | 'tomorrow', timestamp = Date.now()) => {
+  const date = new Date(timestamp);
+  date.setHours(23, 59, 59, 999);
+  if (mode === 'tomorrow') {
+    date.setDate(date.getDate() + 1);
+  }
+  return date.getTime();
+};
+
+const isChecklistItemDeferred = (item: WeeklyChecklistItem, now = Date.now()) =>
+  !item.done && (item.dateOverrideMode === 'tomorrow' || (typeof item.deferredUntil === 'number' && item.deferredUntil > now));
+
+const clearChecklistDateOverride = (item: WeeklyChecklistItem): WeeklyChecklistItem => ({
+  ...item,
+  createdAt: typeof item.dateOverrideOriginalCreatedAt === 'number' ? item.dateOverrideOriginalCreatedAt : item.createdAt,
+  deferredUntil: undefined,
+  dateOverrideOriginalCreatedAt: undefined,
+  dateOverrideMode: undefined,
+  focusToday: false,
+});
+
+const applyChecklistDateOverride = (item: WeeklyChecklistItem, mode: 'today' | 'tomorrow', now = Date.now()): WeeklyChecklistItem => {
+  const dueAt = getDayEnd(mode, now);
+  const durationMs = (item.durationMinutes || 0) * 60 * 1000;
+  return {
+    ...item,
+    createdAt: dueAt - durationMs,
+    deferredUntil: mode === 'tomorrow' ? getTomorrowStart(now) : undefined,
+    dateOverrideOriginalCreatedAt: typeof item.dateOverrideOriginalCreatedAt === 'number' ? item.dateOverrideOriginalCreatedAt : item.createdAt,
+    dateOverrideMode: mode,
+    focusToday: mode === 'today',
+  };
+};
+
+const formatChecklistHistoryTime = (timestamp: number, language: 'tr' | 'en') =>
+  new Date(timestamp).toLocaleString(language === 'en' ? 'en-US' : 'tr-TR', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
 const normalizeGoalItem = (item: unknown, index: number): GoalItem | null => {
   if (typeof item === 'string') {
     const text = item.trim();
@@ -264,11 +336,57 @@ const normalizeChecklistItem = (item: Partial<WeeklyChecklistItem> | null | unde
     text: item.text.trim(),
     done: Boolean(item.done),
     category: normalizeChecklistCategory(item.category),
+    note: normalizeChecklistNote(item.note),
+    focusToday: Boolean(item.focusToday),
     durationMinutes: normalizeChecklistDurationMinutes(item.durationMinutes),
     createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now() - index * 1000,
     completedAt: typeof item.completedAt === 'number' ? item.completedAt : undefined,
+    deferredUntil: typeof item.deferredUntil === 'number' ? item.deferredUntil : undefined,
+    dateOverrideOriginalCreatedAt: typeof item.dateOverrideOriginalCreatedAt === 'number' ? item.dateOverrideOriginalCreatedAt : undefined,
+    dateOverrideMode: item.dateOverrideMode === 'today' || item.dateOverrideMode === 'tomorrow' ? item.dateOverrideMode : undefined,
+    restorePendingIndex: typeof item.restorePendingIndex === 'number' ? item.restorePendingIndex : undefined,
     migratedFromGoalId: typeof item.migratedFromGoalId === 'string' ? item.migratedFromGoalId : undefined,
   } satisfies WeeklyChecklistItem;
+};
+
+const sortChecklistByCompletion = (items: WeeklyChecklistItem[]) => items
+  .map((item, index) => ({ item, index }))
+  .sort((left, right) => {
+    if (left.item.done === right.item.done) return left.index - right.index;
+    return left.item.done ? 1 : -1;
+  })
+  .map(({ item }) => item);
+
+const toggleChecklistItemWithRestore = (items: WeeklyChecklistItem[], id: string) => {
+  const currentIndex = items.findIndex((item) => item.id === id);
+  if (currentIndex < 0) return items;
+  const currentItem = items[currentIndex];
+
+  if (!currentItem.done) {
+    const next = [...items];
+    next[currentIndex] = {
+      ...currentItem,
+      done: true,
+      completedAt: Date.now(),
+      restorePendingIndex: currentIndex,
+    };
+    return sortChecklistByCompletion(next);
+  }
+
+  const restoredItem: WeeklyChecklistItem = {
+    ...currentItem,
+    done: false,
+    completedAt: undefined,
+    restorePendingIndex: undefined,
+  };
+  const remaining = items.filter((item) => item.id !== id);
+  const pending = remaining.filter((item) => !item.done);
+  const completed = remaining.filter((item) => item.done);
+  const restoreIndex = typeof currentItem.restorePendingIndex === 'number' ? currentItem.restorePendingIndex : pending.length;
+  const boundedIndex = Math.max(0, Math.min(restoreIndex, pending.length));
+  const nextPending = [...pending];
+  nextPending.splice(boundedIndex, 0, restoredItem);
+  return [...nextPending, ...completed];
 };
 
 const mergeGoalsIntoChecklist = (checklist: WeeklyChecklistItem[], goals: GoalItem[]) => {
@@ -282,6 +400,8 @@ const mergeGoalsIntoChecklist = (checklist: WeeklyChecklistItem[], goals: GoalIt
         text: goal.text.trim(),
         done: false,
         category: '',
+        note: '',
+        focusToday: false,
         durationMinutes: null,
         createdAt: goal.createdAt,
         migratedFromGoalId: goal.id,
@@ -297,7 +417,7 @@ const reorderChecklistItems = (items: WeeklyChecklistItem[], draggedId: string, 
   const next = [...items];
   const [moved] = next.splice(sourceIndex, 1);
   next.splice(targetIndex, 0, moved);
-  return next;
+  return sortChecklistByCompletion(next);
 };
 
 const isChecklistItemOverdue = (item: WeeklyChecklistItem, now = Date.now()) => {
@@ -311,6 +431,8 @@ export function HomePage() {
   const hourlyDragStartXRef = useRef(0);
   const hourlyDragStartScrollRef = useRef(0);
   const hourlyDraggingRef = useRef(false);
+  const checklistDragClientYRef = useRef<number | null>(null);
+  const checklistDragFrameRef = useRef<number | null>(null);
   const homeDraft = useMemo(() => loadJson<HomeDraftState>(HOME_DRAFT_KEY, {}), []);
   const [canScrollHourlyLeft, setCanScrollHourlyLeft] = useState(false);
   const [canScrollHourlyRight, setCanScrollHourlyRight] = useState(false);
@@ -322,9 +444,9 @@ export function HomePage() {
       : [];
     const rawChecklist = loadJson<Partial<WeeklyChecklistItem>[]>(WEEKLY_CHECKLIST_KEY, []);
     const checklist = Array.isArray(rawChecklist)
-      ? rawChecklist.map((item, index) => normalizeChecklistItem(item, index)).filter(Boolean) as WeeklyChecklistItem[]
+      ? sortChecklistByCompletion(rawChecklist.map((item, index) => normalizeChecklistItem(item, index)).filter(Boolean) as WeeklyChecklistItem[])
       : [];
-    const mergedChecklist = mergeGoalsIntoChecklist(checklist, goals);
+    const mergedChecklist = sortChecklistByCompletion(mergeGoalsIntoChecklist(checklist, goals));
     return {
       checklist: mergedChecklist,
       shouldPersistChecklist:
@@ -336,10 +458,13 @@ export function HomePage() {
   }, []);
   const [checklistInput, setChecklistInput] = useState(() => homeDraft.checklistInput || '');
   const [checklistCategoryInput, setChecklistCategoryInput] = useState(() => homeDraft.checklistCategoryInput || '');
+  const [checklistNoteInput, setChecklistNoteInput] = useState(() => homeDraft.checklistNoteInput || '');
   const [checklistDurationPreset, setChecklistDurationPreset] = useState(() => homeDraft.checklistDurationPreset || '1-week');
-  const [weeklyChecklist, setWeeklyChecklist] = useState<WeeklyChecklistItem[]>(() => initialChecklistState.checklist);
+  const [checklistFocusToday, setChecklistFocusToday] = useState(() => homeDraft.checklistFocusToday || false);
+  const [weeklyChecklist, setWeeklyChecklist] = useState<WeeklyChecklistItem[]>(() => sortChecklistByCompletion(initialChecklistState.checklist));
   const [draggedChecklistId, setDraggedChecklistId] = useState<string | null>(null);
   const [editingChecklistId, setEditingChecklistId] = useState<string | null>(null);
+  const [activeChecklistScope, setActiveChecklistScope] = useState<'all' | 'today'>('all');
   const [activeChecklistCategoryFilter, setActiveChecklistCategoryFilter] = useState<'all' | string>('all');
   const goalInput = '';
   const setGoalInput: React.Dispatch<React.SetStateAction<string>> = () => undefined;
@@ -391,7 +516,9 @@ export function HomePage() {
     saveJson(HOME_DRAFT_KEY, {
       checklistInput,
       checklistCategoryInput,
+      checklistNoteInput,
       checklistDurationPreset,
+      checklistFocusToday,
       isChecklistExpanded,
       countdownTitle,
       countdownDateTime,
@@ -399,7 +526,7 @@ export function HomePage() {
       districtInput,
       neighborhoodInput,
     });
-  }, [checklistCategoryInput, checklistDurationPreset, checklistInput, countdownDateTime, countdownTitle, districtInput, isChecklistExpanded, neighborhoodInput, weatherInput]);
+  }, [checklistCategoryInput, checklistDurationPreset, checklistFocusToday, checklistInput, checklistNoteInput, countdownDateTime, countdownTitle, districtInput, isChecklistExpanded, neighborhoodInput, weatherInput]);
   useEffect(() => {
     localStorage.setItem(WEATHER_CITY_KEY, weatherCity);
   }, [weatherCity]);
@@ -590,33 +717,40 @@ export function HomePage() {
     const text = checklistInput.trim();
     if (!text) return;
     const durationMinutes = getChecklistDurationPresetMinutes(checklistDurationPreset);
+    const note = normalizeChecklistNote(checklistNoteInput);
     if (editingChecklistId) {
-      setWeeklyChecklist((prev) => prev.map((item) => (
+      setWeeklyChecklist((prev) => sortChecklistByCompletion(prev.map((item) => (
         item.id === editingChecklistId
           ? {
             ...item,
             text,
             category: normalizeChecklistCategory(checklistCategoryInput),
+            note,
+            focusToday: checklistFocusToday,
             durationMinutes,
           }
           : item
-      )));
+      ))));
       setEditingChecklistId(null);
     } else {
-      setWeeklyChecklist((prev) => [
+      setWeeklyChecklist((prev) => sortChecklistByCompletion([
         {
           id: `checklist-${Date.now()}`,
           text,
           done: false,
           category: normalizeChecklistCategory(checklistCategoryInput),
+          note,
+          focusToday: checklistFocusToday,
           durationMinutes,
           createdAt: Date.now(),
         },
         ...prev,
-      ]);
+      ]));
     }
     setChecklistInput('');
     setChecklistCategoryInput('');
+    setChecklistNoteInput('');
+    setChecklistFocusToday(false);
     setChecklistDurationPreset('1-week');
   };
 
@@ -626,15 +760,27 @@ export function HomePage() {
   };
 
   const toggleChecklistItem = (id: string) => {
-    setWeeklyChecklist((prev) => prev.map((item) => {
-      if (item.id !== id) return item;
-      const nextDone = !item.done;
-      return {
-        ...item,
-        done: nextDone,
-        completedAt: nextDone ? Date.now() : undefined,
-      };
-    }));
+    setWeeklyChecklist((prev) => toggleChecklistItemWithRestore(prev, id));
+  };
+
+  const toggleChecklistTodayFocus = (id: string) => {
+    setWeeklyChecklist((prev) => prev.map((item) => (
+      item.id === id
+        ? (item.durationMinutes
+          ? (item.dateOverrideMode === 'today' ? clearChecklistDateOverride(item) : applyChecklistDateOverride(item, 'today'))
+          : { ...item, focusToday: !item.focusToday })
+        : item
+    )));
+  };
+
+  const deferChecklistItemToTomorrow = (id: string) => {
+    setWeeklyChecklist((prev) => prev.map((item) => (
+      item.id === id
+        ? (item.durationMinutes
+          ? (item.dateOverrideMode === 'tomorrow' ? clearChecklistDateOverride(item) : applyChecklistDateOverride(item, 'tomorrow'))
+          : { ...item, deferredUntil: isChecklistItemDeferred(item) ? undefined : getTomorrowStart() })
+        : item
+    )));
   };
 
   const deleteChecklistItem = (item: WeeklyChecklistItem) => {
@@ -650,6 +796,8 @@ export function HomePage() {
       setEditingChecklistId(null);
       setChecklistInput('');
       setChecklistCategoryInput('');
+      setChecklistNoteInput('');
+      setChecklistFocusToday(false);
       setChecklistDurationPreset('1-week');
     }
   };
@@ -664,6 +812,8 @@ export function HomePage() {
     setEditingChecklistId(item.id);
     setChecklistInput(item.text);
     setChecklistCategoryInput(item.category || '');
+    setChecklistNoteInput(item.note || '');
+    setChecklistFocusToday(Boolean(item.focusToday));
     setChecklistDurationPreset(getChecklistDurationPresetId(item.durationMinutes) || '1-week');
   };
 
@@ -671,6 +821,8 @@ export function HomePage() {
     setEditingChecklistId(null);
     setChecklistInput('');
     setChecklistCategoryInput('');
+    setChecklistNoteInput('');
+    setChecklistFocusToday(false);
     setChecklistDurationPreset('1-week');
   };
 
@@ -885,6 +1037,56 @@ export function HomePage() {
     updateHourlyScrollState();
   }, [hourlyForecast]);
 
+  useEffect(() => {
+    if (!draggedChecklistId) {
+      checklistDragClientYRef.current = null;
+      if (checklistDragFrameRef.current !== null) {
+        window.cancelAnimationFrame(checklistDragFrameRef.current);
+        checklistDragFrameRef.current = null;
+      }
+      return;
+    }
+
+    const edgeThreshold = 120;
+    const maxStep = 20;
+
+    const tick = () => {
+      const clientY = checklistDragClientYRef.current;
+      if (typeof clientY === 'number') {
+        const viewportHeight = window.innerHeight;
+        let delta = 0;
+
+        if (clientY < edgeThreshold) {
+          delta = -Math.ceil(((edgeThreshold - clientY) / edgeThreshold) * maxStep);
+        } else if (clientY > viewportHeight - edgeThreshold) {
+          delta = Math.ceil(((clientY - (viewportHeight - edgeThreshold)) / edgeThreshold) * maxStep);
+        }
+
+        if (delta !== 0) {
+          window.scrollBy({ top: delta, behavior: 'auto' });
+        }
+      }
+
+      checklistDragFrameRef.current = window.requestAnimationFrame(tick);
+    };
+
+    const handleWindowDragOver = (event: DragEvent) => {
+      checklistDragClientYRef.current = event.clientY;
+    };
+
+    window.addEventListener('dragover', handleWindowDragOver);
+    checklistDragFrameRef.current = window.requestAnimationFrame(tick);
+
+    return () => {
+      window.removeEventListener('dragover', handleWindowDragOver);
+      checklistDragClientYRef.current = null;
+      if (checklistDragFrameRef.current !== null) {
+        window.cancelAnimationFrame(checklistDragFrameRef.current);
+        checklistDragFrameRef.current = null;
+      }
+    };
+  }, [draggedChecklistId]);
+
   const scrollHourlyForecast = (direction: 'left' | 'right') => {
     const node = hourlyScrollRef.current;
     if (!node) return;
@@ -896,14 +1098,23 @@ export function HomePage() {
   const checklistCategories = Array.from(
     new Set(weeklyChecklist.map((item) => normalizeChecklistCategory(item.category)).filter(Boolean))
   );
+  const todayFocusedChecklist = weeklyChecklist.filter((item) => !item.done && item.focusToday && !isChecklistItemDeferred(item));
+  const completedChecklistHistory = [...weeklyChecklist]
+    .filter((item) => item.done && item.completedAt)
+    .sort((left, right) => (right.completedAt || 0) - (left.completedAt || 0))
+    .slice(0, 5);
+  const scopeFilteredChecklist = activeChecklistScope === 'today'
+    ? weeklyChecklist.filter((item) => !item.done && item.focusToday && !isChecklistItemDeferred(item))
+    : weeklyChecklist;
   const filteredChecklist = activeChecklistCategoryFilter === 'all'
-    ? weeklyChecklist
-    : weeklyChecklist.filter((item) => normalizeChecklistCategory(item.category) === activeChecklistCategoryFilter);
+    ? scopeFilteredChecklist
+    : scopeFilteredChecklist.filter((item) => normalizeChecklistCategory(item.category) === activeChecklistCategoryFilter);
   const collapsedChecklistSource = filteredChecklist.filter((item) => !item.done);
   const collapsedChecklistPreview = collapsedChecklistSource.slice(0, 4);
   const visibleChecklist = isChecklistExpanded ? filteredChecklist : collapsedChecklistPreview;
   const hiddenChecklistCount = Math.max(collapsedChecklistSource.length - visibleChecklist.length, 0);
   const remainingChecklistCount = weeklyChecklist.length - completedChecklistCount;
+  const deferredChecklistCount = weeklyChecklist.filter((item) => isChecklistItemDeferred(item)).length;
   const nextTimedChecklistItem = weeklyChecklist
     .filter((item) => !item.done && item.durationMinutes && item.createdAt)
     .sort((left, right) => ((left.createdAt || 0) + (left.durationMinutes || 0) * 60 * 1000) - ((right.createdAt || 0) + (right.durationMinutes || 0) * 60 * 1000))[0] || null;
@@ -1224,7 +1435,7 @@ export function HomePage() {
                   <input
                     type="checkbox"
                     checked={item.done}
-                    onChange={() => setWeeklyChecklist((prev) => prev.map((check) => check.id === item.id ? { ...check, done: !check.done } : check))}
+                    onChange={() => toggleChecklistItem(item.id)}
                   />
                   <span className={item.done ? 'done-text' : ''}>{item.text}</span>
                 </label>
@@ -1251,6 +1462,7 @@ export function HomePage() {
             <form className="home-checklist-entry-grid compact" onSubmit={submitChecklistForm}>
               <input className="text-input home-checklist-input" value={checklistInput} onChange={(event) => setChecklistInput(event.target.value)} placeholder="Checklist maddesi..." />
               <input className="text-input home-checklist-input small" value={checklistCategoryInput} onChange={(event) => setChecklistCategoryInput(event.target.value)} placeholder="Kategori" />
+              <textarea className="text-input home-checklist-note-input" value={checklistNoteInput} onChange={(event) => setChecklistNoteInput(event.target.value)} placeholder="Not (opsiyonel)" rows={3} />
               <div className="home-checklist-duration-picker">
                 {CHECKLIST_DURATION_PRESETS.map((preset) => (
                   <button
@@ -1263,6 +1475,13 @@ export function HomePage() {
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                className={`home-checklist-option-pill${checklistFocusToday ? ' active' : ''}`}
+                onClick={() => setChecklistFocusToday((current) => !current)}
+              >
+                Bugün odağı
+              </button>
               <button type="submit" className="primary-btn home-checklist-add-btn">{editingChecklistId ? 'Kaydet' : 'Ekle'}</button>
             </form>
             {editingChecklistId ? (
@@ -1272,8 +1491,7 @@ export function HomePage() {
             ) : null}
           </>
         ) : null}
-        {checklistCategories.length > 0 ? (
-          <div className="home-checklist-filter-row">
+        <div className="home-checklist-filter-row">
             <button
               type="button"
               className={`home-checklist-filter-chip${activeChecklistCategoryFilter === 'all' ? ' active' : ''}`}
@@ -1281,12 +1499,27 @@ export function HomePage() {
             >
               Tümü
             </button>
+            <button
+              type="button"
+              className={`home-checklist-filter-chip${activeChecklistScope === 'today' ? ' active' : ''}`}
+              onClick={() => setActiveChecklistScope((current) => current === 'today' ? 'all' : 'today')}
+            >
+              Bugün
+            </button>
             {checklistCategories.map((category) => (
-              <div key={`filter-${category}`} className={`home-checklist-category-pill${activeChecklistCategoryFilter === category ? ' active' : ''}`}>
+              <div
+                key={`filter-${category}`}
+                className={`home-checklist-category-pill${activeChecklistCategoryFilter === category ? ' active' : ''}`}
+                style={{
+                  background: activeChecklistCategoryFilter === category ? getChecklistCategoryTone(category).activeBackgroundColor : getChecklistCategoryTone(category).backgroundColor,
+                  borderColor: activeChecklistCategoryFilter === category ? getChecklistCategoryTone(category).activeBorderColor : getChecklistCategoryTone(category).borderColor,
+                }}
+              >
                 <button
                   type="button"
                   className="home-checklist-category-label"
                   onClick={() => setActiveChecklistCategoryFilter((current) => current === category ? 'all' : category)}
+                  style={{ color: getChecklistCategoryTone(category).textColor }}
                 >
                   {category}
                 </button>
@@ -1295,25 +1528,46 @@ export function HomePage() {
                   className="home-checklist-category-delete"
                   onClick={() => deleteChecklistCategory(category)}
                   aria-label={`${category} kategorisini sil`}
+                  style={{ color: getChecklistCategoryTone(category).textColor }}
                 >
                   ×
                 </button>
               </div>
             ))}
+        </div>
+        {todayFocusedChecklist.length > 0 ? (
+          <div className="home-checklist-today-panel">
+            <div className="home-checklist-today-head" data-count={`${todayFocusedChecklist.length} odak`}>
+              <strong>Bugün Modu</strong>
+              <span>{todayFocusedChecklist.length} odak</span>
+            </div>
+            <div className="home-checklist-today-list">
+              {todayFocusedChecklist.slice(0, 5).map((item) => <span key={`today-${item.id}`}>• {item.text}</span>)}
+            </div>
           </div>
         ) : null}
         <div className="list-wrap">
           {visibleChecklist.map((item) => (
             (() => {
               const isOverdue = isChecklistItemOverdue(item);
+              const categoryTone = item.category ? getChecklistCategoryTone(item.category) : null;
               return (
             <div
               key={item.id}
               className={`list-item checklist-list-item${draggedChecklistId === item.id ? ' dragging' : ''}${isOverdue ? ' overdue' : ''}`}
               draggable
-              onDragStart={() => setDraggedChecklistId(item.id)}
-              onDragEnd={() => setDraggedChecklistId(null)}
-              onDragOver={(event) => event.preventDefault()}
+              onDragStart={(event) => {
+                checklistDragClientYRef.current = event.clientY;
+                setDraggedChecklistId(item.id);
+              }}
+              onDragEnd={() => {
+                checklistDragClientYRef.current = null;
+                setDraggedChecklistId(null);
+              }}
+              onDragOver={(event) => {
+                checklistDragClientYRef.current = event.clientY;
+                event.preventDefault();
+              }}
               onDrop={() => handleChecklistDrop(item.id)}
             >
               <button type="button" className="home-checklist-drag-handle" aria-label="Maddenin yerini taşı">
@@ -1325,14 +1579,25 @@ export function HomePage() {
                   checked={item.done}
                   onChange={() => toggleChecklistItem(item.id)}
                 />
-                <span className={item.done ? 'done-text' : ''}>{item.text}</span>
+                <div className="checklist-item-copy">
+                  <span className={item.done ? 'done-text' : ''}>{item.text}</span>
+                  {item.note ? <small className="checklist-item-note">{item.note}</small> : null}
+                </div>
               </label>
               <div className="row wrap checklist-item-meta">
-                {item.category ? <span className="chip checklist-chip">{item.category}</span> : null}
+                {item.category ? <span className="chip checklist-chip" style={categoryTone ? { background: categoryTone.backgroundColor, borderColor: categoryTone.borderColor, color: categoryTone.textColor } : undefined}>{item.category}</span> : null}
                 {item.durationMinutes ? <span className="chip checklist-chip subtle">{formatChecklistDuration(item.durationMinutes)}</span> : null}
                 {item.durationMinutes ? <span className="chip checklist-chip remaining">{formatChecklistRemainingTime(item, 'tr')}</span> : null}
+                {item.focusToday && !item.done ? <span className="chip checklist-chip today">Bugün</span> : null}
+                {isChecklistItemDeferred(item) ? <span className="chip checklist-chip deferred">Yarına taşındı</span> : null}
                 {isOverdue ? <span className="chip checklist-chip overdue">Süre aşıldı</span> : null}
               </div>
+              {!item.done ? (
+                <div className="home-checklist-inline-actions">
+                  <button type="button" className={`secondary-btn slim${item.focusToday ? ' active' : ''}`} onClick={() => toggleChecklistTodayFocus(item.id)}>{item.durationMinutes && item.dateOverrideMode === 'today' ? 'Geri al' : 'Bugün'}</button>
+                  <button type="button" className={`secondary-btn slim${isChecklistItemDeferred(item) ? ' active' : ''}`} onClick={() => deferChecklistItemToTomorrow(item.id)}>{isChecklistItemDeferred(item) ? 'Geri al' : 'Yarına taşı'}</button>
+                </div>
+              ) : null}
               <button className="secondary-btn" onClick={() => startEditingChecklistItem(item)}>Düzenle</button>
               <button className="danger-btn" onClick={() => deleteChecklistItem(item)}>Sil</button>
             </div>
@@ -1342,13 +1607,31 @@ export function HomePage() {
           {visibleChecklist.length === 0 ? (
             <p className="muted">
               {isChecklistExpanded
-                ? (activeChecklistCategoryFilter === 'all' ? 'Henüz checklist maddesi yok.' : 'Bu kategoride checklist maddesi yok.')
+                ? (activeChecklistScope === 'today'
+                  ? 'Bugün odağına eklenmiş checklist maddesi yok.'
+                  : (activeChecklistCategoryFilter === 'all' ? 'Henüz checklist maddesi yok.' : 'Bu kategoride checklist maddesi yok.'))
                 : 'Tamamlanmamış checklist maddesi yok.'}
             </p>
           ) : null}
         </div>
         {hiddenChecklistCount > 0 ? <p className="muted home-checklist-collapsed-note">+{hiddenChecklistCount} madde daha gizli</p> : null}
-        {isChecklistExpanded ? <p className="muted home-checklist-help">Sürükleyip bırakarak sırayı değiştirebilir, kategori yazabilir ve hazır süre seçeneklerinden birini seçebilirsin.</p> : null}
+        {completedChecklistHistory.length > 0 ? (
+          <div className="home-checklist-history">
+            <div className="home-checklist-history-head" data-count={String(completedChecklistHistory.length)}>
+              <strong>Checklist Geçmişi</strong>
+            </div>
+            {completedChecklistHistory.map((item) => (
+              <div key={`history-${item.id}`} className="home-checklist-history-item">
+                <div>
+                  <strong>{item.text}</strong>
+                  <small>{formatChecklistHistoryTime(item.completedAt || item.createdAt || Date.now(), 'tr')}</small>
+                </div>
+                {item.category ? <span className="chip checklist-chip" style={{ background: getChecklistCategoryTone(item.category).backgroundColor, borderColor: getChecklistCategoryTone(item.category).borderColor, color: getChecklistCategoryTone(item.category).textColor }}>{item.category}</span> : null}
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {isChecklistExpanded ? <p className="muted home-checklist-help">Bugün odağı, not, kategori ve yarına taşıma ile checklisti daha rahat yönetebilirsin.</p> : null}
       </div>
       <div className="card home-weather-card">
         <div className="weather-head">

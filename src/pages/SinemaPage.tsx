@@ -14,7 +14,7 @@ import {
   saveJson, getFixedEventTypeLabel, getFixedEventDisplayTitle, getFixedEventQuickLookTitle, getNextFixedAnnualEventDate, getSourceChipClassName, getFixedEventChipClassName, getSourceChipLabel,
   getTurkishPossessiveName, normalizeNote, loadNoteDraft, getTodayDateKey, downloadTextFile, copyText, chunkSpeechText, normalizeUrl,
   normalizeBookSuggestionToken, dedupeBookSuggestions, fetchWithWorkerAuth, normalizeCinemaStatus, normalizeCinemaCategory, formatMinutesLabel, normalizeDurationByCategory, formatTimestamp,
-  normalizeCinemaItem, nextCinemaStatus, normalizeBookStatus, inferDatesByBookStatus, normalizeBook, getNextBookStatus, parseDurationToMinutes, getGreetingByHour,
+  normalizeCinemaItem, nextCinemaStatus, normalizeBookStatus, inferDatesByBookStatus, normalizeBook, getNextBookStatus, parseDurationToMinutes, getGreetingByHour, normalizePersonalRating,
   getSeasonInfo, getOutfitSuggestion, formatHourMinuteInput, isValidHourMinute, toMinuteValue, formatDateTurkish, formatDateRangeTurkish, formatDateTimeTurkish,
   getDailyStableIndex, pickDailyStableItem, normalizeLocationText, buildLocationLabel, mapFirebaseAuthError, fetchCreditCardRates
 } from '../app/shared';
@@ -39,6 +39,9 @@ export function SinemaPage() {
         imdbRating: string;
         coverUrl: string;
         statusInput: CinemaItem['status'];
+        personalRatingInput: string;
+        isFavoriteInput: boolean;
+        wouldRevisitInput: boolean;
         bulkInput: string;
         showForm: boolean;
       }>>(SINEMA_DRAFT_KEY, {}),
@@ -49,7 +52,7 @@ export function SinemaPage() {
   const [statusFilter, setStatusFilter] = useState<'Tümü' | CinemaItem['status']>('Tümü');
   const [categoryFilter, setCategoryFilter] = useState<'Tümü' | CinemaItem['category']>('Tümü');
   const [genreFilter, setGenreFilter] = useState('Tümü');
-  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'title' | 'imdbDesc' | 'imdbAsc' | 'yearDesc' | 'yearAsc'>('newest');
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'title' | 'imdbDesc' | 'imdbAsc' | 'yearDesc' | 'yearAsc' | 'favoriteFirst' | 'rewatchFirst'>('newest');
   const [showForm, setShowForm] = useState(() => Boolean(cinemaDraft.showForm || cinemaDraft.title || cinemaDraft.bulkInput));
   const [entryFormMode, setEntryFormMode] = useState<EntryFormMode>('quick');
   const [title, setTitle] = useState(() => cinemaDraft.title || '');
@@ -60,6 +63,10 @@ export function SinemaPage() {
   const [imdbRating, setImdbRating] = useState(() => cinemaDraft.imdbRating || '');
   const [coverUrl, setCoverUrl] = useState(() => cinemaDraft.coverUrl || '');
   const [statusInput, setStatusInput] = useState<CinemaItem['status']>(() => cinemaDraft.statusInput || 'İzleyeceğim');
+  const [personalRatingInput, setPersonalRatingInput] = useState(() => cinemaDraft.personalRatingInput || '');
+  const [isFavoriteInput, setIsFavoriteInput] = useState(() => Boolean(cinemaDraft.isFavoriteInput));
+  const [wouldRevisitInput, setWouldRevisitInput] = useState(() => Boolean(cinemaDraft.wouldRevisitInput));
+  const [listRatingDrafts, setListRatingDrafts] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
   const [bulkInput, setBulkInput] = useState(() => cinemaDraft.bulkInput || '');
   const [bulkStatus, setBulkStatus] = useState('');
@@ -75,8 +82,8 @@ export function SinemaPage() {
     saveJson(SINEMA_LIST_KEY, items);
   }, [items]);
   useEffect(() => {
-    saveJson(SINEMA_DRAFT_KEY, { title, category, year, duration, genre, imdbRating, coverUrl, statusInput, bulkInput, showForm });
-  }, [bulkInput, category, coverUrl, duration, genre, imdbRating, showForm, statusInput, title, year]);
+    saveJson(SINEMA_DRAFT_KEY, { title, category, year, duration, genre, imdbRating, coverUrl, statusInput, personalRatingInput, isFavoriteInput, wouldRevisitInput, bulkInput, showForm });
+  }, [bulkInput, category, coverUrl, duration, genre, imdbRating, isFavoriteInput, personalRatingInput, showForm, statusInput, title, wouldRevisitInput, year]);
 
   const genreFilters = useMemo(() => {
     const tokens = new Set<string>(['Tümü']);
@@ -117,6 +124,8 @@ export function SinemaPage() {
       if (sortBy === 'imdbAsc') return Number(a.imdbRating || 0) - Number(b.imdbRating || 0);
       if (sortBy === 'yearDesc') return Number((b.year || '').match(/\d{4}/)?.[0] || 0) - Number((a.year || '').match(/\d{4}/)?.[0] || 0);
       if (sortBy === 'yearAsc') return Number((a.year || '').match(/\d{4}/)?.[0] || 0) - Number((b.year || '').match(/\d{4}/)?.[0] || 0);
+      if (sortBy === 'favoriteFirst') return Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite)) || (b.createdAt - a.createdAt);
+      if (sortBy === 'rewatchFirst') return Number(Boolean(b.wouldRevisit)) - Number(Boolean(a.wouldRevisit)) || (b.createdAt - a.createdAt);
       return b.createdAt - a.createdAt;
     });
 
@@ -129,6 +138,9 @@ export function SinemaPage() {
     setImdbRating('');
     setCoverUrl('');
     setStatusInput('İzleyeceğim');
+    setPersonalRatingInput('');
+    setIsFavoriteInput(false);
+    setWouldRevisitInput(false);
     setEditingId(null);
     setSuggestions([]);
     setSuggestionApplied(false);
@@ -167,6 +179,9 @@ export function SinemaPage() {
       imdbRating,
       coverUrl,
       status: statusInput,
+      personalRating: normalizePersonalRating(personalRatingInput),
+      isFavorite: isFavoriteInput,
+      wouldRevisit: wouldRevisitInput,
       createdAt: editingId ? items.find((item) => item.id === editingId)?.createdAt || Date.now() : Date.now(),
       startedAt: editingId ? items.find((item) => item.id === editingId)?.startedAt : undefined,
       finishedAt: editingId ? items.find((item) => item.id === editingId)?.finishedAt : undefined,
@@ -184,6 +199,34 @@ export function SinemaPage() {
     setShowForm(false);
     setFormStatus('Kayıt güncellendi.');
   };
+
+  const updateItemPreferences = (id: string, patch: Omit<Partial<CinemaItem>, 'personalRating'> & { personalRating?: string | number }) => {
+    setItems((prev) =>
+      prev.map((item) => (item.id === id ? normalizeCinemaItem({ ...item, ...patch } as Partial<CinemaItem>) || item : item))
+    );
+  };
+
+  const commitInlineRating = (id: string) => {
+    const target = items.find((item) => item.id === id);
+    if (!target) return;
+    if (target.status === 'İzleyeceğim') {
+      setListRatingDrafts((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      return;
+    }
+    const nextValue = listRatingDrafts[id] ?? (target.personalRating ? String(target.personalRating) : '');
+    updateItemPreferences(id, { personalRating: nextValue });
+    setListRatingDrafts((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const getInlineRatingValue = (item: CinemaItem) => listRatingDrafts[item.id] ?? (item.personalRating ? String(item.personalRating) : '');
 
   const loadSuggestions = async () => {
     const q = title.trim();
@@ -438,6 +481,9 @@ export function SinemaPage() {
                 <input className="text-input slim" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Film/Dizi adı" />
                 <select className="text-input slim" value={category} onChange={(event) => setCategory(event.target.value as CinemaItem['category'])}><option value="Film">Film</option><option value="Dizi">Dizi</option></select>
                 <select className="text-input slim" value={statusInput} onChange={(event) => setStatusInput(event.target.value as CinemaItem['status'])}><option value="İzleyeceğim">İzleyeceğim</option><option value="İzliyorum">İzliyorum</option><option value="İzledim">İzledim</option></select>
+                <button type="button" className={isFavoriteInput ? 'filter-chip active' : 'filter-chip'} onClick={() => setIsFavoriteInput((current) => !current)}>Favori</button>
+                {statusInput !== 'İzleyeceğim' ? <button type="button" className={wouldRevisitInput ? 'filter-chip active' : 'filter-chip'} onClick={() => setWouldRevisitInput((current) => !current)}>Tekrar İzlerim</button> : null}
+                {statusInput !== 'İzleyeceğim' ? <input className="text-input slim" value={personalRatingInput} onChange={(event) => setPersonalRatingInput(event.target.value)} placeholder="Puan (8.1)" inputMode="decimal" /> : null}
                 <button type="button" className="secondary-btn" onClick={() => void loadSuggestions()}>Film Bul</button>
                 <button type="button" className="primary-btn" onClick={saveItem}>{editingId ? 'Kaydet' : 'Ekle'}</button>
               </div>
@@ -453,6 +499,9 @@ export function SinemaPage() {
                   <input className="text-input slim" value={genre} onChange={(event) => setGenre(event.target.value)} placeholder="Tür" />
                   <input className="text-input slim" value={imdbRating} onChange={(event) => setImdbRating(event.target.value)} placeholder="IMDb" />
                   <input className="text-input slim" value={coverUrl} onChange={(event) => setCoverUrl(event.target.value)} placeholder="Kapak URL" />
+                  <button type="button" className={isFavoriteInput ? 'filter-chip active' : 'filter-chip'} onClick={() => setIsFavoriteInput((current) => !current)}>Favori</button>
+                  {statusInput !== 'İzleyeceğim' ? <button type="button" className={wouldRevisitInput ? 'filter-chip active' : 'filter-chip'} onClick={() => setWouldRevisitInput((current) => !current)}>Tekrar İzlerim</button> : null}
+                  {statusInput !== 'İzleyeceğim' ? <input className="text-input slim" value={personalRatingInput} onChange={(event) => setPersonalRatingInput(event.target.value)} placeholder="Puan (8.1)" inputMode="decimal" /> : null}
                   <button type="button" className="secondary-btn" onClick={() => void loadSuggestions()}>Film Bul</button>
                   <button type="button" className="primary-btn" onClick={saveItem}>{editingId ? 'Kaydet' : 'Ekle'}</button>
                 </div>
@@ -507,7 +556,7 @@ export function SinemaPage() {
           ))}
         </div>
         <div className="row wrap filter-sort-row">
-          <select className="text-input slim" value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}><option value="newest">Eklenme: Yeni → Eski</option><option value="oldest">Eklenme: Eski → Yeni</option><option value="yearDesc">Yapım Yılı: Yeni → Eski</option><option value="yearAsc">Yapım Yılı: Eski → Yeni</option><option value="title">Ada Göre</option><option value="imdbDesc">IMDb Yüksek → Düşük</option><option value="imdbAsc">IMDb Düşük → Yüksek</option></select>
+          <select className="text-input slim" value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}><option value="newest">Eklenme: Yeni → Eski</option><option value="oldest">Eklenme: Eski → Yeni</option><option value="yearDesc">Yapım Yılı: Yeni → Eski</option><option value="yearAsc">Yapım Yılı: Eski → Yeni</option><option value="title">Ada Göre</option><option value="imdbDesc">IMDb Yüksek → Düşük</option><option value="imdbAsc">IMDb Düşük → Yüksek</option><option value="favoriteFirst">Favori Önce</option><option value="rewatchFirst">Tekrar İzlerim Önce</option></select>
         </div>
         <div className="list-wrap">
           {filtered.map((item) => (
@@ -517,12 +566,42 @@ export function SinemaPage() {
                 <div className="meta-stack">
                   <strong>{item.title}</strong>
                   <div className="muted">{item.category} • {item.status} • {item.year || '-'}</div>
+                  {item.personalRating || item.isFavorite || item.wouldRevisit ? (
+                    <div className="chips-row" style={{ gap: 6, marginTop: 6 }}>
+                      {item.personalRating ? <span className="chip">{item.personalRating}/10</span> : null}
+                      {item.isFavorite ? <span className="chip">Favori</span> : null}
+                      {item.status !== 'İzleyeceğim' && item.wouldRevisit ? <span className="chip">Tekrar İzlerim</span> : null}
+                    </div>
+                  ) : null}
+                  <div className="row wrap" style={{ gap: 8, marginTop: 8, alignItems: 'center' }}>
+                    {item.status === 'İzleyeceğim' ? (
+                      <span className="muted">Puan için durum: İzliyorum / İzledim</span>
+                    ) : (
+                      <input
+                        className="text-input slim"
+                        style={{ maxWidth: 120 }}
+                        inputMode="decimal"
+                        placeholder="Puan (8.1)"
+                        value={getInlineRatingValue(item)}
+                        onChange={(event) => setListRatingDrafts((prev) => ({ ...prev, [item.id]: event.target.value }))}
+                        onBlur={() => commitInlineRating(item.id)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault();
+                            event.currentTarget.blur();
+                          }
+                        }}
+                      />
+                    )}
+                    <button type="button" className={item.isFavorite ? 'filter-chip active' : 'filter-chip'} onClick={() => updateItemPreferences(item.id, { isFavorite: !item.isFavorite })}>Favori</button>
+                    {item.status !== 'İzleyeceğim' ? <button type="button" className={item.wouldRevisit ? 'filter-chip active' : 'filter-chip'} onClick={() => updateItemPreferences(item.id, { wouldRevisit: !item.wouldRevisit })}>Tekrar İzlerim</button> : null}
+                  </div>
                   <div className="muted">{item.genre || '-'} • {item.duration || '-'} • IMDb {item.imdbRating || '-'}</div>
                   <div className="muted">Başlama: {formatTimestamp(item.startedAt)} • Bitiş: {formatTimestamp(item.finishedAt)}</div>
                 </div>
               </div>
               <div className="row wrap media-card-actions">
-                <button className="secondary-btn action-btn-meta" onClick={() => { setSuggestionApplied(false); setEditingId(item.id); setEntryFormMode('detail'); setShowForm(true); setTitle(item.title); setCategory(item.category); setYear(item.year || ''); setDuration(item.duration || ''); setGenre(item.genre || ''); setImdbRating(item.imdbRating || ''); setCoverUrl(item.coverUrl || ''); setStatusInput(item.status); }}>Düzenle</button>
+                <button className="secondary-btn action-btn-meta" onClick={() => { setSuggestionApplied(false); setEditingId(item.id); setEntryFormMode('detail'); setShowForm(true); setTitle(item.title); setCategory(item.category); setYear(item.year || ''); setDuration(item.duration || ''); setGenre(item.genre || ''); setImdbRating(item.imdbRating || ''); setCoverUrl(item.coverUrl || ''); setStatusInput(item.status); setPersonalRatingInput(item.personalRating ? String(item.personalRating) : ''); setIsFavoriteInput(Boolean(item.isFavorite)); setWouldRevisitInput(Boolean(item.wouldRevisit)); }}>Düzenle</button>
                 <button className={`secondary-btn action-btn-main status-cycle-btn ${item.status === 'İzleyeceğim' ? 'is-waiting' : item.status === 'İzliyorum' ? 'is-active' : 'is-done'}`} onClick={() => setItems((prev) => prev.map((row) => row.id === item.id ? normalizeCinemaItem({ ...row, status: nextCinemaStatus(row.status) }) || row : row))}>{item.status}</button>
                 <button className={`${item.startedAt ? 'chip-action watching' : 'chip-action waiting'} action-btn-state`} onClick={() => handleMarkStarted(item.id)}>{item.startedAt ? 'Başlamayı Sil' : 'Başlama'}</button>
                 <button className={`${item.finishedAt ? 'chip-action watched' : 'chip-action waiting'} action-btn-state`} onClick={() => handleMarkFinished(item.id)}>{item.finishedAt ? 'Bitişi Sil' : 'Bitiş'}</button>
