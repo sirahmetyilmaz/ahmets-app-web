@@ -75,7 +75,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const deeplApiKey = String(env.VITE_DEEPL_API_KEY || '').trim();
   return {
-    base: '/',
+    base: '/app/',
     plugins: [react(), createDeepLProxyPlugin(deeplApiKey)],
     build: {
       rollupOptions: {

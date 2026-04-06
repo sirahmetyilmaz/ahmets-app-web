@@ -6,10 +6,13 @@ import App from './App';
 import { AuthProvider } from './auth';
 import './styles.css';
 
+const rawBase = import.meta.env.BASE_URL || '/';
+const basename = rawBase === '/' ? '/' : rawBase.replace(/\/$/, '');
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <AuthProvider>
-      <BrowserRouter basename={import.meta.env.BASE_URL}>
+      <BrowserRouter basename={basename}>
         <App />
       </BrowserRouter>
     </AuthProvider>
