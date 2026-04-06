@@ -44,8 +44,15 @@ jobs:
           script: |
             set -e
             TARGET_DIR="${{ secrets.DEPLOY_TARGET_DIR }}"
+            APP_DIR="$TARGET_DIR/app"
             TEMP_DIR="$TARGET_DIR/.deploy-tmp"
+
+            [ -n "$TARGET_DIR" ] && [ "$TARGET_DIR" != "/" ] || exit 1
+            [ -n "$APP_DIR" ] && [ "$APP_DIR" != "/" ] || exit 1
+            [ -n "$TEMP_DIR" ] && [ "$TEMP_DIR" != "/" ] || exit 1
+
             rm -rf "$TEMP_DIR"
+            mkdir -p "$APP_DIR"
             mkdir -p "$TEMP_DIR"
 
       - name: Upload build output
@@ -68,8 +75,14 @@ jobs:
           script: |
             set -e
             TARGET_DIR="${{ secrets.DEPLOY_TARGET_DIR }}"
+            APP_DIR="$TARGET_DIR/app"
             TEMP_DIR="$TARGET_DIR/.deploy-tmp"
-            mkdir -p "$TARGET_DIR"
-            find "$TARGET_DIR" -mindepth 1 -maxdepth 1 ! -name '.deploy-tmp' -exec rm -rf {} +
-            cp -R "$TEMP_DIR/dist"/. "$TARGET_DIR"/
+
+            [ -n "$TARGET_DIR" ] && [ "$TARGET_DIR" != "/" ] || exit 1
+            [ -n "$APP_DIR" ] && [ "$APP_DIR" != "/" ] || exit 1
+            [ -n "$TEMP_DIR" ] && [ "$TEMP_DIR" != "/" ] || exit 1
+
+            mkdir -p "$APP_DIR"
+            find "$APP_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+            cp -R "$TEMP_DIR/dist"/. "$APP_DIR"/
             rm -rf "$TEMP_DIR"
