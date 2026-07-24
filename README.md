@@ -38,6 +38,7 @@ Sunlari `.env` icine koyma:
 - `VITE_WEATHER_API_KEY`
 - `VITE_GOOGLE_CALENDAR_API_KEY`
 - `VITE_OMDB_API_KEY`
+- `VITE_TMDB_API_KEY`
 
 Bu anahtarlar tarayiciya gomulur. Canli ortamda Worker secret olarak tutulmalidir.
 
@@ -97,6 +98,7 @@ wrangler secret put DEEPL_API_KEY
 wrangler secret put WEATHER_API_KEY
 wrangler secret put GOOGLE_CALENDAR_API_KEY
 wrangler secret put OMDB_API_KEY
+wrangler secret put TMDB_API_KEY
 wrangler deploy
 ```
 

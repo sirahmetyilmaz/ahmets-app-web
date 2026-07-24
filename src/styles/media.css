@@ -89,7 +89,7 @@
 
 .suggestion-control-grid {
   display: grid;
-  grid-template-columns: minmax(170px, 1.2fr) minmax(130px, 0.8fr) repeat(3, minmax(92px, 0.62fr)) minmax(86px, 0.56fr);
+  grid-template-columns: minmax(170px, 1.2fr) minmax(130px, 0.8fr) minmax(150px, 1fr) repeat(3, minmax(92px, 0.62fr)) minmax(130px, 0.7fr);
   gap: 8px;
   align-items: stretch;
 }
@@ -99,8 +99,9 @@
   min-height: 38px;
 }
 
-.suggestion-preset-row {
-  gap: 7px;
+.suggestion-action-row {
+  gap: 8px;
+  align-items: center;
 }
 
 .mini-cover {

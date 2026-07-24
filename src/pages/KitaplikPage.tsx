@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { collapseBuiltInSpecialDaysForList, resolveBuiltInSpecialDaysForYears } from '../builtInSpecialDays';
@@ -26,20 +26,27 @@ import type {
   UpcomingMonthlyEvent, CreditCardRates
 } from '../app/shared';
 
-const averageNumeric = (values: Array<string | number | undefined>) => {
-  const numbers = values.map((value) => Number(value)).filter((value) => Number.isFinite(value) && value > 0);
-  if (numbers.length === 0) return '-';
-  return (numbers.reduce((sum, value) => sum + value, 0) / numbers.length).toFixed(1);
-};
-
-const getTopToken = (tokens: string[]) => {
-  const counts = new Map<string, number>();
-  tokens.forEach((token) => counts.set(token, (counts.get(token) || 0) + 1));
-  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '-';
-};
-
 export function KitaplikPage() {
   type EntryFormMode = 'quick' | 'detail' | 'bulk';
+  const discoverQueries: Record<string, string> = {
+    Genel: 'subject:fiction',
+    Roman: 'subject:fiction',
+    Kurgu: 'subject:fiction',
+    'Bilim Kurgu': 'subject:science_fiction',
+    Fantastik: 'subject:fantasy',
+    Polisiye: 'subject:mystery',
+    Tarih: 'subject:history',
+    Felsefe: 'subject:philosophy',
+    Psikoloji: 'subject:psychology',
+    Bilim: 'subject:science',
+    Biyografi: 'subject:biography',
+    Klasik: 'subject:classic_literature',
+    Şiir: 'subject:poetry',
+    Sanat: 'subject:art',
+    İş: 'subject:business',
+    Girişimcilik: 'subject:entrepreneurship',
+    Kişisel: 'subject:self_help',
+  };
   const kitaplikDraft = useMemo(
     () =>
       loadJson<Partial<{
@@ -159,7 +166,7 @@ export function KitaplikPage() {
   };
 
   const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = { Tümü: books.length };
+    const counts: Record<string, number> = { 'Tümü': books.length };
     books.forEach((book) => {
       book.category
         .split('/')
@@ -175,7 +182,7 @@ export function KitaplikPage() {
   const categoryFilters = useMemo(() => ['Tümü', ...Object.keys(categoryCounts).filter((key) => key !== 'Tümü')], [categoryCounts]);
 
   const statusCounts = useMemo(() => {
-    const counts: Record<string, number> = { Tümü: books.length, Okuyacağım: 0, Okuyorum: 0, Okudum: 0 };
+    const counts: Record<string, number> = { 'Tümü': books.length, 'Okuyacağım': 0, Okuyorum: 0, Okudum: 0 };
     books.forEach((book) => {
       counts[book.status] = (counts[book.status] || 0) + 1;
     });
@@ -306,9 +313,6 @@ export function KitaplikPage() {
 
   const getInlineRatingValue = (book: BookItem) => listRatingDrafts[book.id] ?? (book.personalRating ? String(book.personalRating) : '');
 
-  const averagePersonalRating = averageNumeric(books.map((book) => book.personalRating));
-  const topCategory = getTopToken(books.flatMap((book) => book.category.split('/').map((token) => token.trim()).filter(Boolean)));
-
   const suggestCover = async (forcedQuery?: string) => {
     const q = (forcedQuery || title).trim();
     if (q.length < 2) {
@@ -318,10 +322,12 @@ export function KitaplikPage() {
     try {
       const normalizedAuthor = author.trim();
       const language = coverLanguageFilter === 'all' ? '' : coverLanguageFilter;
+      const isSubjectQuery = q.startsWith('subject:');
+      const subjectQuery = isSubjectQuery ? q.slice('subject:'.length).replace(/_/g, ' ').trim() : '';
       const [googleResult, openLibraryResult] = await Promise.allSettled([
         (async () => {
           const params = new URLSearchParams({
-            q: normalizedAuthor ? `intitle:${q} inauthor:${normalizedAuthor}` : `intitle:${q}`,
+            q: isSubjectQuery ? q : normalizedAuthor ? `intitle:${q} inauthor:${normalizedAuthor}` : `intitle:${q}`,
             maxResults: '12',
             printType: 'books',
           });
@@ -351,7 +357,9 @@ export function KitaplikPage() {
             .filter((item: BookCoverSuggestion | null): item is BookCoverSuggestion => item !== null);
         })(),
         (async () => {
-          const params = new URLSearchParams({ title: q, limit: '12' });
+          const params = isSubjectQuery
+            ? new URLSearchParams({ subject: subjectQuery, limit: '12' })
+            : new URLSearchParams({ title: q, limit: '12' });
           if (normalizedAuthor) params.append('author', normalizedAuthor);
           if (language) params.append('language', language);
           const response = await fetch(`https://openlibrary.org/search.json?${params.toString()}`);
@@ -388,10 +396,13 @@ export function KitaplikPage() {
   };
 
   const discoverBookSuggestion = async () => {
-    const query = search.trim() || (categoryFilter !== 'Tümü' ? categoryFilter : '') || 'book';
+    const selectedCategory = categoryFilter !== 'Tümü' ? categoryFilter : '';
+    const query = selectedCategory
+      ? discoverQueries[selectedCategory] || `subject:${selectedCategory.toLocaleLowerCase('tr-TR').replace(/\s+/g, '_')}`
+      : 'subject:fiction';
     setShowForm(true);
     setEntryFormMode('quick');
-    setTitle(query);
+    setTitle('');
     await suggestCover(query);
   };
 
@@ -551,11 +562,6 @@ export function KitaplikPage() {
           <strong>{completedBooksCount}</strong>
           <small>Okudum durumuna alınmış kayıtlar</small>
         </div>
-        <div className="utility-summary-card">
-          <span>Ortalama</span>
-          <strong>{averagePersonalRating}</strong>
-          <small>Baskın kategori: {topCategory}</small>
-        </div>
       </div>
       <div className="card">
         <div className="media-toolbar">
@@ -646,7 +652,15 @@ export function KitaplikPage() {
           ))}
         </div>
         <div className="row wrap filter-sort-row">
-          <select className="text-input slim" value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}><option value="newest">Yeni → Eski</option><option value="oldest">Eski → Yeni</option><option value="title">Ada Göre</option><option value="author">Yazara Göre</option><option value="personalDesc">Benim Puanım Yüksek</option><option value="favoriteFirst">Favori Önce</option><option value="rereadFirst">Tekrar Okurum Önce</option></select>
+          <select className="text-input slim" value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}>
+            <option value="newest">Yeni → Eski</option>
+            <option value="oldest">Eski → Yeni</option>
+            <option value="title">Ada Göre</option>
+            <option value="author">Yazara Göre</option>
+            <option value="personalDesc">Benim Puanım Yüksek</option>
+            <option value="favoriteFirst">Favori Önce</option>
+            <option value="rereadFirst">Tekrar Okurum Önce</option>
+          </select>
         </div>
         <div className="list-wrap media-list">
           {filtered.map((book) => (

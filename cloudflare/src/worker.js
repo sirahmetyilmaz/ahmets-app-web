@@ -431,6 +431,72 @@ const handleOmdb = async (request, env) => {
   }
 };
 
+const handleTmdbDiscover = async (request, env) => {
+  const authError = await ensureAuthorized(request, env);
+  if (authError) return authError;
+  if (request.method !== 'GET') {
+    return withCors(json({ message: 'Method not allowed' }, { status: 405 }), request, env);
+  }
+
+  const tmdbApiKey = String(env.TMDB_API_KEY || '').trim();
+  const tmdbReadToken = String(env.TMDB_READ_TOKEN || '').trim();
+  if (!tmdbApiKey && !tmdbReadToken) {
+    return withCors(json({ message: 'TMDb API key eksik.' }, { status: 500 }), request, env);
+  }
+
+  const url = new URL(request.url);
+  const mediaType = String(url.searchParams.get('mediaType') || 'movie').trim() === 'tv' ? 'tv' : 'movie';
+  const tmdbMode = String(url.searchParams.get('mode') || 'discover').trim() === 'trending' ? 'trending' : 'discover';
+  const tmdbUrl = new URL(tmdbMode === 'trending'
+    ? `https://api.themoviedb.org/3/trending/${mediaType}/week`
+    : `https://api.themoviedb.org/3/discover/${mediaType}`);
+  if (tmdbApiKey) tmdbUrl.searchParams.set('api_key', tmdbApiKey);
+  tmdbUrl.searchParams.set('language', String(url.searchParams.get('language') || 'en-US'));
+  tmdbUrl.searchParams.set('page', String(Math.min(10, Math.max(1, Number(url.searchParams.get('page') || 1) || 1))));
+  if (tmdbMode === 'trending') {
+    try {
+      const headers = tmdbReadToken ? { Authorization: `Bearer ${tmdbReadToken}` } : undefined;
+      const response = await fetch(tmdbUrl.toString(), { headers });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        return withCors(json({ message: payload?.status_message || `TMDb istegi basarisiz (${response.status})` }, { status: response.status }), request, env);
+      }
+      return withCors(json(payload || {}), request, env);
+    } catch {
+      return withCors(json({ message: 'TMDb servisine baglanilamadi.' }, { status: 502 }), request, env);
+    }
+  }
+  tmdbUrl.searchParams.set('include_adult', 'false');
+  tmdbUrl.searchParams.set('include_video', 'false');
+  tmdbUrl.searchParams.set('vote_count.gte', String(Math.max(50, Number(url.searchParams.get('minVotes') || 300) || 300)));
+
+  const sortBy = String(url.searchParams.get('sortBy') || 'popularity.desc');
+  tmdbUrl.searchParams.set('sort_by', sortBy);
+  const genreId = String(url.searchParams.get('genreId') || '').trim();
+  if (genreId) tmdbUrl.searchParams.set('with_genres', genreId);
+  const minVote = String(url.searchParams.get('minVote') || '').trim();
+  if (minVote) tmdbUrl.searchParams.set('vote_average.gte', minVote);
+  const yearFrom = String(url.searchParams.get('yearFrom') || '').trim();
+  const yearTo = String(url.searchParams.get('yearTo') || '').trim();
+  const dateFromParam = mediaType === 'tv' ? 'first_air_date.gte' : 'primary_release_date.gte';
+  const dateToParam = mediaType === 'tv' ? 'first_air_date.lte' : 'primary_release_date.lte';
+  const today = new Date().toISOString().slice(0, 10);
+  if (yearFrom) tmdbUrl.searchParams.set(dateFromParam, `${yearFrom}-01-01`);
+  tmdbUrl.searchParams.set(dateToParam, yearTo ? `${yearTo}-12-31` : today);
+
+  try {
+    const headers = tmdbReadToken ? { Authorization: `Bearer ${tmdbReadToken}` } : undefined;
+    const response = await fetch(tmdbUrl.toString(), { headers });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      return withCors(json({ message: payload?.status_message || `TMDb istegi basarisiz (${response.status})` }, { status: response.status }), request, env);
+    }
+    return withCors(json(payload || {}), request, env);
+  } catch {
+    return withCors(json({ message: 'TMDb servisine baglanilamadi.' }, { status: 502 }), request, env);
+  }
+};
+
 const parseCreditCardRates = (html) => {
   const rows = html.match(/<tr[\s\S]*?<\/tr>/gi) || [];
   for (const row of rows) {
@@ -496,6 +562,10 @@ export default {
 
     if (url.pathname === '/omdb') {
       return handleOmdb(request, env);
+    }
+
+    if (url.pathname === '/tmdb/discover') {
+      return handleTmdbDiscover(request, env);
     }
 
     if (url.pathname === '/card-rates') {

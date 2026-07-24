@@ -431,6 +431,7 @@ export const WEATHER_API_URL = String(import.meta.env.VITE_WEATHER_API_URL || (W
 export const GOOGLE_CALENDAR_API_URL = String(import.meta.env.VITE_GOOGLE_CALENDAR_API_URL || (WORKER_BASE_URL ? `${WORKER_BASE_URL}/calendar/events` : '')).trim();
 export const TURKISH_HOLIDAYS_CALENDAR_ID = 'tr.turkish#holiday@group.v.calendar.google.com';
 export const OMDB_API_URL = String(import.meta.env.VITE_OMDB_API_URL || (WORKER_BASE_URL ? `${WORKER_BASE_URL}/omdb` : '')).trim();
+export const TMDB_DISCOVER_API_URL = String(import.meta.env.VITE_TMDB_DISCOVER_API_URL || (WORKER_BASE_URL ? `${WORKER_BASE_URL}/tmdb/discover` : '')).trim();
 export const CARD_RATES_API_URL = String(import.meta.env.VITE_CARD_RATES_API_URL || (WORKER_BASE_URL ? `${WORKER_BASE_URL}/card-rates` : '')).trim();
 
 export const CHATS_STORAGE_KEY = '@AhmetGPT:chats';
