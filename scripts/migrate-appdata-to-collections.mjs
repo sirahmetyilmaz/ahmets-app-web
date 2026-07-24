@@ -125,6 +125,13 @@ const getArgValue = (flag) => {
   return process.argv[index + 1] || '';
 };
 
+if (!process.argv.includes('--allow-legacy-migration')) {
+  console.error('Bu eski migrasyon scripti varsayilan olarak kapali.');
+  console.error('Sebep: appData/main eski kalirsa guncel verilerin ustune yazabilir.');
+  console.error('Gercekten kullanilacaksa once Firestore backups ekranindan manuel yedek al, sonra --allow-legacy-migration flagini ekle.');
+  process.exit(1);
+}
+
 const envFile = readEnvFile();
 const env = { ...envFile, ...process.env };
 

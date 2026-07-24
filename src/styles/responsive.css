@@ -58,6 +58,15 @@
     flex-direction: column;
   }
 
+  .home-hero-copy {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "title"
+      "copy"
+      "chips"
+      "outfit";
+  }
+
   .home-hero-side {
     min-width: 0;
     grid-template-columns: 1fr;

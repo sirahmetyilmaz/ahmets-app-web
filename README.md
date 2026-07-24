@@ -196,10 +196,32 @@ service cloud.firestore {
 }
 ```
 
+## Firestore Veri Duzeni
+
+Aktif veri artik tek bir buyuk dokumanda tutulmaz. Her arac kendi koleksiyonunda sade bir dokumana yazar:
+
+- `users/{uid}/home/*`
+- `users/{uid}/calendar/*`
+- `users/{uid}/cinema/items`
+- `users/{uid}/library/books`
+- `users/{uid}/notes/*`
+- `users/{uid}/draw/state`
+- `users/{uid}/chat/*`
+
+Yedekleme icin iki alan kullanilir:
+
+- `users/{uid}/backups/{backupId}/items/*`: tam geri yuklenebilir yedekler
+- `users/{uid}/keyVersions/{key}/versions/*`: her yazim oncesi eski tekil kayit versiyonlari
+
+`users/{uid}/appData/main` ve `users/{uid}/appMeta/snapshotBackup` eski sistemden kalan kurtarma kaynaklari olarak okunabilir, ancak yeni yedeklerin ana yeri degildir.
+
 ## Senkron Mantigi
 
-- Uygulama belirli localStorage anahtarlarini Firestore altinda `users/{uid}/appData/main` dokumanina yazar.
-- Giris sonrasi buluttaki veri yerel tarafa cekilir.
+- Giris sonrasi buluttaki aktif veri yerel tarafa cekilir.
+- Yerelde daha buyuk bir liste varsa buluttaki daha kucuk listeyle ezilmez, birlestirilir.
+- Buluta yazmadan once mevcut bulut hali geri yuklenebilir yedege alinir; otomatik tam yedekler 30 dakikadan sik olusmaz.
+- Tekil kayit versiyonlari ayni anahtar icin 10 dakikadan sik yazilmaz.
+- Tam yedekler ve tekil versiyonlar son 30 kayitla sinirli tutulur.
 - Degisiklikler debounce edilerek otomatik senkronlanir.
 
 ## Dogrulama

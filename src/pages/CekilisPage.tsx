@@ -25,9 +25,46 @@ import type {
   UpcomingMonthlyEvent, CreditCardRates
 } from '../app/shared';
 
+type CekilisHistoryItem = NonNullable<CekilisPersistedState['history']>[number];
+const MAX_UNSAVED_DRAW_HISTORY = 10;
+
+const normalizeDrawCountInput = (value: string, min: number, max: number) => {
+  const number = Math.floor(Number(value));
+  if (!Number.isFinite(number)) return String(min);
+  return String(Math.min(max, Math.max(min, number)));
+};
+
+const getWheelPoint = (center: number, radius: number, angle: number) => {
+  const radian = ((angle - 90) * Math.PI) / 180;
+  return {
+    x: center + (radius * Math.cos(radian)),
+    y: center + (radius * Math.sin(radian)),
+  };
+};
+
+const getWheelSlicePath = (startAngle: number, endAngle: number) => {
+  const center = 500;
+  const outerRadius = 492;
+  const innerRadius = 132;
+  const outerStart = getWheelPoint(center, outerRadius, startAngle);
+  const outerEnd = getWheelPoint(center, outerRadius, endAngle);
+  const innerEnd = getWheelPoint(center, innerRadius, endAngle);
+  const innerStart = getWheelPoint(center, innerRadius, startAngle);
+  const largeArc = endAngle - startAngle > 180 ? 1 : 0;
+
+  return [
+    `M ${innerStart.x} ${innerStart.y}`,
+    `L ${outerStart.x} ${outerStart.y}`,
+    `A ${outerRadius} ${outerRadius} 0 ${largeArc} 1 ${outerEnd.x} ${outerEnd.y}`,
+    `L ${innerEnd.x} ${innerEnd.y}`,
+    `A ${innerRadius} ${innerRadius} 0 ${largeArc} 0 ${innerStart.x} ${innerStart.y}`,
+    'Z',
+  ].join(' ');
+};
+
 export function CekilisPage() {
   const [state, setState] = useState<CekilisPersistedState>(() =>
-    loadJson<CekilisPersistedState>(CEKILIS_STATE_KEY, {
+    ({
       drawMode: 'normal',
       entries: '',
       winnerCount: '1',
@@ -35,6 +72,9 @@ export function CekilisPage() {
       winners: [],
       backups: [],
       wheelResult: null,
+      duplicateMode: 'weighted',
+      history: [],
+      ...loadJson<Partial<CekilisPersistedState>>(CEKILIS_STATE_KEY, {}),
     })
   );
 
@@ -43,16 +83,91 @@ export function CekilisPage() {
   }, [state]);
 
   const parsedEntries = state.entries.split('\n').map((item) => item.trim()).filter(Boolean);
+  const duplicateMode = state.duplicateMode || 'weighted';
+  const drawEntries = duplicateMode === 'unique' ? Array.from(new Set(parsedEntries)) : parsedEntries;
   const uniqueEntryCount = new Set(parsedEntries).size;
   const duplicateEntryCount = Math.max(0, parsedEntries.length - uniqueEntryCount);
+  const drawHistory = state.history || [];
+  const savedHistory = drawHistory.filter((item) => item.saved);
+  const unsavedHistory = drawHistory.filter((item) => !item.saved);
+  const hasCurrentResult = state.winners.length > 0 || state.backups.length > 0;
   const [cinemaTypeFilter, setCinemaTypeFilter] = useState<CinemaDrawType>('Film');
   const [cinemaGenreFilter, setCinemaGenreFilter] = useState('Tümü');
   const [filmLengthFilter, setFilmLengthFilter] = useState<FilmLengthFilter>('Tümü');
   const [showCinemaImportPanel, setShowCinemaImportPanel] = useState(false);
+  const [confirmClearMode, setConfirmClearMode] = useState<'results' | 'all' | null>(null);
   const [wheelSpinning, setWheelSpinning] = useState(false);
   const [wheelRotation, setWheelRotation] = useState(0);
+  const [wheelWinnerModal, setWheelWinnerModal] = useState<string | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const wheelTickTimerRef = useRef<number | null>(null);
 
-  const wheelColors = ['#FFD700', '#FF6347', '#ADFF2F', '#40E0D0', '#EE82EE', '#FFA500', '#7FFF00', '#DC143C', '#00BFFF', '#FF69B4', '#32CD32', '#FF4500'];
+  const wheelColors = ['#2d8cff', '#1eb45c', '#ffd247', '#ef4444'];
+
+  const playWheelTone = (frequency: number, duration: number, volume: number, type: OscillatorType = 'square') => {
+    try {
+      const AudioContextConstructor = window.AudioContext;
+      if (!AudioContextConstructor) return;
+      const context = audioContextRef.current || new AudioContextConstructor();
+      audioContextRef.current = context;
+      if (context.state === 'suspended') void context.resume();
+
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = type;
+      oscillator.frequency.setValueAtTime(frequency, context.currentTime);
+      gain.gain.setValueAtTime(0.0001, context.currentTime);
+      gain.gain.exponentialRampToValueAtTime(volume, context.currentTime + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + duration);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start();
+      oscillator.stop(context.currentTime + duration + 0.02);
+    } catch {
+      // Audio is best-effort; browsers may block or pause it.
+    }
+  };
+
+  const startWheelTickSound = (durationMs = 5200) => {
+    if (wheelTickTimerRef.current !== null) window.clearTimeout(wheelTickTimerRef.current);
+    let tick = 0;
+    const startedAt = performance.now();
+
+    const scheduleTick = () => {
+      const elapsed = performance.now() - startedAt;
+      const progress = Math.min(1, elapsed / durationMs);
+      const delay = 42 + (progress ** 2.15 * 285);
+      tick += 1;
+      const frequency = 780 - (progress * 260) + (tick % 2 === 0 ? 24 : -24);
+      const volume = Math.max(0.018, 0.045 - (progress * 0.022));
+      playWheelTone(frequency, 0.026, volume, 'square');
+
+      if (progress < 0.985) {
+        wheelTickTimerRef.current = window.setTimeout(scheduleTick, delay);
+      }
+    };
+
+    scheduleTick();
+  };
+
+  const stopWheelTickSound = () => {
+    if (wheelTickTimerRef.current !== null) {
+      window.clearTimeout(wheelTickTimerRef.current);
+      wheelTickTimerRef.current = null;
+    }
+  };
+
+  const playWheelWinSound = () => {
+    playWheelTone(740, 0.08, 0.06, 'triangle');
+    window.setTimeout(() => playWheelTone(930, 0.1, 0.055, 'triangle'), 90);
+    window.setTimeout(() => playWheelTone(1180, 0.16, 0.05, 'triangle'), 190);
+  };
+
+  useEffect(() => {
+    return () => {
+      stopWheelTickSound();
+    };
+  }, []);
 
   const waitingCinemaItems = useMemo(() => {
     const list = loadJson<Partial<CinemaItem>[]>(SINEMA_LIST_KEY, []);
@@ -133,16 +248,34 @@ export function CekilisPage() {
     return parts.join(' ');
   };
 
+  const createHistoryItem = (mode: 'normal' | 'wheel', winners: string[], backups: string[], entryCount: number): CekilisHistoryItem => ({
+    id: `draw-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    mode,
+    createdAt: Date.now(),
+    winners,
+    backups,
+    entryCount,
+    duplicateMode,
+    entriesSnapshot: state.entries,
+    saved: false,
+  });
+
+  const appendHistoryItem = (history: CekilisHistoryItem[] | undefined, item: CekilisHistoryItem) => {
+    const nextHistory = [item, ...(history || [])];
+    const unsavedItems = nextHistory.filter((entry) => !entry.saved).slice(0, MAX_UNSAVED_DRAW_HISTORY);
+    const savedItems = nextHistory.filter((entry) => entry.saved);
+    return [...unsavedItems, ...savedItems].sort((left, right) => right.createdAt - left.createdAt);
+  };
+
   const draw = () => {
-    const entries = state.entries.split('\n').map((item) => item.trim()).filter(Boolean);
     const winnerCount = Math.max(1, Number(state.winnerCount) || 1);
     const backupCount = Math.max(0, Number(state.backupCount) || 0);
     const total = winnerCount + backupCount;
-    if (entries.length < total) {
+    if (drawEntries.length < total) {
       setState((prev) => ({ ...prev, wheelResult: `Toplam ${total} kişi seçmek için en az ${total} giriş olmalı.` }));
       return;
     }
-    const pool = [...entries];
+    const pool = [...drawEntries];
     const chosen: string[] = [];
     while (chosen.length < total) {
       const index = Math.floor(Math.random() * pool.length);
@@ -152,16 +285,19 @@ export function CekilisPage() {
     const winners = chosen.slice(0, winnerCount);
     const backups = chosen.slice(winnerCount);
     const winner = winners.length > 0 ? winners[0] : null;
+    const historyItem = createHistoryItem('normal', winners, backups, drawEntries.length);
     setState((prev) => ({
       ...prev,
       winners,
       backups,
       wheelResult: winner ? `Kazanan: ${winner}` : null,
+      history: appendHistoryItem(prev.history, historyItem),
     }));
   };
 
   const drawWheel = () => {
-    const entries = state.entries.split('\n').map((item) => item.trim()).filter(Boolean);
+    if (wheelSpinning) return;
+    const entries = drawEntries;
     if (entries.length < 2) {
       setState((prev) => ({ ...prev, wheelResult: 'Çark için en az 2 giriş olmalı.' }));
       return;
@@ -170,33 +306,31 @@ export function CekilisPage() {
     const winnerIndex = Math.floor(Math.random() * entries.length);
     const targetSectorMidAngle = (winnerIndex * anglePerSector) + (anglePerSector / 2);
     const finalRotationOffset = (360 - targetSectorMidAngle) % 360;
-    const totalRotation = wheelRotation + (360 * (5 + Math.floor(Math.random() * 4))) + finalRotationOffset;
+    const currentRotationOffset = ((wheelRotation % 360) + 360) % 360;
+    const correctionRotation = (finalRotationOffset - currentRotationOffset + 360) % 360;
+    const totalRotation = wheelRotation + (360 * (5 + Math.floor(Math.random() * 4))) + correctionRotation;
+    const spinDurationMs = 5200;
     setWheelSpinning(true);
+    setWheelWinnerModal(null);
+    startWheelTickSound(spinDurationMs);
     setState((prev) => ({ ...prev, drawMode: 'wheel', winners: [], backups: [], wheelResult: 'Çark dönüyor...' }));
     setWheelRotation(totalRotation);
     window.setTimeout(() => {
-      const normalizedRotation = ((totalRotation % 360) + 360) % 360;
-      let visualWinnerIndex = 0;
-      let bestDistance = Number.POSITIVE_INFINITY;
-      entries.forEach((_, index) => {
-        const centerAngle = (index * anglePerSector) + (anglePerSector / 2);
-        const rotatedCenter = (centerAngle + normalizedRotation) % 360;
-        const distance = Math.min(Math.abs(rotatedCenter), Math.abs(360 - rotatedCenter));
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          visualWinnerIndex = index;
-        }
-      });
-      const winner = entries[visualWinnerIndex];
+      const winner = entries[winnerIndex];
+      const historyItem = createHistoryItem('wheel', [winner], [], entries.length);
       setWheelSpinning(false);
+      stopWheelTickSound();
+      playWheelWinSound();
+      setWheelWinnerModal(winner);
       setState((prev) => ({
         ...prev,
         drawMode: 'wheel',
         winners: [winner],
         backups: [],
         wheelResult: `🎡 Çark sonucu: ${winner}`,
+        history: appendHistoryItem(prev.history, historyItem),
       }));
-    }, 5200);
+    }, spinDurationMs);
   };
 
   const addCinemaEntries = () => {
@@ -224,29 +358,108 @@ export function CekilisPage() {
     setState((prev) => ({ ...prev, wheelResult: 'Liste kopyalandı ve dışa aktarıldı.' }));
   };
 
+  const toggleHistorySaved = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      history: (prev.history || []).map((item) => item.id === id ? { ...item, saved: !item.saved } : item),
+    }));
+  };
+
+  const deleteHistoryItem = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      history: (prev.history || []).filter((item) => item.id !== id),
+    }));
+  };
+
+  const clearUnsavedHistory = () => {
+    setState((prev) => ({
+      ...prev,
+      history: (prev.history || []).filter((item) => item.saved),
+    }));
+  };
+
+  const removeWheelWinnerFromEntries = () => {
+    if (!wheelWinnerModal) return;
+    let removed = false;
+    const nextEntries = state.entries
+      .split('\n')
+      .filter((item) => {
+        if (!removed && item.trim() === wheelWinnerModal) {
+          removed = true;
+          return false;
+        }
+        return true;
+      })
+      .join('\n');
+
+    setState((prev) => ({
+      ...prev,
+      entries: nextEntries,
+      winners: [],
+      backups: [],
+      wheelResult: removed ? 'Kazanan listeden silindi.' : prev.wheelResult,
+    }));
+    setWheelWinnerModal(null);
+  };
+
+  const restoreHistoryEntries = (item: CekilisHistoryItem) => {
+    const fallbackEntries = [...item.winners, ...item.backups].filter(Boolean).join('\n');
+    const entries = item.entriesSnapshot?.trim() ? item.entriesSnapshot : fallbackEntries;
+    if (!entries) return;
+    setState((prev) => ({
+      ...prev,
+      drawMode: item.mode,
+      entries,
+      winners: [],
+      backups: [],
+      wheelResult: 'Kayitli cekilis listeye geri alindi.',
+    }));
+  };
+
+  const clearResults = () => {
+    setState((prev) => ({ ...prev, winners: [], backups: [], wheelResult: null }));
+    setConfirmClearMode(null);
+  };
+
+  const clearEverything = () => {
+    setState({
+      drawMode: 'normal',
+      entries: '',
+      winnerCount: '1',
+      backupCount: '0',
+      winners: [],
+      backups: [],
+      wheelResult: null,
+      duplicateMode,
+      history: state.history || [],
+    });
+    setConfirmClearMode(null);
+  };
+
   const wheelGradient = useMemo(() => {
-    if (parsedEntries.length === 0) return '';
-    const anglePerSector = 360 / parsedEntries.length;
-    return `conic-gradient(${parsedEntries.map((_, index) => `${wheelColors[index % wheelColors.length]} ${index * anglePerSector}deg ${(index + 1) * anglePerSector}deg`).join(', ')})`;
-  }, [parsedEntries]);
+    if (drawEntries.length === 0) return '';
+    const anglePerSector = 360 / drawEntries.length;
+    return `conic-gradient(${drawEntries.map((_, index) => `${wheelColors[index % wheelColors.length]} ${index * anglePerSector}deg ${(index + 1) * anglePerSector}deg`).join(', ')})`;
+  }, [drawEntries]);
 
   const wheelMetrics = useMemo(() => {
-    const entryCount = parsedEntries.length;
-    const wheelSize = Math.min(860, Math.max(360, 360 + Math.max(0, entryCount - 12) * 5));
-    const labelWidth = entryCount > 72 ? 68 : entryCount > 56 ? 74 : entryCount > 40 ? 82 : entryCount > 24 ? 92 : 100;
-    const labelFontSize = entryCount > 72 ? 9.5 : entryCount > 56 ? 10 : entryCount > 40 ? 10.5 : entryCount > 24 ? 11 : 11.5;
-    const maxLabelChars = entryCount > 72 ? 7 : entryCount > 56 ? 8 : entryCount > 40 ? 9 : entryCount > 24 ? 10 : 12;
-    const radiusPercent = entryCount > 72 ? 40 : entryCount > 56 ? 39 : entryCount > 40 ? 37 : entryCount > 24 ? 35 : entryCount > 10 ? 32 : 30;
-    return { wheelSize, labelWidth, labelFontSize, maxLabelChars, radiusPercent };
-  }, [parsedEntries.length]);
+    const entryCount = drawEntries.length;
+    const wheelSize = Math.min(940, Math.max(360, 360 + Math.max(0, Math.min(entryCount, 120) - 12) * 5.4));
+    const svgLabelX = entryCount > 90 ? 294 : entryCount > 64 ? 282 : entryCount > 40 ? 246 : entryCount > 24 ? 214 : 168;
+    const svgFontSize = entryCount > 90 ? 11 : entryCount > 64 ? 11.8 : entryCount > 40 ? 13.6 : entryCount > 24 ? 16 : 22;
+    const svgTextLength = entryCount > 90 ? 166 : entryCount > 64 ? 180 : entryCount > 40 ? 224 : entryCount > 24 ? 276 : 360;
+    const maxLabelChars = entryCount > 90 ? 20 : entryCount > 64 ? 22 : entryCount > 40 ? 28 : entryCount > 24 ? 34 : 48;
+    return { wheelSize, svgLabelX, svgFontSize, svgTextLength, maxLabelChars };
+  }, [drawEntries.length]);
 
   return (
-    <section>
+    <section className="draw-page">
       <div className="utility-summary-grid">
         <div className="utility-summary-card accent">
           <span>Katılımcı</span>
-          <strong>{parsedEntries.length}</strong>
-          <small>Listeye yazılmış toplam satır</small>
+          <strong>{drawEntries.length}</strong>
+          <small>{duplicateMode === 'unique' ? 'Tekrarlar tek kişi sayılıyor' : 'Tekrarlar ekstra hak sayılıyor'}</small>
         </div>
         <div className="utility-summary-card">
           <span>Benzersiz kişi</span>
@@ -264,45 +477,18 @@ export function CekilisPage() {
           <small>Aynı isimleri temizlemek için ipucu</small>
         </div>
       </div>
-      <div className="card">
-        <div className="row wrap draw-toolbar">
-          <label className="draw-count-field">
-            <span>Asil sayısı</span>
-            <input className="text-input tiny" value={state.winnerCount} onChange={(event) => setState((prev) => ({ ...prev, winnerCount: event.target.value }))} placeholder="1" />
-          </label>
-          <label className="draw-count-field">
-            <span>Yedek sayısı</span>
-            <input className="text-input tiny" value={state.backupCount} onChange={(event) => setState((prev) => ({ ...prev, backupCount: event.target.value }))} placeholder="0" />
-          </label>
-          <div className="draw-action-pair">
-            <button className={state.drawMode === 'normal' ? 'primary-btn' : 'secondary-btn'} onClick={() => setState((prev) => ({ ...prev, drawMode: 'normal' }))}>Normal Çekiliş</button>
-            <button className={state.drawMode === 'wheel' ? 'primary-btn' : 'secondary-btn'} onClick={() => setState((prev) => ({ ...prev, drawMode: 'wheel' }))}>Çarklı Çekiliş</button>
+      <div className="draw-workspace">
+        <div className="card draw-list-card">
+          <div className="home-section-head">
+            <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="draw" className="tool-icon" /></span><span>Katılımcı Listesi</span></h3>
+            <div className="row wrap">
+              <button className="secondary-btn" onClick={() => { void exportEntries(); }} disabled={parsedEntries.length === 0}>Listeyi dışa aktar</button>
+              <button className="secondary-btn" onClick={() => setShowCinemaImportPanel((prev) => !prev)}>{showCinemaImportPanel ? 'Aktarımı kapat' : 'Sinema listesinden aktar'}</button>
+            </div>
           </div>
-          <button className="secondary-btn" onClick={() => setShowCinemaImportPanel((prev) => !prev)}>{showCinemaImportPanel ? 'Sinema Menüsünü Kapat' : 'Sinemadan Çekiliş Yap'}</button>
-          <button
-            className="secondary-btn"
-            onClick={() =>
-              setState({
-                drawMode: 'normal',
-                entries: '',
-                winnerCount: '1',
-                backupCount: '0',
-                winners: [],
-                backups: [],
-                wheelResult: null,
-              })
-            }
-          >
-            Temizle
-          </button>
-        </div>
-        <div className="row wrap draw-run-row">
-          {state.drawMode === 'normal' ? <button className="primary-btn" onClick={draw} disabled={parsedEntries.length === 0}>Çekilişi Başlat</button> : null}
-          {state.drawMode === 'wheel' ? <button className="primary-btn" onClick={drawWheel} disabled={wheelSpinning || parsedEntries.length < 2}>{wheelSpinning ? 'Çark dönüyor...' : 'Çarkı Çevir'}</button> : null}
-        </div>
         {showCinemaImportPanel ? (
           <div className="draw-import-panel">
-            <div className="panel-title">Sinemadan çekiliş listesi oluştur</div>
+            <div className="panel-title">Sinema listesinden katılımcı aktar</div>
             <div className="chips-row filter-chip-row">
               {(['Film', 'Dizi'] as const).map((filter) => (
                 <button key={filter} className={cinemaTypeFilter === filter ? 'filter-chip active' : 'filter-chip'} onClick={() => setCinemaTypeFilter(filter)}>
@@ -332,47 +518,154 @@ export function CekilisPage() {
             </div>
           </div>
         ) : null}
-        <textarea
-          className="editor"
-          value={state.entries}
-          onChange={(event) => setState((prev) => ({ ...prev, entries: event.target.value }))}
-          placeholder="Her satıra bir isim"
-        />
-        {state.wheelResult ? <div className="result-box">{state.wheelResult}</div> : null}
-        {state.drawMode === 'wheel' && parsedEntries.length > 0 ? (
+        <div className="draw-editor-shell">
+          <textarea
+            className="editor draw-entry-editor"
+            value={state.entries}
+            onChange={(event) => setState((prev) => ({ ...prev, entries: event.target.value }))}
+            placeholder="Her satira bir isim"
+          />
+          {state.entries.trim() ? (
+            <button className="draw-clear-editor-btn" type="button" onClick={() => setConfirmClearMode('all')} aria-label="Listeyi temizle" title="Listeyi temizle">x</button>
+          ) : null}
+        </div>
+        </div>
+
+        <div className="card draw-control-card">
+          <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="spark" className="tool-icon" /></span><span>Çekiliş Kontrolü</span></h3>
+          <div className="draw-action-pair">
+            <button className={state.drawMode === 'normal' ? 'primary-btn' : 'secondary-btn'} onClick={() => setState((prev) => ({ ...prev, drawMode: 'normal' }))}>Normal</button>
+            <button className={state.drawMode === 'wheel' ? 'primary-btn' : 'secondary-btn'} onClick={() => setState((prev) => ({ ...prev, drawMode: 'wheel' }))}>Çark</button>
+          </div>
+          <div className="draw-settings-grid">
+            <label className="draw-count-field">
+              <span>Asil</span>
+              <input className="text-input tiny" inputMode="numeric" value={state.winnerCount} onChange={(event) => setState((prev) => ({ ...prev, winnerCount: event.target.value.replace(/[^\d]/g, '') }))} onBlur={(event) => setState((prev) => ({ ...prev, winnerCount: normalizeDrawCountInput(event.target.value, 1, Math.max(1, drawEntries.length)) }))} placeholder="1" />
+            </label>
+            <label className="draw-count-field">
+              <span>Yedek</span>
+              <input className="text-input tiny" inputMode="numeric" value={state.backupCount} onChange={(event) => setState((prev) => ({ ...prev, backupCount: event.target.value.replace(/[^\d]/g, '') }))} onBlur={(event) => setState((prev) => ({ ...prev, backupCount: normalizeDrawCountInput(event.target.value, 0, Math.max(0, drawEntries.length - 1)) }))} placeholder="0" />
+            </label>
+          </div>
+          <div className="draw-duplicate-toggle">
+            <button className={duplicateMode === 'weighted' ? 'primary-btn' : 'secondary-btn'} onClick={() => setState((prev) => ({ ...prev, duplicateMode: 'weighted' }))}>Tekrarlar hak</button>
+            <button className={duplicateMode === 'unique' ? 'primary-btn' : 'secondary-btn'} onClick={() => setState((prev) => ({ ...prev, duplicateMode: 'unique' }))}>Tek kişi say</button>
+          </div>
+          <div className="draw-run-row">
+            {state.drawMode === 'normal' ? <button className="primary-btn" onClick={draw} disabled={drawEntries.length === 0}>Çekilişi Başlat</button> : null}
+            {state.drawMode === 'wheel' ? <div className="draw-wheel-hint">Cark modu asagidaki sahneden yonetilir.</div> : null}
+          </div>
+          <div className="draw-secondary-actions">
+            <button className="secondary-btn" onClick={() => setConfirmClearMode('results')}>Sonuclari temizle</button>
+          </div>
+          {state.drawMode === 'normal' && hasCurrentResult ? (
+            <div className="draw-result-spotlight">
+              <span>Sonuc</span>
+              <strong>{state.winners.join(', ') || 'Kazanan yok'}</strong>
+              {state.backups.length ? <small>Yedek: {state.backups.join(', ')}</small> : null}
+            </div>
+          ) : state.drawMode === 'normal' && state.wheelResult ? <div className="result-box">{state.wheelResult}</div> : null}
+        </div>
+      </div>
+
+      {state.drawMode === 'wheel' && drawEntries.length > 0 ? (
+        <div className="card draw-wheel-card">
+          <div className="draw-wheel-head">
+            <div>
+              <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="draw" className="tool-icon" /></span><span>Cark Sahnesi</span></h3>
+              <p className="muted">{drawEntries.length} katilimci carkta. Isimler numaraya donusmeden listelenir.</p>
+            </div>
+          </div>
           <div
-            className="wheel-stage"
+            className="wheel-layout"
             style={{
               '--wheel-size': `${wheelMetrics.wheelSize}px`,
-              '--wheel-label-width': `${wheelMetrics.labelWidth}px`,
-              '--wheel-label-font-size': `${wheelMetrics.labelFontSize}px`,
             } as React.CSSProperties}
           >
-            <div className="wheel-pointer" />
-            <div className="wheel-shell">
-              <div className="wheel-face" style={{ background: wheelGradient, transform: `rotate(${wheelRotation}deg)` }}>
-                {parsedEntries.map((entry, index) => {
-                  const anglePerSector = 360 / parsedEntries.length;
-                  const centerAngle = (index * anglePerSector) + (anglePerSector / 2) - 90;
-                  const posX = 50 + (Math.cos((centerAngle * Math.PI) / 180) * wheelMetrics.radiusPercent);
-                  const posY = 50 + (Math.sin((centerAngle * Math.PI) / 180) * wheelMetrics.radiusPercent);
-                  return (
-                    <span
-                      key={`${entry}-${index}`}
-                      className="wheel-segment-label"
-                      style={{ left: `${posX}%`, top: `${posY}%` }}
-                      title={entry}
-                    >
-                      <span>{entry.length > wheelMetrics.maxLabelChars ? `${entry.slice(0, Math.max(4, wheelMetrics.maxLabelChars - 1))}…` : entry}</span>
-                    </span>
-                  );
-                })}
+            <div className="wheel-stage">
+              <div className="wheel-pointer" />
+              <div className="wheel-shell">
+                <div className="wheel-face" style={{ transform: `rotate(${wheelRotation}deg)` }}>
+                  <svg className="wheel-svg" viewBox="0 0 1000 1000" aria-label="Cekilis carki">
+                    {drawEntries.map((entry, index) => {
+                      const anglePerSector = 360 / drawEntries.length;
+                      const startAngle = index * anglePerSector;
+                      const endAngle = (index + 1) * anglePerSector;
+                      const centerAngle = startAngle + (anglePerSector / 2);
+                      const label = entry.length > wheelMetrics.maxLabelChars ? `${entry.slice(0, Math.max(2, wheelMetrics.maxLabelChars - 1))}...` : entry;
+
+                      return (
+                        <g key={`slice-${entry}-${index}`}>
+                          <path className="wheel-slice" d={getWheelSlicePath(startAngle, endAngle)} fill={wheelColors[index % wheelColors.length]} />
+                          <text
+                            className="wheel-slice-label"
+                            x={wheelMetrics.svgLabelX}
+                            y="6"
+                            fontSize={wheelMetrics.svgFontSize}
+                            textLength={wheelMetrics.svgTextLength}
+                            lengthAdjust="spacingAndGlyphs"
+                            transform={`translate(500 500) rotate(${centerAngle - 90})`}
+                          >
+                            {label}
+                          </text>
+                        </g>
+                      );
+                    })}
+                    <circle className="wheel-center-shadow" cx="500" cy="500" r="144" />
+                    <circle
+                      className="wheel-center-cap"
+                      cx="500"
+                      cy="500"
+                      r="124"
+                      role="button"
+                      tabIndex={0}
+                      aria-label="Carki cevir"
+                      onClick={drawWheel}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          drawWheel();
+                        }
+                      }}
+                    />
+                  </svg>
+                  {drawEntries.map((entry, index) => {
+                    const anglePerSector = 360 / drawEntries.length;
+                    const centerAngle = (index * anglePerSector) + (anglePerSector / 2);
+                    const label = entry;
+                    return (
+                      <span
+                        key={`${entry}-${index}`}
+                        className="wheel-segment-label"
+                        style={{ '--wheel-label-rotation': `${centerAngle}deg` } as React.CSSProperties}
+                        title={`${index + 1}. ${entry}`}
+                      >
+                        <span>{label.length > wheelMetrics.maxLabelChars ? `${label.slice(0, Math.max(2, wheelMetrics.maxLabelChars - 1))}…` : label}</span>
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+            <div className="wheel-side-panel">
+              <button className="primary-btn wheel-spin-btn" onClick={drawWheel} disabled={wheelSpinning || drawEntries.length < 2}>{wheelSpinning ? 'Cark donuyor...' : 'Carki Cevir'}</button>
+              {hasCurrentResult ? (
+                <div className="wheel-result-card">
+                  <span>Cark Sonucu</span>
+                  <strong>{state.winners.join(', ')}</strong>
+                </div>
+              ) : state.wheelResult ? <div className="wheel-status">{state.wheelResult}</div> : null}
+              <div className="wheel-name-cloud">
+                {drawEntries.map((entry, index) => (
+                  <span key={`wheel-name-${entry}-${index}`}>{entry}</span>
+                ))}
               </div>
             </div>
           </div>
-        ) : null}
-      </div>
-      <div className="two-col">
+        </div>
+      ) : null}
+
+      {state.drawMode === 'normal' ? <div className="draw-results-grid">
         <div className="card">
           <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="draw" className="tool-icon" /></span><span>Kazananlar</span></h3>
           <div className="list-wrap">
@@ -391,7 +684,68 @@ export function CekilisPage() {
             {state.backups.length === 0 ? <p className="muted">Henüz yedek yok.</p> : null}
           </div>
         </div>
+      </div> : null}
+      <div className="card draw-history-card">
+        <div className="home-section-head">
+          <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="calendar" className="tool-icon" /></span><span>Çekiliş Geçmişi</span></h3>
+          <div className="draw-history-head-actions">
+            <span className="chip">{savedHistory.length} kayitli</span>
+            <button className="secondary-btn slim" onClick={clearUnsavedHistory} disabled={unsavedHistory.length === 0}>Kayitsizlari Temizle</button>
+          </div>
+        </div>
+        <div className="list-wrap">
+          {drawHistory.map((item) => (
+            <div key={item.id} className={`list-item draw-history-item ${item.saved ? 'saved' : ''}`}>
+              <div>
+                <strong>{item.mode === 'wheel' ? 'Çarklı çekiliş' : 'Normal çekiliş'} • {new Date(item.createdAt).toLocaleString('tr-TR')}</strong>
+                <div className="muted">{item.winners.join(', ') || 'Kazanan yok'}{item.backups.length ? ` • Yedek: ${item.backups.join(', ')}` : ''}</div>
+                <small className="muted">{item.entryCount} katılımcı • {item.duplicateMode === 'unique' ? 'tekrarlar tek kişi' : 'tekrarlar ekstra hak'}</small>
+              </div>
+              <div className="draw-history-actions"><button className="secondary-btn" onClick={() => restoreHistoryEntries(item)}>Listeye Al</button><button className={item.saved ? 'primary-btn' : 'secondary-btn'} onClick={() => toggleHistorySaved(item.id)}>{item.saved ? 'Kayitli' : 'Kaydet'}</button><button className="subtle-danger-btn" onClick={() => deleteHistoryItem(item.id)}>Sil</button></div>
+            </div>
+          ))}
+          {drawHistory.length === 0 ? <p className="muted">Henüz çekiliş geçmişi yok.</p> : null}
+        </div>
       </div>
+      {wheelWinnerModal ? (
+        <div className="wheel-winner-overlay" onClick={() => setWheelWinnerModal(null)}>
+          <div className="wheel-confetti-layer" aria-hidden="true">
+            {Array.from({ length: 84 }).map((_, index) => (
+              <span
+                key={`confetti-${index}`}
+                className="wheel-confetti-piece"
+                style={{
+                  '--confetti-x': `${(index * 37) % 100}%`,
+                  '--confetti-delay': `${(index % 14) * 0.07}s`,
+                  '--confetti-duration': `${2.2 + (index % 9) * 0.18}s`,
+                  '--confetti-rotate': `${(index * 29) % 360}deg`,
+                } as React.CSSProperties}
+              />
+            ))}
+          </div>
+          <div className="wheel-winner-dialog" onClick={(event) => event.stopPropagation()}>
+            <div className="wheel-winner-ribbon">Bir kazananimiz var!</div>
+            <strong>{wheelWinnerModal}</strong>
+            <div className="wheel-winner-actions">
+              <button className="secondary-btn" onClick={() => setWheelWinnerModal(null)}>Kapat</button>
+              <button className="subtle-danger-btn" onClick={removeWheelWinnerFromEntries}>Sil</button>
+              <button className="primary-btn" onClick={() => { setWheelWinnerModal(null); drawWheel(); }} disabled={wheelSpinning}>Tekrar cevir</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {confirmClearMode ? (
+        <div className="inline-modal-overlay" onClick={() => setConfirmClearMode(null)}>
+          <div className="inline-modal-card" onClick={(event) => event.stopPropagation()}>
+            <h3>{confirmClearMode === 'all' ? 'Liste temizlensin mi?' : 'Sonuçlar temizlensin mi?'}</h3>
+            <p className="muted">{confirmClearMode === 'all' ? 'Katılımcı listesi ve ekrandaki sonuçlar temizlenir. Geçmiş korunur.' : 'Sadece mevcut kazanan/yedek sonucu temizlenir.'}</p>
+            <div className="row wrap">
+              <button className={confirmClearMode === 'all' ? 'danger-btn' : 'primary-btn'} onClick={confirmClearMode === 'all' ? clearEverything : clearResults}>Onayla</button>
+              <button className="secondary-btn" onClick={() => setConfirmClearMode(null)}>Vazgeç</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

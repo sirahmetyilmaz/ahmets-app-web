@@ -26,6 +26,18 @@ import type {
   UpcomingMonthlyEvent, CreditCardRates
 } from '../app/shared';
 
+const averageNumeric = (values: Array<string | number | undefined>) => {
+  const numbers = values.map((value) => Number(value)).filter((value) => Number.isFinite(value) && value > 0);
+  if (numbers.length === 0) return '-';
+  return (numbers.reduce((sum, value) => sum + value, 0) / numbers.length).toFixed(1);
+};
+
+const getTopToken = (tokens: string[]) => {
+  const counts = new Map<string, number>();
+  tokens.forEach((token) => counts.set(token, (counts.get(token) || 0) + 1));
+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '-';
+};
+
 export function KitaplikPage() {
   type EntryFormMode = 'quick' | 'detail' | 'bulk';
   const kitaplikDraft = useMemo(
@@ -36,6 +48,7 @@ export function KitaplikPage() {
         category: string;
         publisher: string;
         coverUrl: string;
+        noteInput: string;
         manualStartedAtInput: string;
         manualFinishedAtInput: string;
         statusInput: BookItem['status'];
@@ -56,7 +69,8 @@ export function KitaplikPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'Tümü' | BookItem['status']>('Tümü');
   const [categoryFilter, setCategoryFilter] = useState('Tümü');
-  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'title' | 'author' | 'favoriteFirst' | 'rereadFirst'>('newest');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'title' | 'author' | 'personalDesc' | 'favoriteFirst' | 'rereadFirst'>('newest');
   const [showForm, setShowForm] = useState(() => Boolean(kitaplikDraft.showForm || kitaplikDraft.title || kitaplikDraft.bulkInput));
   const [entryFormMode, setEntryFormMode] = useState<EntryFormMode>('quick');
   const [title, setTitle] = useState(() => kitaplikDraft.title || '');
@@ -64,6 +78,7 @@ export function KitaplikPage() {
   const [category, setCategory] = useState(() => kitaplikDraft.category || 'Genel');
   const [publisher, setPublisher] = useState(() => kitaplikDraft.publisher || '');
   const [coverUrl, setCoverUrl] = useState(() => kitaplikDraft.coverUrl || '');
+  const [noteInput, setNoteInput] = useState(() => kitaplikDraft.noteInput || '');
   const [manualStartedAtInput, setManualStartedAtInput] = useState(() => kitaplikDraft.manualStartedAtInput || '');
   const [manualFinishedAtInput, setManualFinishedAtInput] = useState(() => kitaplikDraft.manualFinishedAtInput || '');
   const [statusInput, setStatusInput] = useState<BookItem['status']>(() => kitaplikDraft.statusInput || 'Okuyacağım');
@@ -93,6 +108,7 @@ export function KitaplikPage() {
       category,
       publisher,
       coverUrl,
+      noteInput,
       manualStartedAtInput,
       manualFinishedAtInput,
       statusInput,
@@ -103,7 +119,7 @@ export function KitaplikPage() {
       coverLanguageFilter,
       showForm,
     });
-  }, [author, bulkInput, category, coverLanguageFilter, coverUrl, isFavoriteInput, manualFinishedAtInput, manualStartedAtInput, personalRatingInput, publisher, showForm, statusInput, title, wouldRevisitInput]);
+  }, [author, bulkInput, category, coverLanguageFilter, coverUrl, isFavoriteInput, manualFinishedAtInput, manualStartedAtInput, noteInput, personalRatingInput, publisher, showForm, statusInput, title, wouldRevisitInput]);
 
   const timestampToInputValue = (value?: number) => {
     if (!value) return '';
@@ -124,6 +140,7 @@ export function KitaplikPage() {
     setCategory('Genel');
     setPublisher('');
     setCoverUrl('');
+    setNoteInput('');
     setManualStartedAtInput('');
     setManualFinishedAtInput('');
     setStatusInput('Okuyacağım');
@@ -165,6 +182,39 @@ export function KitaplikPage() {
     return counts;
   }, [books]);
 
+  const liveBookCounts = useMemo(() => {
+    const allFilterLabel = categoryFilters[0] || 'all';
+    const searchMatches = (book: BookItem) => {
+      const q = search.trim().toLocaleLowerCase('tr-TR');
+      if (!q) return true;
+      return [book.title, book.author, book.category, book.publisher].filter(Boolean).join(' ').toLocaleLowerCase('tr-TR').includes(q);
+    };
+    const statusMatches = (book: BookItem) => statusFilter === allFilterLabel || book.status === statusFilter;
+    const categoryMatches = (book: BookItem) => {
+      if (categoryFilter === allFilterLabel) return true;
+      return book.category
+        .split('/')
+        .map((token) => token.trim().toLocaleLowerCase('tr-TR'))
+        .includes(categoryFilter.toLocaleLowerCase('tr-TR'));
+    };
+    const nextStatusCounts: Record<string, number> = { [allFilterLabel]: 0 };
+    Object.keys(statusCounts).forEach((key) => { nextStatusCounts[key] = nextStatusCounts[key] || 0; });
+    const nextCategoryCounts: Record<string, number> = { [allFilterLabel]: 0 };
+
+    books.filter((book) => searchMatches(book) && categoryMatches(book)).forEach((book) => {
+      nextStatusCounts[allFilterLabel] += 1;
+      nextStatusCounts[book.status] = (nextStatusCounts[book.status] || 0) + 1;
+    });
+    books.filter((book) => searchMatches(book) && statusMatches(book)).forEach((book) => {
+      nextCategoryCounts[allFilterLabel] += 1;
+      book.category.split('/').map((token) => token.trim()).filter(Boolean).forEach((token) => {
+        nextCategoryCounts[token] = (nextCategoryCounts[token] || 0) + 1;
+      });
+    });
+
+    return { statusCounts: nextStatusCounts, categoryCounts: nextCategoryCounts };
+  }, [books, categoryFilter, categoryFilters, search, statusCounts, statusFilter]);
+
   const filtered = [...books]
     .filter((item) => (statusFilter === 'Tümü' ? true : item.status === statusFilter))
     .filter((item) => {
@@ -183,6 +233,7 @@ export function KitaplikPage() {
       if (sortBy === 'oldest') return a.createdAt - b.createdAt;
       if (sortBy === 'title') return a.title.localeCompare(b.title, 'tr');
       if (sortBy === 'author') return (a.author || '').localeCompare(b.author || '', 'tr');
+      if (sortBy === 'personalDesc') return Number(b.personalRating || 0) - Number(a.personalRating || 0) || (b.createdAt - a.createdAt);
       if (sortBy === 'favoriteFirst') return Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite)) || (b.createdAt - a.createdAt);
       if (sortBy === 'rereadFirst') return Number(Boolean(b.wouldRevisit)) - Number(Boolean(a.wouldRevisit)) || (b.createdAt - a.createdAt);
       return b.createdAt - a.createdAt;
@@ -204,6 +255,7 @@ export function KitaplikPage() {
       category,
       publisher,
       coverUrl,
+      note: noteInput,
       status: statusInput,
       personalRating: normalizePersonalRating(personalRatingInput),
       isFavorite: isFavoriteInput,
@@ -254,8 +306,11 @@ export function KitaplikPage() {
 
   const getInlineRatingValue = (book: BookItem) => listRatingDrafts[book.id] ?? (book.personalRating ? String(book.personalRating) : '');
 
-  const suggestCover = async () => {
-    const q = title.trim();
+  const averagePersonalRating = averageNumeric(books.map((book) => book.personalRating));
+  const topCategory = getTopToken(books.flatMap((book) => book.category.split('/').map((token) => token.trim()).filter(Boolean)));
+
+  const suggestCover = async (forcedQuery?: string) => {
+    const q = (forcedQuery || title).trim();
     if (q.length < 2) {
       setFormStatus('Öneri için en az 2 karakter yazın.');
       return;
@@ -332,12 +387,20 @@ export function KitaplikPage() {
     }
   };
 
+  const discoverBookSuggestion = async () => {
+    const query = search.trim() || (categoryFilter !== 'Tümü' ? categoryFilter : '') || 'book';
+    setShowForm(true);
+    setEntryFormMode('quick');
+    setTitle(query);
+    await suggestCover(query);
+  };
+
   const parseBulkBookLine = (line: string): Partial<BookItem> | null => {
     const trimmed = line.trim();
     if (!trimmed) return null;
     const parts = trimmed.split(/\s*[|\t;]\s*/).map((part) => part.trim());
     if (!parts[0]) return null;
-    return { title: parts[0], author: parts[1] || undefined, category: parts[2] || 'Genel', publisher: parts[3] || undefined, status: parts[4] === 'Okuyorum' || parts[4] === 'Okudum' ? parts[4] : 'Okuyacağım', coverUrl: parts[5] || undefined };
+    return { title: parts[0], author: parts[1] || undefined, category: parts[2] || 'Genel', publisher: parts[3] || undefined, status: parts[4] === 'Okuyorum' || parts[4] === 'Okudum' ? parts[4] : 'Okuyacağım', coverUrl: parts[5] || undefined, note: parts[6] || undefined };
   };
 
   const handleBulkImport = () => {
@@ -357,6 +420,7 @@ export function KitaplikPage() {
           publisher: item.publisher,
           status: item.status,
           coverUrl: item.coverUrl,
+          note: item.note,
           createdAt: Date.now() + index,
         })
       )
@@ -400,7 +464,7 @@ export function KitaplikPage() {
   };
 
   const handleExport = async () => {
-    const payload = filtered.map((book) => [book.title, book.author || '', book.category, book.publisher || '', book.status, book.coverUrl || ''].join(' | ')).join('\n');
+    const payload = filtered.map((book) => [book.title, book.author || '', book.category, book.publisher || '', book.status, book.coverUrl || '', book.note || ''].join(' | ')).join('\n');
     await copyText(payload);
     downloadTextFile(`kitaplik-export-${Date.now()}.txt`, payload);
   };
@@ -487,10 +551,16 @@ export function KitaplikPage() {
           <strong>{completedBooksCount}</strong>
           <small>Okudum durumuna alınmış kayıtlar</small>
         </div>
+        <div className="utility-summary-card">
+          <span>Ortalama</span>
+          <strong>{averagePersonalRating}</strong>
+          <small>Baskın kategori: {topCategory}</small>
+        </div>
       </div>
       <div className="card">
         <div className="media-toolbar">
           <button className="primary-btn toolbar-btn-primary" onClick={() => { if (showForm) { resetForm(); setShowForm(false); return; } setEntryFormMode('quick'); setShowForm(true); }}>{showForm ? 'Yeni Kayıt Bölümünü Kapat' : 'Yeni Kayıt'}</button>
+          <button className="secondary-btn toolbar-btn-secondary" onClick={() => void discoverBookSuggestion()}>Keşfet</button>
           <button className="secondary-btn toolbar-btn-secondary" onClick={handleExport} disabled={filtered.length === 0}>Dışa Aktar</button>
           <button className="secondary-btn toolbar-btn-secondary" onClick={handleBulkDeleteFiltered} disabled={filtered.length === 0}>Filtredekileri Sil</button>
           <button className="danger-btn toolbar-btn-danger" onClick={handleDeleteAll} disabled={books.length === 0}>Tümünü Sil</button>
@@ -519,6 +589,7 @@ export function KitaplikPage() {
                   <input className="text-input slim" value={category} onChange={(event) => setCategory(event.target.value)} placeholder="Kategori" />
                   <input className="text-input slim" value={publisher} onChange={(event) => setPublisher(event.target.value)} placeholder="Yayınevi" />
                   <input className="text-input slim" value={coverUrl} onChange={(event) => setCoverUrl(event.target.value)} placeholder="Kapak URL" />
+                  <textarea className="editor mini-editor" value={noteInput} onChange={(event) => setNoteInput(event.target.value)} placeholder="Not: kim önerdi, neden eklendi, nerede kaldım..." />
                   <select className="text-input slim" value={statusInput} onChange={(event) => setStatusInput(event.target.value as BookItem['status'])}><option value="Okuyacağım">Okuyacağım</option><option value="Okuyorum">Okuyorum</option><option value="Okudum">Okudum</option></select>
                   <select className="text-input slim" value={coverLanguageFilter} onChange={(event) => setCoverLanguageFilter(event.target.value as 'all' | 'tur' | 'eng')}><option value="all">Kapak dili: Tümü</option><option value="tur">Kapak dili: TR</option><option value="eng">Kapak dili: EN</option></select>
                   <button type="button" className={isFavoriteInput ? 'filter-chip active' : 'filter-chip'} onClick={() => setIsFavoriteInput((current) => !current)}>Favori</button>
@@ -540,7 +611,7 @@ export function KitaplikPage() {
             {entryFormMode !== 'bulk' && coverSuggestions.length > 0 ? (
                   <div className="suggestion-grid">
                     {coverSuggestions.map((item) => (
-                      <button key={item.id} className="suggestion-card" onClick={() => { setSuggestionApplied(true); setEntryFormMode('detail'); setCoverUrl(item.url); setTitle((prev) => prev || item.title); setAuthor((prev) => prev || item.author || ''); setPublisher((prev) => prev || item.publisher || ''); setCategory((prev) => prev || item.category || 'Genel'); }}>
+                      <button key={item.id} className="suggestion-card" onClick={() => { setSuggestionApplied(true); setEntryFormMode('detail'); setCoverUrl(item.url); setTitle((prev) => prev || item.title); setAuthor((prev) => prev || item.author || ''); setPublisher((prev) => prev || item.publisher || ''); setCategory((prev) => (prev && prev !== 'Genel') ? prev : item.category || 'Genel'); }}>
                         <img src={item.url} alt={item.title} className="mini-cover" />
                         <div>{item.title}</div>
                         <small className="muted">{item.subtitle || item.author || '-'}</small>
@@ -551,7 +622,7 @@ export function KitaplikPage() {
             {entryFormMode === 'bulk' ? (
               <>
                 <div className="panel-title">PC’den Toplu Ekle</div>
-                <textarea className="editor short-editor" value={bulkInput} onChange={(event) => setBulkInput(event.target.value)} placeholder="Kitap | Yazar | Kategori | Yayınevi | Durum | KapakURL" />
+                <textarea className="editor short-editor" value={bulkInput} onChange={(event) => setBulkInput(event.target.value)} placeholder="Kitap | Yazar | Kategori | Yayınevi | Durum | KapakURL | Not" />
                 <div className="row wrap">
                   <button className="primary-btn" onClick={handleBulkImport}>Toplu Ekle</button>
                   {bulkStatus ? <span className="muted">{bulkStatus}</span> : null}
@@ -566,22 +637,22 @@ export function KitaplikPage() {
         <input className="text-input" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Ara..." />
         <div className="chips-row filter-chip-row">
           {(['Tümü', 'Okuyacağım', 'Okuyorum', 'Okudum'] as const).map((filter) => (
-            <button key={filter} className={statusFilter === filter ? 'filter-chip active' : 'filter-chip'} onClick={() => setStatusFilter(filter)}>{filter} ({statusCounts[filter] || 0})</button>
+            <button key={filter} className={statusFilter === filter ? 'filter-chip active' : 'filter-chip'} onClick={() => setStatusFilter(filter)}>{filter} ({liveBookCounts.statusCounts[filter] || 0})</button>
           ))}
         </div>
         <div className="chips-row filter-chip-row">
           {categoryFilters.map((filter) => (
-            <button key={filter} className={categoryFilter === filter ? 'filter-chip active' : 'filter-chip'} onClick={() => setCategoryFilter(filter)}>{filter} ({categoryCounts[filter] || 0})</button>
+            <button key={filter} className={categoryFilter === filter ? 'filter-chip active' : 'filter-chip'} onClick={() => setCategoryFilter(filter)}>{filter} ({liveBookCounts.categoryCounts[filter] || 0})</button>
           ))}
         </div>
         <div className="row wrap filter-sort-row">
-          <select className="text-input slim" value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}><option value="newest">Yeni → Eski</option><option value="oldest">Eski → Yeni</option><option value="title">Ada Göre</option><option value="author">Yazara Göre</option><option value="favoriteFirst">Favori Önce</option><option value="rereadFirst">Tekrar Okurum Önce</option></select>
+          <select className="text-input slim" value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}><option value="newest">Yeni → Eski</option><option value="oldest">Eski → Yeni</option><option value="title">Ada Göre</option><option value="author">Yazara Göre</option><option value="personalDesc">Benim Puanım Yüksek</option><option value="favoriteFirst">Favori Önce</option><option value="rereadFirst">Tekrar Okurum Önce</option></select>
         </div>
-        <div className="list-wrap">
+        <div className="list-wrap media-list">
           {filtered.map((book) => (
             <div key={book.id} className="list-item vertical book-card-item">
               <div className="row media-card-main">
-                {book.coverUrl ? <img src={book.coverUrl} alt={book.title} className="cover-img" /> : <div className="cover-img fallback-cover">📚</div>}
+                {book.coverUrl ? <img src={book.coverUrl} alt={book.title} className="cover-img" /> : <div className="cover-img fallback-cover typed-fallback"><ToolIcon name="books" className="tool-icon" /><span>Kitap</span></div>}
                 <div className="meta-stack">
                   <strong>{book.title}</strong>
                   <div className="muted">{book.author || '-'} • {book.category}</div>
@@ -616,15 +687,28 @@ export function KitaplikPage() {
                   </div>
                   <div className="muted">Eklenme: {formatTimestamp(book.createdAt)}</div>
                   <div className="muted">Başlama: {formatTimestamp(book.startedAt)} • Bitiş: {formatTimestamp(book.finishedAt)}</div>
+                  {book.note ? <div className="media-note-preview">{book.note}</div> : null}
                 </div>
               </div>
               <div className="row wrap media-card-actions">
-                <button className="secondary-btn action-btn-meta" onClick={() => { setSuggestionApplied(false); setEditingId(book.id); setEntryFormMode('detail'); setShowForm(true); setTitle(book.title); setAuthor(book.author || ''); setCategory(book.category); setPublisher(book.publisher || ''); setCoverUrl(book.coverUrl || ''); setStatusInput(book.status); setPersonalRatingInput(book.personalRating ? String(book.personalRating) : ''); setIsFavoriteInput(Boolean(book.isFavorite)); setWouldRevisitInput(Boolean(book.wouldRevisit)); setManualStartedAtInput(timestampToInputValue(book.startedAt)); setManualFinishedAtInput(timestampToInputValue(book.finishedAt)); }}>Düzenle</button>
+                <button className="secondary-btn action-btn-meta" onClick={() => setExpandedId((current) => current === book.id ? null : book.id)}>{expandedId === book.id ? 'Detayı Kapat' : 'Detay'}</button>
+                <button className="secondary-btn action-btn-meta" onClick={() => { setSuggestionApplied(false); setEditingId(book.id); setEntryFormMode('detail'); setShowForm(true); setTitle(book.title); setAuthor(book.author || ''); setCategory(book.category); setPublisher(book.publisher || ''); setCoverUrl(book.coverUrl || ''); setNoteInput(book.note || ''); setStatusInput(book.status); setPersonalRatingInput(book.personalRating ? String(book.personalRating) : ''); setIsFavoriteInput(Boolean(book.isFavorite)); setWouldRevisitInput(Boolean(book.wouldRevisit)); setManualStartedAtInput(timestampToInputValue(book.startedAt)); setManualFinishedAtInput(timestampToInputValue(book.finishedAt)); }}>Düzenle</button>
                 <button className={`secondary-btn action-btn-main status-cycle-btn ${book.status === 'Okuyacağım' ? 'is-waiting' : book.status === 'Okuyorum' ? 'is-active' : 'is-done'}`} onClick={() => cycleBookStatus(book.id)}>{book.status}</button>
                 <button className={`${book.startedAt ? 'chip-action watching' : 'chip-action waiting'} action-btn-state`} onClick={() => openBookDateModal('start', book.id)}>{book.startedAt ? 'Başlamayı Sil' : 'Başlama'}</button>
                 <button className={`${book.finishedAt ? 'chip-action watched' : 'chip-action waiting'} action-btn-state`} onClick={() => openBookDateModal('finish', book.id)}>{book.finishedAt ? 'Bitişi Sil' : 'Bitiş'}</button>
                 <button className="danger-btn action-btn-danger" onClick={() => { if (!window.confirm('Bu kitabı silmek istediğinize emin misiniz?')) return; deleteBook(book); }}>Sil</button>
               </div>
+              {expandedId === book.id ? (
+                <div className="media-detail-panel">
+                  <textarea className="editor mini-editor" value={book.note || ''} onChange={(event) => updateBookPreferences(book.id, { note: event.target.value })} placeholder="Bu kitapla ilgili not..." />
+                  <div className="media-detail-grid">
+                    <span>Eklenme: {formatTimestamp(book.createdAt)}</span>
+                    <span>Yazar: {book.author || '-'}</span>
+                    <span>Kategori: {book.category || '-'}</span>
+                    <span>Yayınevi: {book.publisher || '-'}</span>
+                  </div>
+                </div>
+              ) : null}
             </div>
           ))}
           {filtered.length === 0 ? <div className="empty-state compact">Seçili filtrelerde kitap bulunamadı.</div> : null}

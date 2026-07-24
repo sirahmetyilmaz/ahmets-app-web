@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../auth';
 import { collapseBuiltInSpecialDaysForList, resolveBuiltInSpecialDaysForYears } from '../builtInSpecialDays';
 import { auth, firebaseEnabled } from '../firebase';
 import type { SyncStorageKey } from '../syncKeys';
@@ -26,8 +25,21 @@ import type {
 } from '../app/shared';
 import { appendArchiveItems, createArchiveItem } from '../archive';
 
+const averageNumeric = (values: Array<string | number | undefined>) => {
+  const numbers = values.map((value) => Number(value)).filter((value) => Number.isFinite(value) && value > 0);
+  if (numbers.length === 0) return '-';
+  return (numbers.reduce((sum, value) => sum + value, 0) / numbers.length).toFixed(1);
+};
+
+const getTopToken = (tokens: string[]) => {
+  const counts = new Map<string, number>();
+  tokens.forEach((token) => counts.set(token, (counts.get(token) || 0) + 1));
+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '-';
+};
+
 export function SinemaPage() {
   type EntryFormMode = 'quick' | 'detail' | 'bulk';
+  type CinemaSuggestion = { id: string; title: string; year?: string; poster?: string; type: 'Film' | 'Dizi'; imdbRating?: string; imdbScore?: number; yearSort?: number };
   const cinemaDraft = useMemo(
     () =>
       loadJson<Partial<{
@@ -38,6 +50,7 @@ export function SinemaPage() {
         genre: string;
         imdbRating: string;
         coverUrl: string;
+        noteInput: string;
         statusInput: CinemaItem['status'];
         personalRatingInput: string;
         isFavoriteInput: boolean;
@@ -52,7 +65,14 @@ export function SinemaPage() {
   const [statusFilter, setStatusFilter] = useState<'Tümü' | CinemaItem['status']>('Tümü');
   const [categoryFilter, setCategoryFilter] = useState<'Tümü' | CinemaItem['category']>('Tümü');
   const [genreFilter, setGenreFilter] = useState('Tümü');
-  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'title' | 'imdbDesc' | 'imdbAsc' | 'yearDesc' | 'yearAsc' | 'favoriteFirst' | 'rewatchFirst'>('newest');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [suggestionSort, setSuggestionSort] = useState<'relevance' | 'imdbDesc' | 'imdbAsc' | 'yearDesc' | 'yearAsc' | 'title'>('relevance');
+  const [suggestionTypeFilter, setSuggestionTypeFilter] = useState<'Tümü' | CinemaItem['category']>('Tümü');
+  const [suggestionMinImdb, setSuggestionMinImdb] = useState('');
+  const [suggestionYearFrom, setSuggestionYearFrom] = useState('');
+  const [suggestionYearTo, setSuggestionYearTo] = useState('');
+  const [suggestionPosterOnly, setSuggestionPosterOnly] = useState(false);
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'title' | 'imdbDesc' | 'imdbAsc' | 'yearDesc' | 'yearAsc' | 'personalDesc' | 'favoriteFirst' | 'rewatchFirst'>('newest');
   const [showForm, setShowForm] = useState(() => Boolean(cinemaDraft.showForm || cinemaDraft.title || cinemaDraft.bulkInput));
   const [entryFormMode, setEntryFormMode] = useState<EntryFormMode>('quick');
   const [title, setTitle] = useState(() => cinemaDraft.title || '');
@@ -62,6 +82,7 @@ export function SinemaPage() {
   const [genre, setGenre] = useState(() => cinemaDraft.genre || '');
   const [imdbRating, setImdbRating] = useState(() => cinemaDraft.imdbRating || '');
   const [coverUrl, setCoverUrl] = useState(() => cinemaDraft.coverUrl || '');
+  const [noteInput, setNoteInput] = useState(() => cinemaDraft.noteInput || '');
   const [statusInput, setStatusInput] = useState<CinemaItem['status']>(() => cinemaDraft.statusInput || 'İzleyeceğim');
   const [personalRatingInput, setPersonalRatingInput] = useState(() => cinemaDraft.personalRatingInput || '');
   const [isFavoriteInput, setIsFavoriteInput] = useState(() => Boolean(cinemaDraft.isFavoriteInput));
@@ -70,20 +91,19 @@ export function SinemaPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [bulkInput, setBulkInput] = useState(() => cinemaDraft.bulkInput || '');
   const [bulkStatus, setBulkStatus] = useState('');
-  const [suggestions, setSuggestions] = useState<Array<{ id: string; title: string; year?: string; poster?: string; type: 'Film' | 'Dizi' }>>([]);
+  const [suggestions, setSuggestions] = useState<CinemaSuggestion[]>([]);
   const [suggestionApplied, setSuggestionApplied] = useState(false);
   const [formStatus, setFormStatus] = useState('');
   const [dateModalOpen, setDateModalOpen] = useState(false);
   const [dateModalMode, setDateModalMode] = useState<'start' | 'finish' | null>(null);
   const [dateModalItemId, setDateModalItemId] = useState<string | null>(null);
   const [dateModalValue, setDateModalValue] = useState('');
-
   useEffect(() => {
     saveJson(SINEMA_LIST_KEY, items);
   }, [items]);
   useEffect(() => {
-    saveJson(SINEMA_DRAFT_KEY, { title, category, year, duration, genre, imdbRating, coverUrl, statusInput, personalRatingInput, isFavoriteInput, wouldRevisitInput, bulkInput, showForm });
-  }, [bulkInput, category, coverUrl, duration, genre, imdbRating, isFavoriteInput, personalRatingInput, showForm, statusInput, title, wouldRevisitInput, year]);
+    saveJson(SINEMA_DRAFT_KEY, { title, category, year, duration, genre, imdbRating, coverUrl, noteInput, statusInput, personalRatingInput, isFavoriteInput, wouldRevisitInput, bulkInput, showForm });
+  }, [bulkInput, category, coverUrl, duration, genre, imdbRating, isFavoriteInput, noteInput, personalRatingInput, showForm, statusInput, title, wouldRevisitInput, year]);
 
   const genreFilters = useMemo(() => {
     const tokens = new Set<string>(['Tümü']);
@@ -108,6 +128,39 @@ export function SinemaPage() {
     return { statusCounts: nextStatusCounts, categoryCounts: nextCategoryCounts, genreCounts: nextGenreCounts };
   }, [items]);
 
+  const liveCinemaCounts = useMemo(() => {
+    const allFilterLabel = genreFilters[0] || 'all';
+    const searchMatches = (item: CinemaItem) => {
+      const q = search.trim().toLocaleLowerCase('tr-TR');
+      if (!q) return true;
+      return [item.title, item.year, item.genre, item.duration, item.imdbRating].filter(Boolean).join(' ').toLocaleLowerCase('tr-TR').includes(q);
+    };
+    const statusMatches = (item: CinemaItem) => statusFilter === allFilterLabel || item.status === statusFilter;
+    const categoryMatches = (item: CinemaItem) => categoryFilter === allFilterLabel || item.category === categoryFilter;
+    const genreMatches = (item: CinemaItem) => genreFilter === allFilterLabel || (item.genre || '').toLocaleLowerCase('tr-TR').includes(genreFilter.toLocaleLowerCase('tr-TR'));
+    const nextStatusCounts: Record<string, number> = { [allFilterLabel]: 0 };
+    Object.keys(statusCounts).forEach((key) => { nextStatusCounts[key] = nextStatusCounts[key] || 0; });
+    const nextCategoryCounts: Record<string, number> = { [allFilterLabel]: 0, Film: 0, Dizi: 0 };
+    const nextGenreCounts: Record<string, number> = { [allFilterLabel]: 0 };
+
+    items.filter((item) => searchMatches(item) && categoryMatches(item) && genreMatches(item)).forEach((item) => {
+      nextStatusCounts[allFilterLabel] += 1;
+      nextStatusCounts[item.status] = (nextStatusCounts[item.status] || 0) + 1;
+    });
+    items.filter((item) => searchMatches(item) && statusMatches(item) && genreMatches(item)).forEach((item) => {
+      nextCategoryCounts[allFilterLabel] += 1;
+      nextCategoryCounts[item.category] = (nextCategoryCounts[item.category] || 0) + 1;
+    });
+    items.filter((item) => searchMatches(item) && statusMatches(item) && categoryMatches(item)).forEach((item) => {
+      nextGenreCounts[allFilterLabel] += 1;
+      (item.genre || '').split(',').map((token) => token.trim()).filter(Boolean).forEach((token) => {
+        nextGenreCounts[token] = (nextGenreCounts[token] || 0) + 1;
+      });
+    });
+
+    return { statusCounts: nextStatusCounts, categoryCounts: nextCategoryCounts, genreCounts: nextGenreCounts };
+  }, [categoryFilter, genreFilter, genreFilters, items, search, statusCounts, statusFilter]);
+
   const filtered = [...items]
     .filter((item) => (statusFilter === 'Tümü' ? true : item.status === statusFilter))
     .filter((item) => (categoryFilter === 'Tümü' ? true : item.category === categoryFilter))
@@ -124,6 +177,7 @@ export function SinemaPage() {
       if (sortBy === 'imdbAsc') return Number(a.imdbRating || 0) - Number(b.imdbRating || 0);
       if (sortBy === 'yearDesc') return Number((b.year || '').match(/\d{4}/)?.[0] || 0) - Number((a.year || '').match(/\d{4}/)?.[0] || 0);
       if (sortBy === 'yearAsc') return Number((a.year || '').match(/\d{4}/)?.[0] || 0) - Number((b.year || '').match(/\d{4}/)?.[0] || 0);
+      if (sortBy === 'personalDesc') return Number(b.personalRating || 0) - Number(a.personalRating || 0) || (b.createdAt - a.createdAt);
       if (sortBy === 'favoriteFirst') return Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite)) || (b.createdAt - a.createdAt);
       if (sortBy === 'rewatchFirst') return Number(Boolean(b.wouldRevisit)) - Number(Boolean(a.wouldRevisit)) || (b.createdAt - a.createdAt);
       return b.createdAt - a.createdAt;
@@ -137,6 +191,7 @@ export function SinemaPage() {
     setGenre('');
     setImdbRating('');
     setCoverUrl('');
+    setNoteInput('');
     setStatusInput('İzleyeceğim');
     setPersonalRatingInput('');
     setIsFavoriteInput(false);
@@ -178,6 +233,7 @@ export function SinemaPage() {
       genre,
       imdbRating,
       coverUrl,
+      note: noteInput,
       status: statusInput,
       personalRating: normalizePersonalRating(personalRatingInput),
       isFavorite: isFavoriteInput,
@@ -228,8 +284,37 @@ export function SinemaPage() {
 
   const getInlineRatingValue = (item: CinemaItem) => listRatingDrafts[item.id] ?? (item.personalRating ? String(item.personalRating) : '');
 
-  const loadSuggestions = async () => {
-    const q = title.trim();
+  const averageImdb = averageNumeric(items.map((item) => item.imdbRating));
+  const averagePersonalRating = averageNumeric(items.map((item) => item.personalRating));
+  const topGenre = getTopToken(items.flatMap((item) => (item.genre || '').split(',').map((token) => token.trim()).filter(Boolean)));
+  const sortCinemaSuggestions = (rows: CinemaSuggestion[], mode = suggestionSort) => {
+    const next = [...rows];
+    if (mode === 'imdbDesc') return next.sort((a, b) => Number(b.imdbScore || 0) - Number(a.imdbScore || 0) || Number(b.yearSort || 0) - Number(a.yearSort || 0));
+    if (mode === 'imdbAsc') return next.sort((a, b) => Number(a.imdbScore || 0) - Number(b.imdbScore || 0) || Number(b.yearSort || 0) - Number(a.yearSort || 0));
+    if (mode === 'yearDesc') return next.sort((a, b) => Number(b.yearSort || 0) - Number(a.yearSort || 0) || Number(b.imdbScore || 0) - Number(a.imdbScore || 0));
+    if (mode === 'yearAsc') return next.sort((a, b) => Number(a.yearSort || 0) - Number(b.yearSort || 0) || Number(b.imdbScore || 0) - Number(a.imdbScore || 0));
+    if (mode === 'title') return next.sort((a, b) => a.title.localeCompare(b.title, 'tr'));
+    return next;
+  };
+
+  const displayedSuggestions = useMemo(() => {
+    const minImdb = Number(suggestionMinImdb);
+    const fromYear = Number(suggestionYearFrom);
+    const toYear = Number(suggestionYearTo);
+    return sortCinemaSuggestions(
+      suggestions.filter((item) => {
+        if (suggestionTypeFilter !== 'Tümü' && item.type !== suggestionTypeFilter) return false;
+        if (suggestionPosterOnly && !item.poster) return false;
+        if (Number.isFinite(minImdb) && minImdb > 0 && Number(item.imdbScore || 0) < minImdb) return false;
+        if (Number.isFinite(fromYear) && fromYear > 0 && Number(item.yearSort || 0) < fromYear) return false;
+        if (Number.isFinite(toYear) && toYear > 0 && Number(item.yearSort || 0) > toYear) return false;
+        return true;
+      })
+    );
+  }, [suggestionMinImdb, suggestionPosterOnly, suggestionSort, suggestionTypeFilter, suggestionYearFrom, suggestionYearTo, suggestions]);
+
+  const loadSuggestions = async (forcedQuery?: string, forcedCategory?: 'Tümü' | CinemaItem['category']) => {
+    const q = (forcedQuery || title).trim();
     if (q.length < 2) {
       setFormStatus('Öneri için en az 2 karakter yazın.');
       return;
@@ -243,22 +328,41 @@ export function SinemaPage() {
       const response = await fetchWithWorkerAuth(`${OMDB_API_URL}?${new URLSearchParams({ s: q }).toString()}`);
       const payload = await response.json();
       const rows = Array.isArray(payload?.Search) ? payload.Search : [];
-      const mapped: Array<{ id: string; title: string; year?: string; poster?: string; type: 'Film' | 'Dizi' }> = rows.slice(0, 12).map((row: { imdbID: string; Title: string; Year?: string; Poster?: string; Type?: string }) => ({
+      const mapped: CinemaSuggestion[] = rows.slice(0, 12).map((row: { imdbID: string; Title: string; Year?: string; Poster?: string; Type?: string }) => ({
         id: row.imdbID,
         title: row.Title,
         year: row.Year,
         poster: normalizeUrl(row.Poster === 'N/A' ? undefined : row.Poster),
         type: row.Type === 'series' ? 'Dizi' : 'Film',
+        yearSort: Number(String(row.Year || '').match(/\d{4}/)?.[0] || 0),
+      })).filter((item: CinemaSuggestion) => !forcedCategory || forcedCategory === 'Tümü' || item.type === forcedCategory);
+      const enriched = await Promise.all(mapped.map(async (item) => {
+        try {
+          const detailResponse = await fetchWithWorkerAuth(`${OMDB_API_URL}?${new URLSearchParams({ i: item.id }).toString()}`);
+          const detail = await detailResponse.json();
+          const imdbRatingValue = typeof detail?.imdbRating === 'string' && detail.imdbRating !== 'N/A' ? detail.imdbRating : undefined;
+          const detailYear = typeof detail?.Year === 'string' ? detail.Year : item.year;
+          return {
+            ...item,
+            year: detailYear || item.year,
+            poster: item.poster || normalizeUrl(detail?.Poster === 'N/A' ? undefined : detail?.Poster),
+            imdbRating: imdbRatingValue,
+            imdbScore: Number(imdbRatingValue || 0),
+            yearSort: Number(String(detailYear || item.year || '').match(/\d{4}/)?.[0] || item.yearSort || 0),
+          };
+        } catch {
+          return item;
+        }
       }));
-      const dedupedSuggestions: Array<{ id: string; title: string; year?: string; poster?: string; type: 'Film' | 'Dizi' }> = [];
+      const dedupedSuggestions: CinemaSuggestion[] = [];
       const seenSuggestionIds = new Set<string>();
-      mapped.forEach((item: { id: string; title: string; year?: string; poster?: string; type: 'Film' | 'Dizi' }) => {
+      enriched.forEach((item: CinemaSuggestion) => {
         if (seenSuggestionIds.has(item.id)) return;
         seenSuggestionIds.add(item.id);
         dedupedSuggestions.push(item);
       });
-      setSuggestions(dedupedSuggestions);
-      setFormStatus(mapped.length === 0 ? 'Sonuç bulunamadı.' : `${mapped.length} öneri listelendi.`);
+      setSuggestions(sortCinemaSuggestions(dedupedSuggestions));
+      setFormStatus(mapped.length === 0 ? 'Sonuç bulunamadı.' : `${dedupedSuggestions.length} öneri listelendi.`);
     } catch {
       setFormStatus('Öneriler alınamadı. API veya bağlantıyı kontrol edin.');
     }
@@ -308,6 +412,7 @@ export function SinemaPage() {
         imdbRating: parts[5],
         status: normalizedStatus,
         coverUrl: parts[7],
+        note: parts[8],
         createdAt: Date.now(),
       };
     })(),
@@ -360,11 +465,10 @@ export function SinemaPage() {
   };
 
   const handleExport = async () => {
-    const payload = filtered.map((item) => [item.title, item.category, item.year || '', item.duration || '', item.genre || '', item.imdbRating || '', item.status, item.coverUrl || ''].join(' | ')).join('\n');
+    const payload = filtered.map((item) => [item.title, item.category, item.year || '', item.duration || '', item.genre || '', item.imdbRating || '', item.status, item.coverUrl || '', item.note || ''].join(' | ')).join('\n');
     await copyText(payload);
     downloadTextFile(`sinema-export-${Date.now()}.txt`, payload);
   };
-
   const handleMarkStarted = (id: string) => {
     const item = items.find((entry) => entry.id === id);
     if (item?.startedAt) {
@@ -421,6 +525,26 @@ export function SinemaPage() {
   const watchingCount = items.filter((item) => item.status === 'İzliyorum').length;
   const watchedCount = items.filter((item) => item.status === 'İzledim').length;
 
+  const cycleCinemaStatus = (id: string) => {
+    setItems((prev) => prev.map((item) => {
+      if (item.id !== id) return item;
+      return normalizeCinemaItem({ ...item, status: nextCinemaStatus(item.status) }) || item;
+    }));
+  };
+
+  const discoverCinemaSuggestion = async () => {
+    const query =
+      search.trim() ||
+      (genreFilter !== 'Tümü' ? genreFilter : '') ||
+      (categoryFilter === 'Dizi' ? 'series' : categoryFilter === 'Film' ? 'movie' : '') ||
+      'movie';
+    setShowForm(true);
+    setEntryFormMode('quick');
+    setTitle(query);
+    setSuggestionTypeFilter(categoryFilter);
+    await loadSuggestions(query, categoryFilter);
+  };
+
   const deleteCinemaItem = (item: CinemaItem) => {
     appendArchiveItems(createArchiveItem({
       source: 'cinema',
@@ -451,6 +575,11 @@ export function SinemaPage() {
           <strong>{watchedCount}</strong>
           <small>İzledim durumuna alınmış kayıtlar</small>
         </div>
+        <div className="utility-summary-card">
+          <span>Ortalama</span>
+          <strong>{averagePersonalRating}</strong>
+          <small>IMDb {averageImdb} • Baskın tür: {topGenre}</small>
+        </div>
       </div>
       <div className="card">
         <div className="media-toolbar">
@@ -465,6 +594,7 @@ export function SinemaPage() {
           }}>
             {showForm ? 'Yeni Kayıt Bölümünü Kapat' : 'Yeni Kayıt'}
           </button>
+          <button className="secondary-btn toolbar-btn-secondary" onClick={() => void discoverCinemaSuggestion()}>Keşfet</button>
           <button className="secondary-btn toolbar-btn-secondary" onClick={handleExport} disabled={filtered.length === 0}>Dışa Aktar</button>
           <button className="secondary-btn toolbar-btn-secondary" onClick={handleBulkDeleteFiltered} disabled={filtered.length === 0}>Filtredekileri Sil</button>
           <button className="danger-btn toolbar-btn-danger" onClick={handleBulkDeleteAll} disabled={items.length === 0}>Tümünü Sil</button>
@@ -499,6 +629,7 @@ export function SinemaPage() {
                   <input className="text-input slim" value={genre} onChange={(event) => setGenre(event.target.value)} placeholder="Tür" />
                   <input className="text-input slim" value={imdbRating} onChange={(event) => setImdbRating(event.target.value)} placeholder="IMDb" />
                   <input className="text-input slim" value={coverUrl} onChange={(event) => setCoverUrl(event.target.value)} placeholder="Kapak URL" />
+                  <textarea className="editor mini-editor" value={noteInput} onChange={(event) => setNoteInput(event.target.value)} placeholder="Not: kim önerdi, neden eklendi, aklında kalan..." />
                   <button type="button" className={isFavoriteInput ? 'filter-chip active' : 'filter-chip'} onClick={() => setIsFavoriteInput((current) => !current)}>Favori</button>
                   {statusInput !== 'İzleyeceğim' ? <button type="button" className={wouldRevisitInput ? 'filter-chip active' : 'filter-chip'} onClick={() => setWouldRevisitInput((current) => !current)}>Tekrar İzlerim</button> : null}
                   {statusInput !== 'İzleyeceğim' ? <input className="text-input slim" value={personalRatingInput} onChange={(event) => setPersonalRatingInput(event.target.value)} placeholder="Puan (8.1)" inputMode="decimal" /> : null}
@@ -514,20 +645,53 @@ export function SinemaPage() {
               </div>
             ) : null}
             {entryFormMode !== 'bulk' && suggestions.length > 0 ? (
+              <>
+                <div className="suggestion-control-panel">
+                  <div className="suggestion-control-grid">
+                    <select className="text-input slim" value={suggestionSort} onChange={(event) => setSuggestionSort(event.target.value as typeof suggestionSort)}>
+                      <option value="relevance">Öneri sırası</option>
+                      <option value="imdbDesc">IMDb yüksek → düşük</option>
+                      <option value="imdbAsc">IMDb düşük → yüksek</option>
+                      <option value="yearDesc">Yeni çıkan → eski</option>
+                      <option value="yearAsc">Eski → yeni</option>
+                      <option value="title">Ada göre</option>
+                    </select>
+                    <select className="text-input slim" value={suggestionTypeFilter} onChange={(event) => setSuggestionTypeFilter(event.target.value as typeof suggestionTypeFilter)}>
+                      <option value="Tümü">Tür: Tümü</option>
+                      <option value="Film">Sadece Film</option>
+                      <option value="Dizi">Sadece Dizi</option>
+                    </select>
+                    <input className="text-input slim" value={suggestionMinImdb} onChange={(event) => setSuggestionMinImdb(event.target.value)} placeholder="Min IMDb" inputMode="decimal" />
+                    <input className="text-input slim" value={suggestionYearFrom} onChange={(event) => setSuggestionYearFrom(event.target.value)} placeholder="Yıl min" inputMode="numeric" />
+                    <input className="text-input slim" value={suggestionYearTo} onChange={(event) => setSuggestionYearTo(event.target.value)} placeholder="Yıl max" inputMode="numeric" />
+                    <button type="button" className={suggestionPosterOnly ? 'filter-chip active' : 'filter-chip'} onClick={() => setSuggestionPosterOnly((current) => !current)}>Kapaklı</button>
+                  </div>
+                  <div className="chips-row filter-chip-row suggestion-preset-row">
+                    <button type="button" className="filter-chip" onClick={() => { setSuggestionSort('imdbDesc'); setSuggestionMinImdb('7'); }}>IMDb 7+</button>
+                    <button type="button" className="filter-chip" onClick={() => { setSuggestionSort('imdbDesc'); setSuggestionMinImdb('8'); }}>IMDb 8+</button>
+                    <button type="button" className="filter-chip" onClick={() => { setSuggestionSort('yearDesc'); setSuggestionYearFrom('2020'); setSuggestionYearTo(''); }}>2020+</button>
+                    <button type="button" className="filter-chip" onClick={() => { setSuggestionTypeFilter('Film'); setSuggestionSort('yearDesc'); }}>Yeni filmler</button>
+                    <button type="button" className="filter-chip" onClick={() => { setSuggestionTypeFilter('Dizi'); setSuggestionSort('imdbDesc'); }}>Puanlı diziler</button>
+                    <button type="button" className="filter-chip" onClick={() => { setSuggestionSort('relevance'); setSuggestionTypeFilter('Tümü'); setSuggestionMinImdb(''); setSuggestionYearFrom(''); setSuggestionYearTo(''); setSuggestionPosterOnly(false); }}>Sıfırla</button>
+                  </div>
+                  <div className="muted">Gösterilen öneri: {displayedSuggestions.length} / {suggestions.length}</div>
+                </div>
                   <div className="suggestion-grid">
-                    {suggestions.map((suggestion) => (
+                    {displayedSuggestions.map((suggestion) => (
                       <button key={suggestion.id} className="suggestion-card" onClick={() => void applySuggestion(suggestion.id)}>
                         {suggestion.poster ? <img src={suggestion.poster} alt={suggestion.title} className="mini-cover" /> : <div className="mini-cover fallback-cover">?</div>}
                         <div>{suggestion.title}</div>
-                        <small className="muted">{suggestion.year || suggestion.type}</small>
+                        <small className="muted">{[suggestion.year || suggestion.type, suggestion.imdbRating ? `IMDb ${suggestion.imdbRating}` : ''].filter(Boolean).join(' • ')}</small>
                       </button>
                     ))}
+                    {displayedSuggestions.length === 0 ? <div className="empty-state compact">Bu filtrelerle öneri kalmadı.</div> : null}
                   </div>
-                ) : null}
+              </>
+            ) : null}
             {entryFormMode === 'bulk' ? (
               <>
                 <div className="panel-title">PC’den Toplu Ekle</div>
-                <textarea className="editor short-editor" value={bulkInput} onChange={(event) => setBulkInput(event.target.value)} placeholder="Ad | Film/Dizi | Yıl | Süre | Tür | IMDb | Durum | KapakURL" />
+                <textarea className="editor short-editor" value={bulkInput} onChange={(event) => setBulkInput(event.target.value)} placeholder="Ad | Film/Dizi | Yıl | Süre | Tür | IMDb | Durum | KapakURL | Not" />
                 <div className="row wrap">
                   <button className="primary-btn" onClick={handleBulkImport}>Toplu Ekle</button>
                   {bulkStatus ? <span className="muted">{bulkStatus}</span> : null}
@@ -542,27 +706,27 @@ export function SinemaPage() {
         <input className="text-input" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Ara..." />
         <div className="chips-row filter-chip-row">
           {(['Tümü', 'İzleyeceğim', 'İzliyorum', 'İzledim'] as const).map((filter) => (
-            <button key={filter} className={statusFilter === filter ? 'filter-chip active' : 'filter-chip'} onClick={() => setStatusFilter(filter)}>{filter} ({statusCounts[filter] || 0})</button>
+            <button key={filter} className={statusFilter === filter ? 'filter-chip active' : 'filter-chip'} onClick={() => setStatusFilter(filter)}>{filter} ({liveCinemaCounts.statusCounts[filter] || 0})</button>
           ))}
         </div>
         <div className="chips-row filter-chip-row">
           {(['Tümü', 'Film', 'Dizi'] as const).map((filter) => (
-            <button key={filter} className={categoryFilter === filter ? 'filter-chip active' : 'filter-chip'} onClick={() => setCategoryFilter(filter)}>{filter} ({categoryCounts[filter] || 0})</button>
+            <button key={filter} className={categoryFilter === filter ? 'filter-chip active' : 'filter-chip'} onClick={() => setCategoryFilter(filter)}>{filter} ({liveCinemaCounts.categoryCounts[filter] || 0})</button>
           ))}
         </div>
         <div className="chips-row filter-chip-row">
           {genreFilters.map((filter) => (
-            <button key={filter} className={genreFilter === filter ? 'filter-chip active' : 'filter-chip'} onClick={() => setGenreFilter(filter)}>{filter} ({genreCounts[filter] || 0})</button>
+            <button key={filter} className={genreFilter === filter ? 'filter-chip active' : 'filter-chip'} onClick={() => setGenreFilter(filter)}>{filter} ({liveCinemaCounts.genreCounts[filter] || 0})</button>
           ))}
         </div>
         <div className="row wrap filter-sort-row">
-          <select className="text-input slim" value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}><option value="newest">Eklenme: Yeni → Eski</option><option value="oldest">Eklenme: Eski → Yeni</option><option value="yearDesc">Yapım Yılı: Yeni → Eski</option><option value="yearAsc">Yapım Yılı: Eski → Yeni</option><option value="title">Ada Göre</option><option value="imdbDesc">IMDb Yüksek → Düşük</option><option value="imdbAsc">IMDb Düşük → Yüksek</option><option value="favoriteFirst">Favori Önce</option><option value="rewatchFirst">Tekrar İzlerim Önce</option></select>
+          <select className="text-input slim" value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}><option value="newest">Eklenme: Yeni → Eski</option><option value="oldest">Eklenme: Eski → Yeni</option><option value="yearDesc">Yapım Yılı: Yeni → Eski</option><option value="yearAsc">Yapım Yılı: Eski → Yeni</option><option value="title">Ada Göre</option><option value="imdbDesc">IMDb Yüksek → Düşük</option><option value="imdbAsc">IMDb Düşük → Yüksek</option><option value="personalDesc">Benim Puanım Yüksek</option><option value="favoriteFirst">Favori Önce</option><option value="rewatchFirst">Tekrar İzlerim Önce</option></select>
         </div>
-        <div className="list-wrap">
+        <div className="list-wrap media-list">
           {filtered.map((item) => (
             <div key={item.id} className="list-item vertical cinema-card-item">
               <div className="row media-card-main">
-                {item.coverUrl ? <img src={item.coverUrl} alt={item.title} className="cover-img" /> : <div className="cover-img fallback-cover">🎬</div>}
+                {item.coverUrl ? <img src={item.coverUrl} alt={item.title} className="cover-img" /> : <div className="cover-img fallback-cover typed-fallback"><ToolIcon name="movie" className="tool-icon" /><span>{item.category}</span></div>}
                 <div className="meta-stack">
                   <strong>{item.title}</strong>
                   <div className="muted">{item.category} • {item.status} • {item.year || '-'}</div>
@@ -598,15 +762,28 @@ export function SinemaPage() {
                   </div>
                   <div className="muted">{item.genre || '-'} • {item.duration || '-'} • IMDb {item.imdbRating || '-'}</div>
                   <div className="muted">Başlama: {formatTimestamp(item.startedAt)} • Bitiş: {formatTimestamp(item.finishedAt)}</div>
+                  {item.note ? <div className="media-note-preview">{item.note}</div> : null}
                 </div>
               </div>
               <div className="row wrap media-card-actions">
-                <button className="secondary-btn action-btn-meta" onClick={() => { setSuggestionApplied(false); setEditingId(item.id); setEntryFormMode('detail'); setShowForm(true); setTitle(item.title); setCategory(item.category); setYear(item.year || ''); setDuration(item.duration || ''); setGenre(item.genre || ''); setImdbRating(item.imdbRating || ''); setCoverUrl(item.coverUrl || ''); setStatusInput(item.status); setPersonalRatingInput(item.personalRating ? String(item.personalRating) : ''); setIsFavoriteInput(Boolean(item.isFavorite)); setWouldRevisitInput(Boolean(item.wouldRevisit)); }}>Düzenle</button>
-                <button className={`secondary-btn action-btn-main status-cycle-btn ${item.status === 'İzleyeceğim' ? 'is-waiting' : item.status === 'İzliyorum' ? 'is-active' : 'is-done'}`} onClick={() => setItems((prev) => prev.map((row) => row.id === item.id ? normalizeCinemaItem({ ...row, status: nextCinemaStatus(row.status) }) || row : row))}>{item.status}</button>
+                <button className="secondary-btn action-btn-meta" onClick={() => setExpandedId((current) => current === item.id ? null : item.id)}>{expandedId === item.id ? 'Detayı Kapat' : 'Detay'}</button>
+                <button className="secondary-btn action-btn-meta" onClick={() => { setSuggestionApplied(false); setEditingId(item.id); setEntryFormMode('detail'); setShowForm(true); setTitle(item.title); setCategory(item.category); setYear(item.year || ''); setDuration(item.duration || ''); setGenre(item.genre || ''); setImdbRating(item.imdbRating || ''); setCoverUrl(item.coverUrl || ''); setNoteInput(item.note || ''); setStatusInput(item.status); setPersonalRatingInput(item.personalRating ? String(item.personalRating) : ''); setIsFavoriteInput(Boolean(item.isFavorite)); setWouldRevisitInput(Boolean(item.wouldRevisit)); }}>Düzenle</button>
+                <button className={`secondary-btn action-btn-main status-cycle-btn ${item.status === 'İzleyeceğim' ? 'is-waiting' : item.status === 'İzliyorum' ? 'is-active' : 'is-done'}`} onClick={() => cycleCinemaStatus(item.id)}>{item.status}</button>
                 <button className={`${item.startedAt ? 'chip-action watching' : 'chip-action waiting'} action-btn-state`} onClick={() => handleMarkStarted(item.id)}>{item.startedAt ? 'Başlamayı Sil' : 'Başlama'}</button>
                 <button className={`${item.finishedAt ? 'chip-action watched' : 'chip-action waiting'} action-btn-state`} onClick={() => handleMarkFinished(item.id)}>{item.finishedAt ? 'Bitişi Sil' : 'Bitiş'}</button>
                 <button className="danger-btn action-btn-danger" onClick={() => { if (!window.confirm('Bu kaydı silmek istediğinize emin misiniz?')) return; deleteCinemaItem(item); }}>Sil</button>
               </div>
+              {expandedId === item.id ? (
+                <div className="media-detail-panel">
+                  <textarea className="editor mini-editor" value={item.note || ''} onChange={(event) => updateItemPreferences(item.id, { note: event.target.value })} placeholder="Bu kayıtla ilgili not..." />
+                  <div className="media-detail-grid">
+                    <span>Eklenme: {formatTimestamp(item.createdAt)}</span>
+                    <span>Yıl: {item.year || '-'}</span>
+                    <span>Tür: {item.genre || '-'}</span>
+                    <span>IMDb: {item.imdbRating || '-'}</span>
+                  </div>
+                </div>
+              ) : null}
             </div>
           ))}
           {filtered.length === 0 ? <div className="empty-state compact">Seçili filtrelerde kayıt bulunamadı.</div> : null}

@@ -310,6 +310,12 @@
   color: #ddd6fe;
 }
 
+.chip-checklist {
+  border-color: rgba(74, 222, 128, 0.38);
+  background: rgba(22, 101, 52, 0.15);
+  color: #bbf7d0;
+}
+
 .chip-family {
   border-color: rgba(251, 113, 133, 0.4);
   background: rgba(190, 24, 93, 0.14);

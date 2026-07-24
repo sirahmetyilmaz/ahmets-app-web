@@ -28,6 +28,7 @@ import type {
 import { ToolPage } from './Tooling';
 import { AhmetGptPage } from '../pages/AhmetGptPage';
 import { ArsivPage } from '../pages/ArsivPage';
+import { BackupsPage } from '../pages/BackupsPage';
 import { CeviriPage } from '../pages/CeviriPage';
 import { CekilisPage } from '../pages/CekilisPage';
 import { HomePage } from '../pages/HomePage';
@@ -140,6 +141,7 @@ export function ProtectedLayout() {
           <Routes>
             <Route path="/" element={<Navigate to="/home" replace />} />
             <Route path="/home" element={<HomePage />} />
+            <Route path="/yedekler" element={<BackupsPage />} />
             <Route path="/takvim" element={<TakvimPage />} />
             <Route path="/arsiv" element={<ArsivPage />} />
             <Route path="/ortalama" element={<OrtalamaPage />} />
@@ -155,7 +157,7 @@ export function ProtectedLayout() {
             <Route path="/ahmetgpt" element={<AhmetGptPage />} />
             <Route path="/notdefteri" element={<NotDefteriPage />} />
             {tools
-              .filter((tool) => !['/home', '/takvim', '/arsiv', '/ortalama', '/tts', '/cekilis', '/sinema', '/kitaplik', '/metinanaliz', '/kredi-karti-asgari', '/kredi-karti-gecikme', '/taksitli-nakit-avans', '/ceviri', '/ahmetgpt', '/notdefteri'].includes(tool.path))
+              .filter((tool) => !['/home', '/yedekler', '/takvim', '/arsiv', '/ortalama', '/tts', '/cekilis', '/sinema', '/kitaplik', '/metinanaliz', '/kredi-karti-asgari', '/kredi-karti-gecikme', '/taksitli-nakit-avans', '/ceviri', '/ahmetgpt', '/notdefteri'].includes(tool.path))
               .map((tool) => (
                 <Route key={tool.path} path={tool.path} element={<ToolPage tool={tool} />} />
               ))}

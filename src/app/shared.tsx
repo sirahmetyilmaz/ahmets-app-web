@@ -55,6 +55,7 @@ export const tools: ToolDefinition[] = [
   { path: '/kredi-karti-gecikme', title: 'Kredi Kartı Gecikme', description: 'Gecikme faizi aracı verileri', keys: [], icon: 'clock' },
   { path: '/taksitli-nakit-avans', title: 'Taksitli Nakit Avans', description: 'Nakit avans hesap aracı verileri', keys: [], icon: 'card' },
   { path: '/arsiv', title: 'Arşiv', description: 'Silinenler, tamamlananlar ve geçmiş kayıtlar', keys: ['@Archive:items'], icon: 'refresh' },
+  { path: '/yedekler', title: 'Yedekler', description: 'Firestore yedekleri ve geri yukleme', keys: [], icon: 'refresh' },
 ];
 
 export function ToolIcon({ name, className }: { name: IconName; className?: string }) {
@@ -311,6 +312,18 @@ export interface CekilisPersistedState {
   winners: string[];
   backups: string[];
   wheelResult: string | null;
+  duplicateMode?: 'weighted' | 'unique';
+  history?: Array<{
+    id: string;
+    mode: 'normal' | 'wheel';
+    createdAt: number;
+    winners: string[];
+    backups: string[];
+    entryCount: number;
+    duplicateMode: 'weighted' | 'unique';
+    entriesSnapshot?: string;
+    saved?: boolean;
+  }>;
 }
 
 export type CinemaDrawType = 'Film' | 'Dizi';
@@ -335,6 +348,7 @@ export interface CinemaItem {
   personalRating?: number;
   isFavorite?: boolean;
   wouldRevisit?: boolean;
+  note?: string;
   createdAt: number;
   startedAt?: number;
   finishedAt?: number;
@@ -351,6 +365,7 @@ export interface BookItem {
   personalRating?: number;
   isFavorite?: boolean;
   wouldRevisit?: boolean;
+  note?: string;
   createdAt: number;
   startedAt?: number;
   finishedAt?: number;
@@ -509,6 +524,7 @@ export const getNextFixedAnnualEventDate = (month: string, day: string, todayDat
 export const getSourceChipClassName = (source: string) => {
   const normalized = source.toLocaleLowerCase('tr-TR');
   if (normalized === 'google') return 'chip chip-google';
+  if (normalized === 'checklist') return 'chip chip-checklist';
   if (normalized === 'normal' || normalized === 'kişisel') return 'chip chip-personal';
   if (normalized === 'özel gün') return 'chip chip-special-day';
   if (normalized === 'hafta') return 'chip chip-special-week';
@@ -699,10 +715,23 @@ export const fetchWithWorkerAuth = async (input: string, init?: RequestInit) => 
   return fetch(input, { ...init, headers });
 };
 
-export const normalizeCinemaStatus = (status?: string): CinemaItem['status'] => {
+const parseKnownCinemaStatus = (status?: string): CinemaItem['status'] | null => {
   const normalized = (status || '').trim().toLocaleLowerCase('tr-TR');
+  if (
+    normalized === 'izleyeceğim' ||
+    normalized === 'i̇zleyeceğim' ||
+    normalized === 'izleyecegim' ||
+    normalized === 'watchlist' ||
+    normalized === 'to watch'
+  ) return 'İzleyeceğim';
   if (normalized === 'izliyorum' || normalized === 'i̇zliyorum' || normalized === 'watching') return 'İzliyorum';
   if (normalized === 'izledim' || normalized === 'i̇zledim' || normalized === 'watched') return 'İzledim';
+  return null;
+};
+
+export const normalizeCinemaStatus = (status?: string): CinemaItem['status'] => {
+  const knownStatus = parseKnownCinemaStatus(status);
+  if (knownStatus) return knownStatus;
   return 'İzleyeceğim';
 };
 
@@ -776,10 +805,21 @@ export const normalizePersonalRating = (value: unknown) => {
 export const normalizeCinemaItem = (item: Partial<CinemaItem>): CinemaItem | null => {
   const title = typeof item.title === 'string' ? item.title.trim() : '';
   if (!title) return null;
+  const now = Date.now();
   const category = normalizeCinemaCategory(item.category);
-  const status = normalizeCinemaStatus(item.status);
   const startedAt = typeof item.startedAt === 'number' ? item.startedAt : undefined;
   const finishedAt = typeof item.finishedAt === 'number' ? item.finishedAt : undefined;
+  const personalRating = normalizePersonalRating(item.personalRating);
+  const knownStatus = parseKnownCinemaStatus(item.status);
+  const status = knownStatus || (
+    finishedAt
+      ? 'İzledim'
+      : startedAt
+        ? 'İzliyorum'
+        : personalRating || item.wouldRevisit
+          ? 'İzledim'
+          : 'İzleyeceğim'
+  );
   return {
     id: typeof item.id === 'string' ? item.id : `${Date.now()}-${Math.random()}`,
     title,
@@ -790,12 +830,13 @@ export const normalizeCinemaItem = (item: Partial<CinemaItem>): CinemaItem | nul
     imdbRating: typeof item.imdbRating === 'string' ? item.imdbRating.trim() || undefined : undefined,
     coverUrl: normalizeUrl(item.coverUrl),
     status,
-    personalRating: status === 'İzleyeceğim' ? undefined : normalizePersonalRating(item.personalRating),
+    personalRating: status === 'İzleyeceğim' ? undefined : personalRating,
     isFavorite: Boolean(item.isFavorite),
-    wouldRevisit: Boolean(item.wouldRevisit),
+    wouldRevisit: status === 'İzleyeceğim' ? false : Boolean(item.wouldRevisit),
+    note: typeof item.note === 'string' ? item.note.trim() || undefined : undefined,
     createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
-    startedAt: status === 'İzleyeceğim' ? undefined : startedAt,
-    finishedAt: status === 'İzledim' ? (startedAt && finishedAt && finishedAt < startedAt ? startedAt : finishedAt) : undefined,
+    startedAt: status === 'İzleyeceğim' ? undefined : startedAt || now,
+    finishedAt: status === 'İzledim' ? (startedAt && finishedAt && finishedAt < startedAt ? startedAt : finishedAt || now) : undefined,
   };
 };
 
@@ -811,15 +852,16 @@ export const normalizeBookStatus = (status?: string): BookItem['status'] => {
 };
 
 export const inferDatesByBookStatus = (status: BookItem['status'], startedAt?: number, finishedAt?: number) => {
+  const now = Date.now();
   if (status === 'Okudum') {
     return {
-      startedAt,
-      finishedAt: startedAt && finishedAt && finishedAt < startedAt ? startedAt : finishedAt,
+      startedAt: startedAt || now,
+      finishedAt: startedAt && finishedAt && finishedAt < startedAt ? startedAt : finishedAt || now,
     };
   }
   if (status === 'Okuyorum') {
     return {
-      startedAt,
+      startedAt: startedAt || now,
       finishedAt: undefined,
     };
   }
@@ -845,6 +887,7 @@ export const normalizeBook = (book: Partial<BookItem>): BookItem | null => {
     personalRating: status === 'Okuyacağım' ? undefined : normalizePersonalRating(book.personalRating),
     isFavorite: Boolean(book.isFavorite),
     wouldRevisit: status === 'Okuyacağım' ? false : Boolean(book.wouldRevisit),
+    note: typeof book.note === 'string' ? book.note.trim() || undefined : undefined,
     createdAt: typeof book.createdAt === 'number' ? book.createdAt : Date.now(),
     startedAt: inferredDates.startedAt,
     finishedAt: inferredDates.finishedAt,

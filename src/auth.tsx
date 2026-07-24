@@ -98,6 +98,23 @@ const mergeStorageValue = (cloudValue: string, localValue: string) => {
   return localValue;
 };
 
+const getParsedArrayLength = (value?: string) => {
+  if (typeof value !== 'string') return null;
+  const parsed = safeParseJson(value);
+  return Array.isArray(parsed) ? parsed.length : null;
+};
+
+const resolveCloudHydrationValue = (key: string, cloudValue?: string, localValue?: string) => {
+  if (typeof cloudValue !== 'string') return undefined;
+  if (typeof localValue !== 'string' || cloudValue === localValue) return cloudValue;
+
+  const cloudLength = getParsedArrayLength(cloudValue);
+  const localLength = getParsedArrayLength(localValue);
+  if (cloudLength === null || localLength === null) return cloudValue;
+
+  return localLength > cloudLength ? mergeStorageValue(cloudValue, localValue) : cloudValue;
+};
+
 const readPendingSyncKeys = () => {
   const raw = localStorage.getItem(PENDING_SYNC_KEYS_KEY);
   if (!raw) return new Set<string>();
@@ -163,8 +180,9 @@ const buildResolvedSnapshot = (
       continue;
     }
 
-    if (typeof cloudValue === 'string') {
-      nextSnapshot[key] = cloudValue;
+    const resolvedValue = resolveCloudHydrationValue(key, cloudValue, localValue);
+    if (typeof resolvedValue === 'string') {
+      nextSnapshot[key] = resolvedValue;
     }
   }
 
@@ -335,16 +353,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const originalRemoveItem = Storage.prototype.removeItem;
 
     Storage.prototype.setItem = function patchedSetItem(key: string, value: string) {
+      const previousValue = this === localStorage && MANAGED_SYNC_KEYS.has(key) ? this.getItem(key) : null;
       originalSetItem.call(this, key, value);
-      if (this === localStorage && MANAGED_SYNC_KEYS.has(key) && !suppressAutoSyncRef.current) {
+      if (this === localStorage && MANAGED_SYNC_KEYS.has(key) && previousValue !== value && !suppressAutoSyncRef.current) {
         markPendingSyncKey(key);
         scheduleManagedSync('storage-set');
       }
     };
 
     Storage.prototype.removeItem = function patchedRemoveItem(key: string) {
+      const hadPreviousValue = this === localStorage && MANAGED_SYNC_KEYS.has(key) && this.getItem(key) !== null;
       originalRemoveItem.call(this, key);
-      if (this === localStorage && MANAGED_SYNC_KEYS.has(key) && !suppressAutoSyncRef.current) {
+      if (this === localStorage && MANAGED_SYNC_KEYS.has(key) && hadPreviousValue && !suppressAutoSyncRef.current) {
         markPendingSyncKey(key);
         scheduleManagedSync('storage-remove');
       }

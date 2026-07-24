@@ -90,6 +90,85 @@ const getUtcNoonDateFromIso = (isoDate: string) => {
 const formatUtcDateAsIso = (date: Date) =>
   `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
 
+const addDaysToDateKey = (dateKey: string, days: number) => {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const date = new Date(year, (month || 1) - 1, day || 1);
+  date.setDate(date.getDate() + days);
+  const nextMonth = String(date.getMonth() + 1).padStart(2, '0');
+  const nextDay = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${nextMonth}-${nextDay}`;
+};
+
+const SPECIAL_EVENTS_KEY = '@TakvimScreen:specialEvents';
+const BUILT_IN_SPECIAL_OVERRIDES_KEY = '@TakvimScreen:builtInSpecialOverrides';
+
+type HomeBuiltInSpecialOverride = {
+  sourceId: string;
+  title: string;
+  date: string;
+  endDate?: string;
+  source: 'Özel Gün' | 'Hafta';
+  updatedAt: number;
+};
+
+type HomeManagedSpecialEvent = HomeBuiltInSpecialOverride;
+
+type HomeEditableBuiltInSpecialEvent = {
+  id: string;
+  sourceId: string;
+  date: string;
+  endDate?: string;
+  title: string;
+  source: 'Özel Gün' | 'Hafta';
+};
+
+const getAnnualSpecialDateForYear = (date: string, year: number) => {
+  const [, month, day] = date.split('-');
+  return `${year}-${month || '01'}-${day || '01'}`;
+};
+
+const getAnnualBuiltInSpecialSourceId = (id: string, date: string) => {
+  const year = date.slice(0, 4);
+  const yearToken = `-${year}`;
+  const yearIndex = id.indexOf(yearToken);
+  return yearIndex >= 0 ? id.slice(0, yearIndex) : id;
+};
+
+const getHomeEditableBuiltInSpecialEvents = (years: number[]) => {
+  const hasManagedSpecialEvents = localStorage.getItem(SPECIAL_EVENTS_KEY) !== null;
+  const managedEvents = hasManagedSpecialEvents
+    ? loadJson<HomeManagedSpecialEvent[]>(SPECIAL_EVENTS_KEY, [])
+    : [];
+  const legacyOverrides = loadJson<HomeBuiltInSpecialOverride[]>(BUILT_IN_SPECIAL_OVERRIDES_KEY, []);
+  const uniqueYears = Array.from(new Set(years)).filter((year) => Number.isFinite(year));
+  const sourceEvents = hasManagedSpecialEvents
+    ? managedEvents
+    : legacyOverrides.length
+      ? legacyOverrides
+      : collapseBuiltInSpecialDaysForList(resolveBuiltInSpecialDaysForYears([new Date().getFullYear()])).map((event) => ({
+        sourceId: getAnnualBuiltInSpecialSourceId(event.id, event.date),
+        title: event.title,
+        date: getAnnualSpecialDateForYear(event.date, 0),
+        endDate: event.endDate ? getAnnualSpecialDateForYear(event.endDate, 0) : undefined,
+        source: event.source,
+        updatedAt: Date.now(),
+      } satisfies HomeManagedSpecialEvent));
+  return sourceEvents.flatMap((event) => uniqueYears.map((year) => ({
+    id: `special-${event.sourceId}-${year}`,
+    sourceId: event.sourceId,
+    date: getAnnualSpecialDateForYear(event.date, year),
+    endDate: event.endDate ? getAnnualSpecialDateForYear(event.endDate, year) : undefined,
+    title: event.title,
+    source: event.source,
+  } satisfies HomeEditableBuiltInSpecialEvent)));
+};
+
+const isDateRangeActiveOn = (startDate: string, endDate: string | undefined, dateKey: string) =>
+  startDate <= dateKey && (endDate || startDate) >= dateKey;
+
+const isDateRangeWithin = (startDate: string, endDate: string | undefined, minDate: string, maxDate: string) =>
+  startDate <= maxDate && (endDate || startDate) >= minDate;
+
 type HomeEventRecurrenceJson = NonNullable<NonNullable<CustomEvent['recurrence']>['json']>;
 
 const getRecurrenceUntilIsoDate = (until?: string) => {
@@ -248,6 +327,8 @@ const formatChecklistRemainingTime = (item: WeeklyChecklistItem, language: 'tr' 
   return language === 'en' ? `${label} overdue` : `${label} gecikti`;
 };
 
+type ChecklistScope = 'all' | 'open' | 'today' | 'overdue' | 'deferred' | 'done';
+
 const CHECKLIST_CATEGORY_TONES = [
   { backgroundColor: 'rgba(29, 50, 77, 0.88)', borderColor: 'rgba(90, 146, 214, 0.72)', textColor: '#E4F0FF', activeBackgroundColor: 'rgba(33, 68, 109, 0.98)', activeBorderColor: 'rgba(132, 185, 255, 0.9)' },
   { backgroundColor: 'rgba(36, 57, 36, 0.88)', borderColor: 'rgba(88, 165, 106, 0.72)', textColor: '#DBFBE3', activeBackgroundColor: 'rgba(44, 80, 49, 0.98)', activeBorderColor: 'rgba(123, 214, 143, 0.9)' },
@@ -331,16 +412,18 @@ const normalizeGoalItem = (item: unknown, index: number): GoalItem | null => {
 
 const normalizeChecklistItem = (item: Partial<WeeklyChecklistItem> | null | undefined, index: number) => {
   if (typeof item?.text !== 'string' || !item.text.trim()) return null;
+  const createdAt = typeof item.createdAt === 'number' ? item.createdAt : Date.now() - index * 1000;
+  const done = Boolean(item.done);
   return {
     id: String(item.id || `checklist-${index}-${item.text.trim()}`),
     text: item.text.trim(),
-    done: Boolean(item.done),
+    done,
     category: normalizeChecklistCategory(item.category),
     note: normalizeChecklistNote(item.note),
     focusToday: Boolean(item.focusToday),
     durationMinutes: normalizeChecklistDurationMinutes(item.durationMinutes),
-    createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now() - index * 1000,
-    completedAt: typeof item.completedAt === 'number' ? item.completedAt : undefined,
+    createdAt,
+    completedAt: typeof item.completedAt === 'number' ? item.completedAt : (done ? createdAt : undefined),
     deferredUntil: typeof item.deferredUntil === 'number' ? item.deferredUntil : undefined,
     dateOverrideOriginalCreatedAt: typeof item.dateOverrideOriginalCreatedAt === 'number' ? item.dateOverrideOriginalCreatedAt : undefined,
     dateOverrideMode: item.dateOverrideMode === 'today' || item.dateOverrideMode === 'tomorrow' ? item.dateOverrideMode : undefined,
@@ -374,7 +457,7 @@ const toggleChecklistItemWithRestore = (items: WeeklyChecklistItem[], id: string
   }
 
   const restoredItem: WeeklyChecklistItem = {
-    ...currentItem,
+    ...clearChecklistDateOverride(currentItem),
     done: false,
     completedAt: undefined,
     restorePendingIndex: undefined,
@@ -464,7 +547,7 @@ export function HomePage() {
   const [weeklyChecklist, setWeeklyChecklist] = useState<WeeklyChecklistItem[]>(() => sortChecklistByCompletion(initialChecklistState.checklist));
   const [draggedChecklistId, setDraggedChecklistId] = useState<string | null>(null);
   const [editingChecklistId, setEditingChecklistId] = useState<string | null>(null);
-  const [activeChecklistScope, setActiveChecklistScope] = useState<'all' | 'today'>('all');
+  const [activeChecklistScope, setActiveChecklistScope] = useState<ChecklistScope>('open');
   const [activeChecklistCategoryFilter, setActiveChecklistCategoryFilter] = useState<'all' | string>('all');
   const goalInput = '';
   const setGoalInput: React.Dispatch<React.SetStateAction<string>> = () => undefined;
@@ -501,6 +584,8 @@ export function HomePage() {
   const [movieRefreshKey, setMovieRefreshKey] = useState(0);
   const [bookRefreshKey, setBookRefreshKey] = useState(0);
   const [isChecklistExpanded, setIsChecklistExpanded] = useState(() => homeDraft.isChecklistExpanded ?? true);
+  const [isChecklistDetailsOpen, setIsChecklistDetailsOpen] = useState(false);
+  const [showChecklistHistory, setShowChecklistHistory] = useState(false);
 
   useEffect(() => {
     if (initialChecklistState.shouldPersistChecklist) {
@@ -728,10 +813,15 @@ export function HomePage() {
             note,
             focusToday: checklistFocusToday,
             durationMinutes,
+            deferredUntil: checklistFocusToday || item.dateOverrideMode === 'today' ? undefined : item.deferredUntil,
+            dateOverrideMode: checklistFocusToday || item.dateOverrideMode === 'today' ? undefined : item.dateOverrideMode,
+            dateOverrideOriginalCreatedAt: checklistFocusToday || item.dateOverrideMode === 'today' ? undefined : item.dateOverrideOriginalCreatedAt,
           }
           : item
       ))));
       setEditingChecklistId(null);
+      setActiveChecklistScope('all');
+      setActiveChecklistCategoryFilter('all');
     } else {
       setWeeklyChecklist((prev) => sortChecklistByCompletion([
         {
@@ -746,12 +836,15 @@ export function HomePage() {
         },
         ...prev,
       ]));
+      setActiveChecklistScope('open');
+      setActiveChecklistCategoryFilter('all');
     }
     setChecklistInput('');
     setChecklistCategoryInput('');
     setChecklistNoteInput('');
     setChecklistFocusToday(false);
     setChecklistDurationPreset('1-week');
+    setIsChecklistDetailsOpen(false);
   };
 
   const submitChecklistForm = (event: React.FormEvent<HTMLFormElement>) => {
@@ -759,8 +852,13 @@ export function HomePage() {
     addChecklist();
   };
 
-  const toggleChecklistItem = (id: string) => {
+  const toggleChecklistItem = (id: string, options?: { focusOpenAfterRestore?: boolean }) => {
+    const currentItem = weeklyChecklist.find((item) => item.id === id);
     setWeeklyChecklist((prev) => toggleChecklistItemWithRestore(prev, id));
+    if (currentItem?.done && options?.focusOpenAfterRestore !== false) {
+      setActiveChecklistScope('open');
+      setActiveChecklistCategoryFilter('all');
+    }
   };
 
   const toggleChecklistTodayFocus = (id: string) => {
@@ -768,7 +866,13 @@ export function HomePage() {
       item.id === id
         ? (item.durationMinutes
           ? (item.dateOverrideMode === 'today' ? clearChecklistDateOverride(item) : applyChecklistDateOverride(item, 'today'))
-          : { ...item, focusToday: !item.focusToday })
+          : {
+            ...item,
+            focusToday: !item.focusToday,
+            deferredUntil: undefined,
+            dateOverrideMode: undefined,
+            dateOverrideOriginalCreatedAt: undefined,
+          })
         : item
     )));
   };
@@ -778,7 +882,13 @@ export function HomePage() {
       item.id === id
         ? (item.durationMinutes
           ? (item.dateOverrideMode === 'tomorrow' ? clearChecklistDateOverride(item) : applyChecklistDateOverride(item, 'tomorrow'))
-          : { ...item, deferredUntil: isChecklistItemDeferred(item) ? undefined : getTomorrowStart() })
+          : {
+            ...item,
+            focusToday: false,
+            deferredUntil: isChecklistItemDeferred(item) ? undefined : getTomorrowStart(),
+            dateOverrideMode: undefined,
+            dateOverrideOriginalCreatedAt: undefined,
+          })
         : item
     )));
   };
@@ -799,6 +909,7 @@ export function HomePage() {
       setChecklistNoteInput('');
       setChecklistFocusToday(false);
       setChecklistDurationPreset('1-week');
+      setIsChecklistDetailsOpen(false);
     }
   };
 
@@ -815,6 +926,7 @@ export function HomePage() {
     setChecklistNoteInput(item.note || '');
     setChecklistFocusToday(Boolean(item.focusToday));
     setChecklistDurationPreset(getChecklistDurationPresetId(item.durationMinutes) || '1-week');
+    setIsChecklistDetailsOpen(true);
   };
 
   const cancelEditingChecklistItem = () => {
@@ -824,6 +936,7 @@ export function HomePage() {
     setChecklistNoteInput('');
     setChecklistFocusToday(false);
     setChecklistDurationPreset('1-week');
+    setIsChecklistDetailsOpen(false);
   };
 
   const deleteChecklistCategory = (category: string) => {
@@ -914,25 +1027,29 @@ export function HomePage() {
     return `${days}g ${hours}s ${minutes}d`;
   };
 
-  const todayMin = new Date().toISOString().slice(0, 10);
-  const after30 = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const todayMin = getTodayDateKey();
+  const after30 = addDaysToDateKey(todayMin, 30);
 
   const upcomingMonthlyEvents = useMemo(() => {
     const customEvents = loadJson<CustomEvent[]>(CUSTOM_EVENTS_KEY, []);
     const fixedEvents = loadJson<FixedAnnualEvent[]>(FIXED_ANNUAL_EVENTS_KEY, []);
     const currentYear = new Date().getFullYear();
-    const fixedMapped = fixedEvents.map((event) => ({
-      id: `fixed-${event.id}`,
-      date: `${currentYear}-${event.month.padStart(2, '0')}-${event.day.padStart(2, '0')}`,
-      title: getFixedEventDisplayTitle(event.title, event.type),
-      source: getFixedEventTypeLabel(event.type),
-      chipLabel: getFixedEventTypeLabel(event.type),
-      chipClassName: getSourceChipClassName(getFixedEventTypeLabel(event.type)),
-    }));
-    const builtInMapped = collapseBuiltInSpecialDaysForList(resolveBuiltInSpecialDaysForYears([currentYear, currentYear + 1]))
+    const fixedMapped = fixedEvents.map((event) => {
+      const source = getFixedEventTypeLabel(event.type);
+      return {
+        id: `fixed-${event.id}`,
+        date: getNextFixedAnnualEventDate(event.month, event.day, todayMin),
+        endDate: undefined,
+        title: getFixedEventDisplayTitle(event.title, event.type),
+        source,
+        chipLabel: source,
+        chipClassName: getSourceChipClassName(source),
+      };
+    });
+    const builtInMapped = getHomeEditableBuiltInSpecialEvents([currentYear, currentYear + 1])
       .filter((event) => event.date <= after30 && (event.endDate || event.date) >= todayMin)
       .map((event) => ({
-        id: `builtin-${event.id}`,
+        id: event.id,
         date: event.date,
         endDate: event.endDate,
         title: event.title,
@@ -945,10 +1062,12 @@ export function HomePage() {
         ? getNextHomeRecurringOccurrenceDate(event, todayMin)
         : event.date;
       if (!occurrenceDate) return [];
+      if (!event.recurrence?.json && !isDateRangeWithin(event.date, event.endDate, todayMin, after30)) return [];
       const collectionMeta = getHomeCalendarCollectionMeta(event.collectionId);
       return [{
         id: event.id,
         date: occurrenceDate,
+        endDate: event.endDate,
         title: event.title,
         source: 'Normal',
         collectionId: isHomeCalendarCollectionId(event.collectionId) ? event.collectionId : 'personal',
@@ -960,25 +1079,54 @@ export function HomePage() {
     const googleMapped = googleEvents.map((event) => ({
       id: event.id,
       date: event.date,
+      endDate: undefined,
       title: event.title,
       source: 'Google' as const,
       chipLabel: 'Google',
       chipClassName: getSourceChipClassName('Google'),
     }));
     return [...customMapped, ...fixedMapped, ...builtInMapped, ...googleMapped]
-      .filter((event) => event.date >= todayMin && event.date <= after30)
-      .sort((a, b) => a.date.localeCompare(b.date))
+      .filter((event) => isDateRangeWithin(event.date, event.endDate, todayMin, after30))
+      .sort((a, b) => {
+        const leftDate = a.date < todayMin ? todayMin : a.date;
+        const rightDate = b.date < todayMin ? todayMin : b.date;
+        return leftDate.localeCompare(rightDate) || a.title.localeCompare(b.title, 'tr');
+      })
       .slice(0, 20) as UpcomingMonthlyEvent[];
   }, [googleEvents, todayMin, after30]);
+  const todayFocusedChecklist = useMemo(
+    () => weeklyChecklist.filter((item) => !item.done && item.focusToday && !isChecklistItemDeferred(item)),
+    [weeklyChecklist]
+  );
   const todaySpecialEvents = useMemo(() => {
     const todayDateKey = getTodayDateKey();
+    const checklistTodayItems = todayFocusedChecklist.map((item) => ({
+      id: `checklist-${item.id}`,
+      date: todayDateKey,
+      title: item.text,
+      time: item.durationMinutes ? formatChecklistDuration(item.durationMinutes) : 'Bugün odağı',
+      source: 'Checklist',
+      celebrationText: item.note ? `Not: ${item.note}` : 'Bugün odağı',
+    }));
     const customEvents = loadJson<CustomEvent[]>(CUSTOM_EVENTS_KEY, [])
-      .filter((event) => event.date === todayDateKey)
+      .filter((event) => isDateRangeActiveOn(event.date, event.endDate, todayDateKey))
       .map((event) => ({
         id: `normal-${event.id}`,
         date: event.date,
+        endDate: event.endDate,
         title: event.title,
         time: formatHomeCustomEventTime(event),
+        source: 'Normal',
+        celebrationText: '',
+      }));
+    const recurringTodayEvents = upcomingMonthlyEvents
+      .filter((event) => event.date === todayDateKey && event.source === 'Normal' && event.recurring)
+      .filter((event) => !customEvents.some((customEvent) => customEvent.id === `normal-${event.id}`))
+      .map((event) => ({
+        id: `recurring-${event.id}`,
+        date: event.date,
+        title: event.title,
+        time: 'Yinelenen',
         source: 'Normal',
         celebrationText: '',
       }));
@@ -1012,19 +1160,20 @@ export function HomePage() {
         source: 'Google' as const,
         celebrationText: '',
       }));
-    const builtInTodayEvents = resolveBuiltInSpecialDaysForYears([new Date().getFullYear()])
-      .filter((event) => event.date === todayDateKey)
+    const builtInTodayEvents = getHomeEditableBuiltInSpecialEvents([new Date().getFullYear()])
+      .filter((event) => isDateRangeActiveOn(event.date, event.endDate, todayDateKey))
       .map((event) => ({
-        id: `builtin-${event.id}`,
+        id: event.id,
         date: event.date,
+        endDate: event.endDate,
         title: event.title,
         time: '',
         source: event.source,
         celebrationText: '',
       }));
-    return [...customEvents, ...fixedEvents, ...builtInTodayEvents, ...googleTodayEvents]
+    return [...checklistTodayItems, ...customEvents, ...recurringTodayEvents, ...fixedEvents, ...builtInTodayEvents, ...googleTodayEvents]
       .sort((a, b) => (a.time || '').localeCompare(b.time || '') || a.title.localeCompare(b.title, 'tr'));
-  }, [googleEvents]);
+  }, [googleEvents, todayFocusedChecklist, upcomingMonthlyEvents]);
 
   const updateHourlyScrollState = () => {
     const node = hourlyScrollRef.current;
@@ -1098,18 +1247,40 @@ export function HomePage() {
   const checklistCategories = Array.from(
     new Set(weeklyChecklist.map((item) => normalizeChecklistCategory(item.category)).filter(Boolean))
   );
-  const todayFocusedChecklist = weeklyChecklist.filter((item) => !item.done && item.focusToday && !isChecklistItemDeferred(item));
   const completedChecklistHistory = [...weeklyChecklist]
     .filter((item) => item.done && item.completedAt)
     .sort((left, right) => (right.completedAt || 0) - (left.completedAt || 0))
     .slice(0, 5);
-  const scopeFilteredChecklist = activeChecklistScope === 'today'
-    ? weeklyChecklist.filter((item) => !item.done && item.focusToday && !isChecklistItemDeferred(item))
-    : weeklyChecklist;
+  const checklistScopeFilters: Array<{ id: ChecklistScope; label: string; count: number }> = [
+    { id: 'open', label: 'Açık', count: weeklyChecklist.filter((item) => !item.done).length },
+    { id: 'today', label: 'Bugün', count: todayFocusedChecklist.length },
+    { id: 'overdue', label: 'Geciken', count: weeklyChecklist.filter((item) => isChecklistItemOverdue(item)).length },
+    { id: 'deferred', label: 'Yarın', count: weeklyChecklist.filter((item) => !item.done && isChecklistItemDeferred(item)).length },
+    { id: 'done', label: 'Tamamlanan', count: completedChecklistCount },
+    { id: 'all', label: 'Tümü', count: weeklyChecklist.length },
+  ];
+  const scopeFilteredChecklist = weeklyChecklist.filter((item) => {
+    if (activeChecklistScope === 'open') return !item.done;
+    if (activeChecklistScope === 'today') return !item.done && item.focusToday && !isChecklistItemDeferred(item);
+    if (activeChecklistScope === 'overdue') return isChecklistItemOverdue(item);
+    if (activeChecklistScope === 'deferred') return !item.done && isChecklistItemDeferred(item);
+    if (activeChecklistScope === 'done') return item.done;
+    return true;
+  });
   const filteredChecklist = activeChecklistCategoryFilter === 'all'
     ? scopeFilteredChecklist
     : scopeFilteredChecklist.filter((item) => normalizeChecklistCategory(item.category) === activeChecklistCategoryFilter);
-  const collapsedChecklistSource = filteredChecklist.filter((item) => !item.done);
+  const emptyChecklistMessage = (() => {
+    if (!isChecklistExpanded) return 'Tamamlanmamış checklist maddesi yok.';
+    if (activeChecklistCategoryFilter !== 'all') return 'Bu kategoride checklist maddesi yok.';
+    if (activeChecklistScope === 'today') return 'Bugün odağına eklenmiş checklist maddesi yok.';
+    if (activeChecklistScope === 'overdue') return 'Geciken checklist maddesi yok.';
+    if (activeChecklistScope === 'deferred') return 'Yarına taşınmış checklist maddesi yok.';
+    if (activeChecklistScope === 'done') return 'Tamamlanan checklist maddesi yok.';
+    if (activeChecklistScope === 'open') return 'Açık checklist maddesi yok.';
+    return 'Henüz checklist maddesi yok.';
+  })();
+  const collapsedChecklistSource = filteredChecklist;
   const collapsedChecklistPreview = collapsedChecklistSource.slice(0, 4);
   const visibleChecklist = isChecklistExpanded ? filteredChecklist : collapsedChecklistPreview;
   const hiddenChecklistCount = Math.max(collapsedChecklistSource.length - visibleChecklist.length, 0);
@@ -1135,7 +1306,8 @@ export function HomePage() {
       }))
       .sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title, 'tr'))[0] || null;
   }, [todayMin]);
-  const nextGoogleEvent = upcomingMonthlyEvents.find((event) => event.source === 'Google' && event.date > todayMin) || null;
+  const nextTodayChecklistItem = todayFocusedChecklist[0] || null;
+  const nextGoogleEvent = upcomingMonthlyEvents.find((event) => event.source === 'Google' && isDateRangeWithin(event.date, event.endDate, todayMin, after30)) || null;
   const nextBuiltInSpecialEvent = upcomingMonthlyEvents.find((event) => event.source === 'Özel Gün' || event.source === 'Hafta') || null;
   const todaySeed = getTodayDateKey();
   const currentWeekSeed = getCurrentWeekDateKey();
@@ -1164,6 +1336,65 @@ export function HomePage() {
   const heroDescription = isMyBirthdayToday
     ? 'Doğum günün boyunca burada özel kutlama mesajı görünecek. Günün keyfini çıkar.'
     : 'Planlarını toparla, havayı kontrol et ve güne net başla.';
+  const spotlightItems: Array<{
+    id: string;
+    label: string;
+    title: string;
+    detail: string;
+    chip?: React.ReactNode;
+  }> = [];
+  if (nextTodayChecklistItem) {
+    spotlightItems.push({
+      id: `checklist-${nextTodayChecklistItem.id}`,
+      label: 'Bugünkü checklist odağı',
+      title: nextTodayChecklistItem.text,
+      detail: nextTodayChecklistItem.note || 'Checklist içinde bugün odağına alınmış madde.',
+      chip: <span className="chip checklist-chip today home-spotlight-chip">Bugün</span>,
+    });
+  }
+  if (nextPersonalEvent) {
+    spotlightItems.push({
+      id: nextPersonalEvent.id,
+      label: 'Sıradaki kişisel etkinlik',
+      title: nextPersonalEvent.title,
+      detail: formatDateRangeTurkish(nextPersonalEvent.date, nextPersonalEvent.endDate),
+      chip: (
+        <div className="row wrap">
+          <span className={`${nextPersonalEvent.chipClassName || getSourceChipClassName(nextPersonalEvent.source)} home-spotlight-chip`}>
+            {nextPersonalEvent.chipLabel || getSourceChipLabel(nextPersonalEvent.source)}
+          </span>
+          {nextPersonalEvent.recurring ? <span className="calendar-recurring-badge">Yinelenen</span> : null}
+        </div>
+      ),
+    });
+  }
+  if (nextFixedAnnualEvent) {
+    spotlightItems.push({
+      id: nextFixedAnnualEvent.id,
+      label: 'Sıradaki yıllık sabit etkinlik',
+      title: nextFixedAnnualEvent.title,
+      detail: formatDateTurkish(nextFixedAnnualEvent.date),
+      chip: <span className={`${getSourceChipClassName(nextFixedAnnualEvent.source)} home-spotlight-chip`}>{getSourceChipLabel(nextFixedAnnualEvent.source)}</span>,
+    });
+  }
+  if (nextGoogleEvent) {
+    spotlightItems.push({
+      id: nextGoogleEvent.id,
+      label: 'Sıradaki Google etkinliği',
+      title: nextGoogleEvent.title,
+      detail: formatDateRangeTurkish(nextGoogleEvent.date, nextGoogleEvent.endDate),
+      chip: <span className={`${getSourceChipClassName(nextGoogleEvent.source)} home-spotlight-chip`}>{getSourceChipLabel(nextGoogleEvent.source)}</span>,
+    });
+  }
+  if (nextBuiltInSpecialEvent) {
+    spotlightItems.push({
+      id: nextBuiltInSpecialEvent.id,
+      label: 'Sıradaki özel gün / hafta',
+      title: nextBuiltInSpecialEvent.title,
+      detail: formatDateRangeTurkish(nextBuiltInSpecialEvent.date, nextBuiltInSpecialEvent.endDate),
+      chip: <span className={`${getSourceChipClassName(nextBuiltInSpecialEvent.source)} home-spotlight-chip`}>{getSourceChipLabel(nextBuiltInSpecialEvent.source)}</span>,
+    });
+  }
 
   const handleHourlyMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
     const node = hourlyScrollRef.current;
@@ -1230,7 +1461,7 @@ export function HomePage() {
                   ))}
                 </div>
               ) : (
-                <div className="home-hero-special-empty">Bugün için takvimde öne çıkan kayıt görünmüyor.</div>
+                <div className="home-hero-special-empty">Bugün için checklist odağı veya etkinlik görünmüyor.</div>
               )}
             </div>
             <div className="home-hero-metric">
@@ -1248,60 +1479,6 @@ export function HomePage() {
               <strong>{nextTimedChecklistItem ? formatChecklistRemainingTime(nextTimedChecklistItem, 'tr') : '--'}</strong>
               <small>{nextTimedChecklistItem ? `Checklist: ${nextTimedChecklistItem.text}` : 'Süre girilen açık madde yok'}</small>
             </div>
-            <div className="home-hero-picks">
-              <div className="home-hero-pick-card">
-                <div className="home-hero-pick-head">
-                  <span className="home-hero-pick-label"><ToolIcon name="movie" className="tool-icon" /> Bugünün Filmi</span>
-                </div>
-                <div className="home-hero-pick-body">
-                  {dailyMovieSuggestion?.coverUrl ? (
-                    <img className="home-hero-pick-cover" src={dailyMovieSuggestion.coverUrl} alt={dailyMovieSuggestion.title} loading="lazy" />
-                  ) : (
-                    <div className="home-hero-pick-cover placeholder"><ToolIcon name="movie" className="tool-icon" /></div>
-                  )}
-                  <div className="home-hero-pick-copy">
-                    <strong>{dailyMovieSuggestion ? dailyMovieSuggestion.title : 'İzleyeceğin film bulunmuyor'}</strong>
-                    <small>{dailyMovieSuggestion ? `${dailyMovieSuggestion.year || 'Yıl belirtilmedi'} • ${dailyMovieSuggestion.genre || 'Tür belirtilmedi'}` : 'Sinema aracındaki İzleyeceğim listesinden günlük öneriler burada görünür.'}</small>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="home-hero-pick-refresh"
-                  onClick={() => setMovieRefreshKey((prev) => prev + 1)}
-                  disabled={movieCandidates.length < 2}
-                  aria-label="Bugünün filmini yeniden oluştur"
-                  title={movieCandidates.length < 2 ? 'Yeni öneri için en az iki film gerekli' : 'Bugünün filmini yeniden oluştur'}
-                >
-                  <ToolIcon name="refresh" className="tool-icon" />
-                </button>
-              </div>
-              <div className="home-hero-pick-card">
-                <div className="home-hero-pick-head">
-                  <span className="home-hero-pick-label"><ToolIcon name="books" className="tool-icon" /> Bu Haftanın Kitabı</span>
-                </div>
-                <div className="home-hero-pick-body">
-                  {weeklyBookSuggestion?.coverUrl ? (
-                    <img className="home-hero-pick-cover" src={weeklyBookSuggestion.coverUrl} alt={weeklyBookSuggestion.title} loading="lazy" />
-                  ) : (
-                    <div className="home-hero-pick-cover placeholder"><ToolIcon name="books" className="tool-icon" /></div>
-                  )}
-                  <div className="home-hero-pick-copy">
-                    <strong>{weeklyBookSuggestion ? weeklyBookSuggestion.title : 'Bu hafta için kitap bulunmuyor'}</strong>
-                    <small>{weeklyBookSuggestion ? `${weeklyBookSuggestion.author || 'Yazar belirtilmedi'} • ${weeklyBookSuggestion.category || 'Kategori belirtilmedi'}` : 'Kitaplık aracındaki Okuyacağım listesinden haftalık öneriler burada görünür.'}</small>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="home-hero-pick-refresh"
-                  onClick={() => setBookRefreshKey((prev) => prev + 1)}
-                  disabled={bookCandidates.length < 2}
-                  aria-label="Bu haftanın kitabını yeniden oluştur"
-                  title={bookCandidates.length < 2 ? 'Yeni öneri için en az iki kitap gerekli' : 'Bu haftanın kitabını yeniden oluştur'}
-                >
-                  <ToolIcon name="refresh" className="tool-icon" />
-                </button>
-              </div>
-            </div>
           </div>
         </div>
         <div className="card home-spotlight-card">
@@ -1313,41 +1490,81 @@ export function HomePage() {
             <span className="chip">{locationLabel || 'Konum seçilmedi'}</span>
           </div>
           <div className="home-spotlight-list">
-            <div className="home-spotlight-item">
-              <span className="home-spotlight-label">Sıradaki kişisel etkinlik</span>
-              <div className="home-spotlight-main">
-                <strong>{nextPersonalEvent ? nextPersonalEvent.title : 'Yaklaşan kişisel etkinlik yok'}</strong>
-                <div className="row wrap">
-                  {nextPersonalEvent ? <span className={`${nextPersonalEvent.chipClassName || getSourceChipClassName(nextPersonalEvent.source)} home-spotlight-chip`}>{nextPersonalEvent.chipLabel || getSourceChipLabel(nextPersonalEvent.source)}</span> : null}
-                  {nextPersonalEvent?.recurring ? <span className="calendar-recurring-badge">Yinelenen</span> : null}
+            {spotlightItems.length > 0 ? spotlightItems.map((item) => (
+              <div key={item.id} className="home-spotlight-item">
+                <span className="home-spotlight-label">{item.label}</span>
+                <div className="home-spotlight-main">
+                  <strong>{item.title}</strong>
+                  {item.chip}
                 </div>
+                <small>{item.detail}</small>
               </div>
-              <small>{nextPersonalEvent ? formatDateRangeTurkish(nextPersonalEvent.date, nextPersonalEvent.endDate) : 'Kendi eklediğiniz normal etkinlikler burada görünür.'}</small>
-            </div>
-            <div className="home-spotlight-item">
-              <span className="home-spotlight-label">Sıradaki yıllık sabit etkinlik</span>
-              <div className="home-spotlight-main">
-                <strong>{nextFixedAnnualEvent ? nextFixedAnnualEvent.title : 'Yaklaşan yıllık sabit etkinlik yok'}</strong>
-                {nextFixedAnnualEvent ? <span className={`${getSourceChipClassName(nextFixedAnnualEvent.source)} home-spotlight-chip`}>{getSourceChipLabel(nextFixedAnnualEvent.source)}</span> : null}
+            )) : (
+              <div className="home-spotlight-empty">
+                <strong>Bugün sakin görünüyor.</strong>
+                <small>Checklistte bir maddeyi Bugün yapınca veya takvime yakın bir kayıt düşünce burası otomatik dolacak.</small>
               </div>
-              <small>{nextFixedAnnualEvent ? formatDateTurkish(nextFixedAnnualEvent.date) : 'Diğer, doğum günü ve kendi doğum günü kayıtları burada görünür.'}</small>
+            )}
+          </div>
+        </div>
+      </div>
+      <div className="card home-recommendations-card">
+        <div className="home-events-head home-recommendations-head">
+          <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="spark" className="tool-icon" /></span><span>Günün Önerileri</span></h3>
+          <span className="chip">Sinema + Kitaplık</span>
+        </div>
+        <div className="home-hero-picks home-recommendations-grid">
+          <div className="home-hero-pick-card">
+            <div className="home-hero-pick-head">
+              <span className="home-hero-pick-label"><ToolIcon name="movie" className="tool-icon" /> Bugünün Filmi</span>
             </div>
-            <div className="home-spotlight-item">
-              <span className="home-spotlight-label">Sıradaki Google etkinliği</span>
-              <div className="home-spotlight-main">
-                <strong>{nextGoogleEvent ? nextGoogleEvent.title : 'Yaklaşan Google etkinliği yok'}</strong>
-                {nextGoogleEvent ? <span className={`${getSourceChipClassName(nextGoogleEvent.source)} home-spotlight-chip`}>{getSourceChipLabel(nextGoogleEvent.source)}</span> : null}
+            <div className="home-hero-pick-body">
+              {dailyMovieSuggestion?.coverUrl ? (
+                <img className="home-hero-pick-cover" src={dailyMovieSuggestion.coverUrl} alt={dailyMovieSuggestion.title} loading="lazy" />
+              ) : (
+                <div className="home-hero-pick-cover placeholder"><ToolIcon name="movie" className="tool-icon" /></div>
+              )}
+              <div className="home-hero-pick-copy">
+                <strong>{dailyMovieSuggestion ? dailyMovieSuggestion.title : 'İzleyeceğin film bulunmuyor'}</strong>
+                <small>{dailyMovieSuggestion ? `${dailyMovieSuggestion.year || 'Yıl belirtilmedi'} • ${dailyMovieSuggestion.genre || 'Tür belirtilmedi'}` : 'Sinema aracındaki İzleyeceğim listesinden günlük öneriler burada görünür.'}</small>
               </div>
-              <small>{nextGoogleEvent ? formatDateTurkish(nextGoogleEvent.date) : 'Google takviminden gelen etkinlikler burada görünür.'}</small>
             </div>
-            <div className="home-spotlight-item">
-              <span className="home-spotlight-label">Sıradaki özel gün / hafta</span>
-              <div className="home-spotlight-main">
-                <strong>{nextBuiltInSpecialEvent ? nextBuiltInSpecialEvent.title : 'Yaklaşan özel gün veya hafta yok'}</strong>
-                {nextBuiltInSpecialEvent ? <span className={`${getSourceChipClassName(nextBuiltInSpecialEvent.source)} home-spotlight-chip`}>{getSourceChipLabel(nextBuiltInSpecialEvent.source)}</span> : null}
+            <button
+              type="button"
+              className="home-hero-pick-refresh"
+              onClick={() => setMovieRefreshKey((prev) => prev + 1)}
+              disabled={movieCandidates.length < 2}
+              aria-label="Bugünün filmini yeniden oluştur"
+              title={movieCandidates.length < 2 ? 'Yeni öneri için en az iki film gerekli' : 'Bugünün filmini yeniden oluştur'}
+            >
+              <ToolIcon name="refresh" className="tool-icon" />
+            </button>
+          </div>
+          <div className="home-hero-pick-card">
+            <div className="home-hero-pick-head">
+              <span className="home-hero-pick-label"><ToolIcon name="books" className="tool-icon" /> Bu Haftanın Kitabı</span>
+            </div>
+            <div className="home-hero-pick-body">
+              {weeklyBookSuggestion?.coverUrl ? (
+                <img className="home-hero-pick-cover" src={weeklyBookSuggestion.coverUrl} alt={weeklyBookSuggestion.title} loading="lazy" />
+              ) : (
+                <div className="home-hero-pick-cover placeholder"><ToolIcon name="books" className="tool-icon" /></div>
+              )}
+              <div className="home-hero-pick-copy">
+                <strong>{weeklyBookSuggestion ? weeklyBookSuggestion.title : 'Bu hafta için kitap bulunmuyor'}</strong>
+                <small>{weeklyBookSuggestion ? `${weeklyBookSuggestion.author || 'Yazar belirtilmedi'} • ${weeklyBookSuggestion.category || 'Kategori belirtilmedi'}` : 'Kitaplık aracındaki Okuyacağım listesinden haftalık öneriler burada görünür.'}</small>
               </div>
-              <small>{nextBuiltInSpecialEvent ? formatDateRangeTurkish(nextBuiltInSpecialEvent.date, nextBuiltInSpecialEvent.endDate) : 'Sistem içi özel gün ve hafta kayıtları burada görünür.'}</small>
             </div>
+            <button
+              type="button"
+              className="home-hero-pick-refresh"
+              onClick={() => setBookRefreshKey((prev) => prev + 1)}
+              disabled={bookCandidates.length < 2}
+              aria-label="Bu haftanın kitabını yeniden oluştur"
+              title={bookCandidates.length < 2 ? 'Yeni öneri için en az iki kitap gerekli' : 'Bu haftanın kitabını yeniden oluştur'}
+            >
+              <ToolIcon name="refresh" className="tool-icon" />
+            </button>
           </div>
         </div>
       </div>
@@ -1381,9 +1598,9 @@ export function HomePage() {
       </div>
       <div className="home-overview-grid">
         <div className="home-overview-card">
-          <span>Checklist Özeti</span>
-          <strong>{weeklyChecklist.length}</strong>
-          <small>{`${completedChecklistCount} tamamlandı • ${remainingChecklistCount} açık`}</small>
+          <span>Bugün Odağı</span>
+          <strong>{todayFocusedChecklist.length}</strong>
+          <small>{nextTodayChecklistItem ? nextTodayChecklistItem.text : 'Bugüne alınmış checklist maddesi yok'}</small>
         </div>
         <div className="home-overview-card">
           <span>En Yakın Checklist</span>
@@ -1459,30 +1676,43 @@ export function HomePage() {
         </div>
         {isChecklistExpanded ? (
           <>
-            <form className="home-checklist-entry-grid compact" onSubmit={submitChecklistForm}>
-              <input className="text-input home-checklist-input" value={checklistInput} onChange={(event) => setChecklistInput(event.target.value)} placeholder="Checklist maddesi..." />
-              <input className="text-input home-checklist-input small" value={checklistCategoryInput} onChange={(event) => setChecklistCategoryInput(event.target.value)} placeholder="Kategori" />
-              <textarea className="text-input home-checklist-note-input" value={checklistNoteInput} onChange={(event) => setChecklistNoteInput(event.target.value)} placeholder="Not (opsiyonel)" rows={3} />
-              <div className="home-checklist-duration-picker">
-                {CHECKLIST_DURATION_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`home-checklist-duration-pill${checklistDurationPreset === preset.id ? ' active' : ''}`}
-                    onClick={() => setChecklistDurationPreset((current) => current === preset.id ? '' : preset.id)}
-                  >
-                    {preset.labelTr}
-                  </button>
-                ))}
+            <form className={isChecklistDetailsOpen ? 'home-checklist-composer open' : 'home-checklist-composer'} onSubmit={submitChecklistForm}>
+              <div className="home-checklist-quick-row">
+                <input className="text-input home-checklist-input" value={checklistInput} onChange={(event) => setChecklistInput(event.target.value)} placeholder="Aklına geleni yaz..." />
+                <button type="submit" className="primary-btn home-checklist-add-btn">{editingChecklistId ? 'Kaydet' : 'Ekle'}</button>
+                <button
+                  type="button"
+                  className={isChecklistDetailsOpen ? 'secondary-btn home-checklist-detail-toggle active' : 'secondary-btn home-checklist-detail-toggle'}
+                  onClick={() => setIsChecklistDetailsOpen((current) => !current)}
+                >
+                  {isChecklistDetailsOpen ? 'Detayı gizle' : 'Detay ekle'}
+                </button>
               </div>
-              <button
-                type="button"
-                className={`home-checklist-option-pill${checklistFocusToday ? ' active' : ''}`}
-                onClick={() => setChecklistFocusToday((current) => !current)}
-              >
-                Bugün odağı
-              </button>
-              <button type="submit" className="primary-btn home-checklist-add-btn">{editingChecklistId ? 'Kaydet' : 'Ekle'}</button>
+              {isChecklistDetailsOpen ? (
+                <div className="home-checklist-detail-panel">
+                  <input className="text-input home-checklist-input small home-checklist-detail-category" value={checklistCategoryInput} onChange={(event) => setChecklistCategoryInput(event.target.value)} placeholder="Kategori" />
+                  <textarea className="text-input home-checklist-note-input home-checklist-detail-note" value={checklistNoteInput} onChange={(event) => setChecklistNoteInput(event.target.value)} placeholder="Not (opsiyonel)" rows={3} />
+                  <div className="home-checklist-duration-picker home-checklist-detail-duration">
+                    {CHECKLIST_DURATION_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`home-checklist-duration-pill${checklistDurationPreset === preset.id ? ' active' : ''}`}
+                        onClick={() => setChecklistDurationPreset((current) => current === preset.id ? '' : preset.id)}
+                      >
+                        {preset.labelTr}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className={`home-checklist-option-pill home-checklist-detail-focus${checklistFocusToday ? ' active' : ''}`}
+                    onClick={() => setChecklistFocusToday((current) => !current)}
+                  >
+                    Bugün odağı
+                  </button>
+                </div>
+              ) : null}
             </form>
             {editingChecklistId ? (
               <div className="home-checklist-actions">
@@ -1491,21 +1721,27 @@ export function HomePage() {
             ) : null}
           </>
         ) : null}
-        <div className="home-checklist-filter-row">
-            <button
-              type="button"
-              className={`home-checklist-filter-chip${activeChecklistCategoryFilter === 'all' ? ' active' : ''}`}
-              onClick={() => setActiveChecklistCategoryFilter('all')}
-            >
-              Tümü
-            </button>
-            <button
-              type="button"
-              className={`home-checklist-filter-chip${activeChecklistScope === 'today' ? ' active' : ''}`}
-              onClick={() => setActiveChecklistScope((current) => current === 'today' ? 'all' : 'today')}
-            >
-              Bugün
-            </button>
+        <div className="home-checklist-filter-row" aria-label="Checklist filtreleri">
+            {checklistScopeFilters.map((filter) => (
+              <button
+                key={filter.id}
+                type="button"
+                className={`home-checklist-filter-chip${activeChecklistScope === filter.id ? ' active' : ''}`}
+                onClick={() => setActiveChecklistScope(filter.id)}
+              >
+                <span>{filter.label}</span>
+                <span className="home-checklist-filter-count">{filter.count}</span>
+              </button>
+            ))}
+            {checklistCategories.length > 0 ? (
+              <button
+                type="button"
+                className={`home-checklist-filter-chip category-reset${activeChecklistCategoryFilter === 'all' ? ' active' : ''}`}
+                onClick={() => setActiveChecklistCategoryFilter('all')}
+              >
+                Kategoriler
+              </button>
+            ) : null}
             {checklistCategories.map((category) => (
               <div
                 key={`filter-${category}`}
@@ -1592,12 +1828,16 @@ export function HomePage() {
                 {isChecklistItemDeferred(item) ? <span className="chip checklist-chip deferred">Yarına taşındı</span> : null}
                 {isOverdue ? <span className="chip checklist-chip overdue">Süre aşıldı</span> : null}
               </div>
-              {!item.done ? (
-                <div className="home-checklist-inline-actions">
-                  <button type="button" className={`secondary-btn slim${item.focusToday ? ' active' : ''}`} onClick={() => toggleChecklistTodayFocus(item.id)}>{item.durationMinutes && item.dateOverrideMode === 'today' ? 'Geri al' : 'Bugün'}</button>
-                  <button type="button" className={`secondary-btn slim${isChecklistItemDeferred(item) ? ' active' : ''}`} onClick={() => deferChecklistItemToTomorrow(item.id)}>{isChecklistItemDeferred(item) ? 'Geri al' : 'Yarına taşı'}</button>
-                </div>
-              ) : null}
+              <div className="home-checklist-inline-actions">
+                {item.done ? (
+                  <button type="button" className="secondary-btn slim active" onClick={() => toggleChecklistItem(item.id)}>Geri al</button>
+                ) : (
+                  <>
+                    <button type="button" className={`secondary-btn slim${item.focusToday ? ' active' : ''}`} onClick={() => toggleChecklistTodayFocus(item.id)}>{item.durationMinutes && item.dateOverrideMode === 'today' ? 'Geri al' : 'Bugün'}</button>
+                    <button type="button" className={`secondary-btn slim${isChecklistItemDeferred(item) ? ' active' : ''}`} onClick={() => deferChecklistItemToTomorrow(item.id)}>{isChecklistItemDeferred(item) ? 'Geri al' : 'Yarına taşı'}</button>
+                  </>
+                )}
+              </div>
               <button className="secondary-btn" onClick={() => startEditingChecklistItem(item)}>Düzenle</button>
               <button className="danger-btn" onClick={() => deleteChecklistItem(item)}>Sil</button>
             </div>
@@ -1605,13 +1845,7 @@ export function HomePage() {
             })()
           ))}
           {visibleChecklist.length === 0 ? (
-            <p className="muted">
-              {isChecklistExpanded
-                ? (activeChecklistScope === 'today'
-                  ? 'Bugün odağına eklenmiş checklist maddesi yok.'
-                  : (activeChecklistCategoryFilter === 'all' ? 'Henüz checklist maddesi yok.' : 'Bu kategoride checklist maddesi yok.'))
-                : 'Tamamlanmamış checklist maddesi yok.'}
-            </p>
+            <p className="muted home-checklist-empty">{emptyChecklistMessage}</p>
           ) : null}
         </div>
         {hiddenChecklistCount > 0 ? <p className="muted home-checklist-collapsed-note">+{hiddenChecklistCount} madde daha gizli</p> : null}
@@ -1619,16 +1853,27 @@ export function HomePage() {
           <div className="home-checklist-history">
             <div className="home-checklist-history-head" data-count={String(completedChecklistHistory.length)}>
               <strong>Checklist Geçmişi</strong>
+              <button type="button" className="secondary-btn slim" onClick={() => setShowChecklistHistory((prev) => !prev)}>
+                <span>{showChecklistHistory ? 'Gizle' : 'Göster'}</span>
+                <span className="home-checklist-history-count">{completedChecklistHistory.length}</span>
+              </button>
             </div>
-            {completedChecklistHistory.map((item) => (
-              <div key={`history-${item.id}`} className="home-checklist-history-item">
-                <div>
-                  <strong>{item.text}</strong>
-                  <small>{formatChecklistHistoryTime(item.completedAt || item.createdAt || Date.now(), 'tr')}</small>
+            {showChecklistHistory ? (
+              <div className="home-checklist-history-list">
+                {completedChecklistHistory.map((item) => (
+                  <div key={`history-${item.id}`} className="home-checklist-history-item">
+                    <div>
+                      <strong>{item.text}</strong>
+                      <small>{formatChecklistHistoryTime(item.completedAt || item.createdAt || Date.now(), 'tr')}</small>
+                    </div>
+                    {item.category ? <span className="chip checklist-chip" style={{ background: getChecklistCategoryTone(item.category).backgroundColor, borderColor: getChecklistCategoryTone(item.category).borderColor, color: getChecklistCategoryTone(item.category).textColor }}>{item.category}</span> : null}
+                    <button type="button" className="secondary-btn slim" onClick={() => toggleChecklistItem(item.id)}>Geri al</button>
+                  </div>
+                ))}
                 </div>
-                {item.category ? <span className="chip checklist-chip" style={{ background: getChecklistCategoryTone(item.category).backgroundColor, borderColor: getChecklistCategoryTone(item.category).borderColor, color: getChecklistCategoryTone(item.category).textColor }}>{item.category}</span> : null}
-              </div>
-            ))}
+            ) : (
+              <p className="muted home-checklist-history-note">Tamamlanan maddeler saklanıyor. Gerekirse Göster ile açıp geri alabilirsin.</p>
+            )}
           </div>
         ) : null}
         {isChecklistExpanded ? <p className="muted home-checklist-help">Bugün odağı, not, kategori ve yarına taşıma ile checklisti daha rahat yönetebilirsin.</p> : null}
