@@ -17,10 +17,25 @@ let firebaseCertCache = {
   certs: {},
 };
 
-const buildCorsHeaders = (origin, allowedOrigin) => {
+const getAllowedOrigins = (env) => {
+  const values = [
+    String(env.ALLOWED_ORIGIN || ''),
+    String(env.ALLOWED_ORIGINS || ''),
+  ].flatMap((value) => value.split(','));
+  return values.map((value) => value.trim()).filter(Boolean);
+};
+
+const getPrimaryAllowedOrigin = (env) => getAllowedOrigins(env)[0] || 'https://example.com';
+
+const isAllowedOriginValue = (value, allowedOrigins) => allowedOrigins.some((allowedOrigin) => (
+  value === allowedOrigin || value.startsWith(`${allowedOrigin}/`)
+));
+
+const buildCorsHeaders = (origin, env) => {
   const headers = new Headers();
-  if (allowedOrigin && origin === allowedOrigin) {
-    headers.set('Access-Control-Allow-Origin', allowedOrigin);
+  const allowedOrigins = getAllowedOrigins(env);
+  if (origin && allowedOrigins.includes(origin)) {
+    headers.set('Access-Control-Allow-Origin', origin);
     headers.set('Vary', 'Origin');
   }
   headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -152,18 +167,17 @@ const ensureAuthorized = async (request, env) => {
 };
 
 const isOriginAllowed = (request, env) => {
-  const allowedOrigin = String(env.ALLOWED_ORIGIN || '').trim();
-  if (!allowedOrigin) return false;
+  const allowedOrigins = getAllowedOrigins(env);
+  if (!allowedOrigins.length) return false;
   const origin = request.headers.get('Origin') || '';
   const referer = request.headers.get('Referer') || '';
-  if (origin === allowedOrigin) return true;
-  return referer.startsWith(`${allowedOrigin}/`) || referer === allowedOrigin;
+  if (origin && allowedOrigins.includes(origin)) return true;
+  return isAllowedOriginValue(referer, allowedOrigins);
 };
 
 const withCors = (response, request, env) => {
-  const allowedOrigin = String(env.ALLOWED_ORIGIN || '').trim();
   const origin = request.headers.get('Origin') || '';
-  const headers = buildCorsHeaders(origin, allowedOrigin);
+  const headers = buildCorsHeaders(origin, env);
   headers.forEach((value, key) => response.headers.set(key, value));
   return response;
 };
@@ -174,9 +188,8 @@ const ensureOrigin = (request, env) => {
 };
 
 const handleOptions = (request, env) => {
-  const allowedOrigin = String(env.ALLOWED_ORIGIN || '').trim();
   const origin = request.headers.get('Origin') || '';
-  const headers = buildCorsHeaders(origin, allowedOrigin);
+  const headers = buildCorsHeaders(origin, env);
   return new Response(null, { status: 204, headers });
 };
 
@@ -265,7 +278,7 @@ const handleAiChat = async (request, env) => {
       headers: {
         Authorization: `Bearer ${openRouterApiKey}`,
         'Content-Type': 'application/json',
-        'HTTP-Referer': String(env.ALLOWED_ORIGIN || 'https://example.com'),
+        'HTTP-Referer': getPrimaryAllowedOrigin(env),
         'X-Title': 'Recto',
       },
       body: JSON.stringify({

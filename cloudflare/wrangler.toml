@@ -7,5 +7,6 @@ enabled = true
 
 [vars]
 ALLOWED_ORIGIN = "https://ahmetyilmaz.me"
+ALLOWED_ORIGINS = "https://ahmetyilmaz.me,http://localhost:4173,http://127.0.0.1:4173"
 OPENROUTER_MODEL = "openrouter/free"
 FIREBASE_PROJECT_ID = "recto-app"

@@ -446,11 +446,10 @@ export function CekilisPage() {
   const wheelMetrics = useMemo(() => {
     const entryCount = drawEntries.length;
     const wheelSize = Math.min(940, Math.max(360, 360 + Math.max(0, Math.min(entryCount, 120) - 12) * 5.4));
-    const svgLabelX = entryCount > 90 ? 294 : entryCount > 64 ? 282 : entryCount > 40 ? 246 : entryCount > 24 ? 214 : 168;
-    const svgFontSize = entryCount > 90 ? 11 : entryCount > 64 ? 11.8 : entryCount > 40 ? 13.6 : entryCount > 24 ? 16 : 22;
-    const svgTextLength = entryCount > 90 ? 166 : entryCount > 64 ? 180 : entryCount > 40 ? 224 : entryCount > 24 ? 276 : 360;
-    const maxLabelChars = entryCount > 90 ? 20 : entryCount > 64 ? 22 : entryCount > 40 ? 28 : entryCount > 24 ? 34 : 48;
-    return { wheelSize, svgLabelX, svgFontSize, svgTextLength, maxLabelChars };
+    const svgLabelX = entryCount > 90 ? 292 : entryCount > 64 ? 286 : entryCount > 40 ? 256 : entryCount > 24 ? 230 : entryCount > 12 ? 218 : 232;
+    const svgFontSize = entryCount > 90 ? 22 : entryCount > 64 ? 25 : entryCount > 40 ? 28 : entryCount > 24 ? 31 : entryCount > 12 ? 36 : 42;
+    const maxLabelChars = entryCount > 90 ? 9 : entryCount > 64 ? 10 : entryCount > 40 ? 11 : entryCount > 24 ? 12 : entryCount > 12 ? 15 : 19;
+    return { wheelSize, svgLabelX, svgFontSize, maxLabelChars };
   }, [drawEntries.length]);
 
   return (
@@ -602,8 +601,6 @@ export function CekilisPage() {
                             x={wheelMetrics.svgLabelX}
                             y="6"
                             fontSize={wheelMetrics.svgFontSize}
-                            textLength={wheelMetrics.svgTextLength}
-                            lengthAdjust="spacingAndGlyphs"
                             transform={`translate(500 500) rotate(${centerAngle - 90})`}
                           >
                             {label}

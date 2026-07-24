@@ -103,9 +103,11 @@ wrangler deploy
 Bu repoda dogrulanmis worker ayari:
 
 - `ALLOWED_ORIGIN = "https://ahmetyilmaz.me"`
+- `ALLOWED_ORIGINS = "https://ahmetyilmaz.me,http://localhost:4173,http://127.0.0.1:4173"`
 - `FIREBASE_PROJECT_ID = "recto-app"`
 
 Deploy sonrasi olusan Worker adresini ana projedeki `.env` dosyasinda `VITE_WORKER_BASE_URL` olarak kullan.
+Yerelde API test edebilmek icin worker tarafinda `localhost:4173` ve `127.0.0.1:4173` originleri izinli olmalidir.
 
 ## Canliya Alma
 
