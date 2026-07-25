@@ -1,4 +1,4 @@
-const json = (data, init = {}) => {
+﻿const json = (data, init = {}) => {
   const headers = new Headers(init.headers || {});
   headers.set('Content-Type', 'application/json; charset=utf-8');
   return new Response(JSON.stringify(data), { ...init, headers });
@@ -61,7 +61,7 @@ const toUint8Array = (value) => {
 
 const parseJwt = (token) => {
   const parts = token.split('.');
-  if (parts.length !== 3) throw new Error('JWT formatı geçersiz.');
+  if (parts.length !== 3) throw new Error('JWT formatÄ± geÃ§ersiz.');
   const [encodedHeader, encodedPayload, encodedSignature] = parts;
   return {
     header: decodeBase64UrlJson(encodedHeader),
@@ -161,8 +161,11 @@ const ensureFirebaseAuth = async (request, env) => {
 };
 
 const ensureAuthorized = async (request, env) => {
-  const originError = ensureOrigin(request, env);
-  if (originError) return originError;
+  const hasBrowserOrigin = Boolean(request.headers.get('Origin') || request.headers.get('Referer'));
+  if (hasBrowserOrigin) {
+    const originError = ensureOrigin(request, env);
+    if (originError) return originError;
+  }
   return ensureFirebaseAuth(request, env);
 };
 
@@ -210,7 +213,7 @@ const handleDeepL = async (request, env) => {
     : ['https://api.deepl.com/v2/translate', 'https://api-free.deepl.com/v2/translate'];
 
   let lastStatus = 502;
-  let lastPayload = { message: 'DeepL servisine ulaşılamadı.' };
+  let lastPayload = { message: 'DeepL servisine ulaÅŸÄ±lamadÄ±.' };
 
   for (const deeplUrl of deeplUrls) {
     try {
@@ -236,7 +239,7 @@ const handleDeepL = async (request, env) => {
       lastPayload = payload;
     } catch {
       lastStatus = 502;
-      lastPayload = { message: 'DeepL servisine bağlanılamadı.' };
+      lastPayload = { message: 'DeepL servisine baÄŸlanÄ±lamadÄ±.' };
     }
   }
 
@@ -260,7 +263,7 @@ const handleAiChat = async (request, env) => {
   try {
     body = await request.json();
   } catch {
-    return withCors(json({ message: 'JSON body okunamadı.' }, { status: 400 }), request, env);
+    return withCors(json({ message: 'JSON body okunamadÄ±.' }, { status: 400 }), request, env);
   }
 
   const model = typeof body?.model === 'string' && body.model.trim() ? body.model.trim() : fallbackModel;
@@ -269,7 +272,7 @@ const handleAiChat = async (request, env) => {
   const maxTokens = typeof body?.max_tokens === 'number' ? body.max_tokens : 2048;
 
   if (messages.length === 0) {
-    return withCors(json({ message: 'Mesaj listesi boş olamaz.' }, { status: 400 }), request, env);
+    return withCors(json({ message: 'Mesaj listesi boÅŸ olamaz.' }, { status: 400 }), request, env);
   }
 
   try {
@@ -291,17 +294,17 @@ const handleAiChat = async (request, env) => {
 
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-      return withCors(json({ message: payload?.error?.message || `OpenRouter isteği başarısız (${response.status})` }, { status: response.status }), request, env);
+      return withCors(json({ message: payload?.error?.message || `OpenRouter isteÄŸi baÅŸarÄ±sÄ±z (${response.status})` }, { status: response.status }), request, env);
     }
 
     const content = String(payload?.choices?.[0]?.message?.content || '').trim();
     if (!content) {
-      return withCors(json({ message: 'Model boş yanıt döndürdü.' }, { status: 502 }), request, env);
+      return withCors(json({ message: 'Model boÅŸ yanÄ±t dÃ¶ndÃ¼rdÃ¼.' }, { status: 502 }), request, env);
     }
 
     return withCors(json({ content }), request, env);
   } catch {
-    return withCors(json({ message: 'OpenRouter servisine bağlanılamadı.' }, { status: 502 }), request, env);
+    return withCors(json({ message: 'OpenRouter servisine baÄŸlanÄ±lamadÄ±.' }, { status: 502 }), request, env);
   }
 };
 
@@ -321,35 +324,43 @@ const handleWeather = async (request, env) => {
   const city = String(url.searchParams.get('city') || '').trim();
   const district = String(url.searchParams.get('district') || '').trim();
   const neighborhood = String(url.searchParams.get('neighborhood') || '').trim();
-  if (!city) {
-    return withCors(json({ message: 'city parametresi gerekli.' }, { status: 400 }), request, env);
+  const requestedLat = Number(url.searchParams.get('lat'));
+  const requestedLon = Number(url.searchParams.get('lon'));
+  const hasCoordinates = Number.isFinite(requestedLat) && Number.isFinite(requestedLon);
+  if (!city && !hasCoordinates) {
+    return withCors(json({ message: 'city veya lat/lon parametresi gerekli.' }, { status: 400 }), request, env);
   }
 
   try {
-    const queryText = [neighborhood, district, city].filter(Boolean).join(',');
-    const geoResponse = await fetch(`https://api.openweathermap.org/geo/1.0/direct?q=${encodeURIComponent(queryText)}&limit=1&appid=${weatherApiKey}`);
-    const geoPayload = await geoResponse.json().catch(() => null);
-    if (!geoResponse.ok || !Array.isArray(geoPayload) || geoPayload.length === 0) {
-      return withCors(json({ message: 'Konum bulunamadı.' }, { status: 404 }), request, env);
+    let lat = requestedLat;
+    let lon = requestedLon;
+    if (!hasCoordinates) {
+      const queryText = [neighborhood, district, city].filter(Boolean).join(',');
+      const geoResponse = await fetch(`https://api.openweathermap.org/geo/1.0/direct?q=${encodeURIComponent(queryText)}&limit=1&appid=${weatherApiKey}`);
+      const geoPayload = await geoResponse.json().catch(() => null);
+      if (!geoResponse.ok || !Array.isArray(geoPayload) || geoPayload.length === 0) {
+        return withCors(json({ message: 'Konum bulunamadi.' }, { status: 404 }), request, env);
+      }
+
+      lat = Number(geoPayload[0].lat);
+      lon = Number(geoPayload[0].lon);
     }
 
-    const lat = Number(geoPayload[0].lat);
-    const lon = Number(geoPayload[0].lon);
     const weatherResponse = await fetch(`https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lon}&appid=${weatherApiKey}&units=metric&lang=tr`);
     const weatherPayload = await weatherResponse.json().catch(() => null);
     if (!weatherResponse.ok) {
-      return withCors(json({ message: weatherPayload?.message || 'Hava durumu alınamadı.' }, { status: weatherResponse.status }), request, env);
+      return withCors(json({ message: weatherPayload?.message || 'Hava durumu alinamadi.' }, { status: weatherResponse.status }), request, env);
     }
 
     const openMeteoResponse = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,weather_code,wind_speed_10m&forecast_days=2&timezone=auto`);
     const openMeteoPayload = await openMeteoResponse.json().catch(() => null);
     if (!openMeteoResponse.ok || !openMeteoPayload) {
-      return withCors(json({ message: 'Saatlik tahmin alınamadı.' }, { status: 502 }), request, env);
+      return withCors(json({ message: 'Saatlik tahmin alinamadi.' }, { status: 502 }), request, env);
     }
 
     return withCors(
       json({
-        cityName: city,
+        cityName: city || String(weatherPayload?.name || ''),
         districtName: district,
         neighborhoodName: neighborhood,
         weatherPayload,
@@ -359,10 +370,9 @@ const handleWeather = async (request, env) => {
       env
     );
   } catch {
-    return withCors(json({ message: 'Hava durumu servisine bağlanılamadı.' }, { status: 502 }), request, env);
+    return withCors(json({ message: 'Hava durumu servisine baglanilamadi.' }, { status: 502 }), request, env);
   }
 };
-
 const handleCalendarEvents = async (request, env) => {
   const authError = await ensureAuthorized(request, env);
   if (authError) return authError;
@@ -388,11 +398,11 @@ const handleCalendarEvents = async (request, env) => {
     const response = await fetch(apiUrl);
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-      return withCors(json({ message: payload?.error?.message || `Google Calendar isteği başarısız (${response.status})` }, { status: response.status }), request, env);
+      return withCors(json({ message: payload?.error?.message || `Google Calendar isteÄŸi baÅŸarÄ±sÄ±z (${response.status})` }, { status: response.status }), request, env);
     }
     return withCors(json(payload || {}), request, env);
   } catch {
-    return withCors(json({ message: 'Google Calendar servisine bağlanılamadı.' }, { status: 502 }), request, env);
+    return withCors(json({ message: 'Google Calendar servisine baÄŸlanÄ±lamadÄ±.' }, { status: 502 }), request, env);
   }
 };
 
@@ -423,11 +433,11 @@ const handleOmdb = async (request, env) => {
     const response = await fetch(omdbUrl.toString());
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-      return withCors(json({ message: payload?.Error || `OMDb isteği başarısız (${response.status})` }, { status: response.status }), request, env);
+      return withCors(json({ message: payload?.Error || `OMDb isteÄŸi baÅŸarÄ±sÄ±z (${response.status})` }, { status: response.status }), request, env);
     }
     return withCors(json(payload || {}), request, env);
   } catch {
-    return withCors(json({ message: 'OMDb servisine bağlanılamadı.' }, { status: 502 }), request, env);
+    return withCors(json({ message: 'OMDb servisine baÄŸlanÄ±lamadÄ±.' }, { status: 502 }), request, env);
   }
 };
 
@@ -575,3 +585,4 @@ export default {
     return withCors(json({ message: 'Not found' }, { status: 404 }), request, env);
   },
 };
+
