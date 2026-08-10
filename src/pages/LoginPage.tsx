@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../auth';
+import { useAuth } from '../authContext';
 import { collapseBuiltInSpecialDaysForList, resolveBuiltInSpecialDaysForYears } from '../builtInSpecialDays';
 import { auth, firebaseEnabled } from '../firebase';
 import type { SyncStorageKey } from '../syncKeys';
@@ -28,8 +28,10 @@ import type {
 export function LoginPage() {
   const { login, register, resetPassword, user } = useAuth();
   const navigate = useNavigate();
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [userName, setUserName] = useState('');
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const location = useLocation();
@@ -42,8 +44,14 @@ export function LoginPage() {
   const submit = async (mode: 'login' | 'register') => {
     try {
       setError('');
+      if (mode === 'register' && !userName.trim()) {
+        const message = 'Ana sayfada görünecek adınızı yazın.';
+        setError(message);
+        window.alert(message);
+        return;
+      }
       if (mode === 'login') await login(email, password);
-      else await register(email, password);
+      else await register(email, password, userName);
       navigate(returnTo, { replace: true });
     } catch (e: unknown) {
       const message = mapFirebaseAuthError(e);
@@ -103,8 +111,38 @@ export function LoginPage() {
           <div className="logo-frame login-logo-frame">
             <span className="login-logo" role="img" aria-label="Logo" />
           </div>
-          <h2 className="auth-title">Giriş Yap</h2>
-          <p className="auth-subtitle">Verilerini buluta kaydetmek için hesabınla devam et.</p>
+          <div className="auth-mode-tabs" role="tablist" aria-label="Oturum modu">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={authMode === 'login'}
+              className={authMode === 'login' ? 'auth-mode-tab active' : 'auth-mode-tab'}
+              onClick={() => {
+                setAuthMode('login');
+                setError('');
+              }}
+            >
+              Giriş Yap
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={authMode === 'register'}
+              className={authMode === 'register' ? 'auth-mode-tab active' : 'auth-mode-tab'}
+              onClick={() => {
+                setAuthMode('register');
+                setError('');
+              }}
+            >
+              Kayıt Ol
+            </button>
+          </div>
+          <h2 className="auth-title">{authMode === 'login' ? 'Giriş Yap' : 'Kayıt Ol'}</h2>
+          <p className="auth-subtitle">
+            {authMode === 'login'
+              ? 'Verilerini buluta kaydetmek için hesabınla devam et.'
+              : 'Yeni hesabını oluştur, verilerin cihazlar arasında senkron kalsın.'}
+          </p>
           {!firebaseEnabled ? <div className="warning">Firebase yapılandırması eksik. .env dosyasına VITE_FIREBASE alanlarını ekleyin.</div> : null}
           <input
             className="text-input"
@@ -113,6 +151,16 @@ export function LoginPage() {
             onChange={(e) => setEmail(e.target.value)}
             placeholder="E-posta"
           />
+          {authMode === 'register' ? (
+            <input
+              className="text-input"
+              type="text"
+              value={userName}
+              onChange={(e) => setUserName(e.target.value)}
+              placeholder="Adınız"
+              maxLength={40}
+            />
+          ) : null}
           <div className="password-field">
             <input
               className="text-input password-input"
@@ -122,7 +170,7 @@ export function LoginPage() {
               placeholder="Şifre"
               onKeyDown={(event) => {
                 if (event.key === 'Enter') {
-                  submit('login');
+                  submit(authMode);
                 }
               }}
             />
@@ -142,12 +190,24 @@ export function LoginPage() {
               )}
             </button>
           </div>
-          <div className="row wrap auth-forgot-row">
-            <button className="link-btn" onClick={() => void handleForgotPassword()}>Şifremi Unuttum</button>
-          </div>
+          {authMode === 'login' ? (
+            <div className="row wrap auth-forgot-row">
+              <button className="link-btn" onClick={() => void handleForgotPassword()}>Şifremi Unuttum</button>
+            </div>
+          ) : null}
           {error ? <div className="error">{error}</div> : null}
-          <button className="primary-btn full" onClick={() => submit('login')}>Giriş Yap</button>
-          <button className="secondary-btn full auth-register-btn" onClick={() => submit('register')}>Kayıt Ol</button>
+          <button className="primary-btn full" onClick={() => submit(authMode)}>
+            {authMode === 'login' ? 'Giriş Yap' : 'Kayıt Ol'}
+          </button>
+          <button
+            className="secondary-btn full auth-register-btn"
+            onClick={() => {
+              setAuthMode((prev) => (prev === 'login' ? 'register' : 'login'));
+              setError('');
+            }}
+          >
+            {authMode === 'login' ? 'Yeni hesap oluştur' : 'Zaten hesabım var'}
+          </button>
         </div>
       </div>
     </div>

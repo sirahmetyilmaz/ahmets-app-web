@@ -9,4 +9,17 @@ enabled = true
 ALLOWED_ORIGIN = "https://ahmetyilmaz.me"
 ALLOWED_ORIGINS = "https://ahmetyilmaz.me,http://localhost:4173,http://127.0.0.1:4173"
 OPENROUTER_MODEL = "openrouter/free"
+OPENROUTER_ALLOWED_MODELS = "openrouter/free"
 FIREBASE_PROJECT_ID = "recto-app"
+
+[[unsafe.bindings]]
+name = "API_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1001"
+simple = { limit = 120, period = 60 }
+
+[[unsafe.bindings]]
+name = "AI_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1002"
+simple = { limit = 10, period = 60 }

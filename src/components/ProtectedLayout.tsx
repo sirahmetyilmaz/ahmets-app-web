@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../auth';
+import { useAuth } from '../authContext';
 import { collapseBuiltInSpecialDaysForList, resolveBuiltInSpecialDaysForYears } from '../builtInSpecialDays';
 import { auth, firebaseEnabled } from '../firebase';
 import type { SyncStorageKey } from '../syncKeys';
@@ -42,7 +42,7 @@ import { TakvimPage } from '../pages/TakvimPage';
 import { TtsPage } from '../pages/TtsPage';
 
 export function ProtectedLayout() {
-  const { user, loading, logout, resetPassword, syncNow, syncing } = useAuth();
+  const { user, loading, logout, resetPassword, syncNow, syncing, updateProfileName, lastSyncAt, pendingSyncCount, syncError, isOnline } = useAuth();
   const location = useLocation();
   const currentTool = tools.find((tool) => tool.path === location.pathname) || tools[0];
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -76,7 +76,31 @@ export function ProtectedLayout() {
 
   const handleLogout = async () => {
     setAccountMenuOpen(false);
-    await logout();
+    try {
+      await logout();
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Çıkış yapılamadı.');
+    }
+  };
+
+  const handleProfileNameChange = async () => {
+    const currentName = localStorage.getItem(HOME_USER_NAME_KEY) || user?.displayName || '';
+    const nextName = window.prompt('Ana sayfada görünecek adınız', currentName);
+    if (nextName === null) return;
+    const normalizedName = nextName.trim().replace(/\s+/g, ' ');
+    if (!normalizedName) {
+      window.alert('Ad alanı boş olamaz.');
+      return;
+    }
+
+    try {
+      await updateProfileName(normalizedName);
+      setAccountMenuOpen(false);
+      window.alert('Adınız güncellendi.');
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Adınız güncellenemedi.';
+      window.alert(message);
+    }
   };
 
   if (loading) {
@@ -113,6 +137,17 @@ export function ProtectedLayout() {
             <button onClick={() => syncNow()} className="secondary-btn" disabled={syncing}>
               {syncing ? 'Senkronlanıyor...' : 'Şimdi Senkronla'}
             </button>
+            <Link
+              to="/yedekler"
+              className={`sync-status-box ${syncError || !isOnline ? 'warning' : ''}`}
+              title="Senkron merkezini aç"
+            >
+              <span className="sync-status-line">
+                <span className="sync-status-dot" />
+                {isOnline ? (pendingSyncCount > 0 ? `${pendingSyncCount} değişiklik bekliyor` : 'Bulutla güncel') : 'Çevrimdışı'}
+              </span>
+              <span>{syncError || (lastSyncAt ? `Son senkron: ${new Date(lastSyncAt).toLocaleString('tr-TR')}` : 'Henüz senkron bilgisi yok')}</span>
+            </Link>
             <div className="account-menu-wrap" ref={accountMenuRef}>
               <button onClick={() => setAccountMenuOpen((prev) => !prev)} className={accountMenuOpen ? 'secondary-btn account-menu-trigger open' : 'secondary-btn account-menu-trigger'}>
                 <span>Hesap</span>
@@ -120,7 +155,9 @@ export function ProtectedLayout() {
               </button>
               {accountMenuOpen ? (
                 <div className="account-menu-panel">
+                  <div className="account-menu-name">{localStorage.getItem(HOME_USER_NAME_KEY) || user?.displayName || 'Ad belirlenmedi'}</div>
                   <div className="account-menu-email">{user?.email || 'Oturum açık'}</div>
+                  <button onClick={() => void handleProfileNameChange()} className="account-menu-item">Adı Düzenle</button>
                   <button onClick={() => void handlePasswordChange()} className="account-menu-item">Şifre Değiştir</button>
                   <button onClick={() => void handleLogout()} className="account-menu-item danger">Çıkış Yap</button>
                 </div>

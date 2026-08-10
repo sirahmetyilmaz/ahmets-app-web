@@ -1,6 +1,8 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
+import { cloudflare } from "@cloudflare/vite-plugin";
+
 const createDeepLProxyPlugin = (deeplApiKey: string): Plugin => {
   const handleTranslate = async (req: any, res: any) => {
     if (req.method !== 'POST') {
@@ -76,7 +78,7 @@ export default defineConfig(({ mode }) => {
   const deeplApiKey = String(env.VITE_DEEPL_API_KEY || '').trim();
   return {
     base: '/app/',
-    plugins: [react(), createDeepLProxyPlugin(deeplApiKey)],
+    plugins: [react(), createDeepLProxyPlugin(deeplApiKey), cloudflare()],
     build: {
       rollupOptions: {
         output: {

@@ -5,7 +5,7 @@ React + Vite + TypeScript tabanli tek sayfa uygulama. Uygulama statik olarak yay
 ## Kurulum
 
 ```bash
-cd c:\Users\RRR\Desktop\recto-pc
+cd C:\Users\RRR\Desktop\ahmet-web
 npm install
 ```
 
@@ -86,13 +86,14 @@ Worker su endpointleri proxyler:
 - `/card-rates`
 
 Worker artik origin kontrolune ek olarak gecerli bir Firebase oturumu bekler.
+Worker ayrica kullanici bazli genel istek siniri, daha siki AI istek siniri ve izin verilen model/token siniri uygular.
 
 Kurulum:
 
 ```bash
 npm install -g wrangler
 wrangler login
-cd c:\Users\RRR\Desktop\recto-pc\cloudflare
+cd C:\Users\RRR\Desktop\ahmet-web\cloudflare
 wrangler secret put OPENROUTER_API_KEY
 wrangler secret put DEEPL_API_KEY
 wrangler secret put WEATHER_API_KEY
@@ -192,7 +193,7 @@ service cloud.firestore {
     match /users/{userId} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
 
-      match /appData/{docId} {
+      match /{document=**} {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
     }
@@ -222,10 +223,12 @@ Yedekleme icin iki alan kullanilir:
 ## Senkron Mantigi
 
 - Giris sonrasi buluttaki aktif veri yerel tarafa cekilir.
-- Yerelde daha buyuk bir liste varsa buluttaki daha kucuk listeyle ezilmez, birlestirilir.
+- Bekleyen yerel degisiklik yoksa bulut dogru kaynak kabul edilir; bulutta silinen veri eski cihazdan geri getirilmez.
+- Bekleyen yerel degisiklik buluta ulasmadan cikis tamamlanmaz.
 - Buluta yazmadan once mevcut bulut hali geri yuklenebilir yedege alinir; otomatik tam yedekler 30 dakikadan sik olusmaz.
 - Tekil kayit versiyonlari ayni anahtar icin 10 dakikadan sik yazilmaz.
 - Tam yedekler ve tekil versiyonlar son 30 kayitla sinirli tutulur.
+- Yeni tam yedekler bolum sayisi ve icerik butunlugu dogrulanarak geri yuklenir; JSON dosyasindan geri alma desteklenir.
 - Degisiklikler debounce edilerek otomatik senkronlanir.
 
 ## Dogrulama

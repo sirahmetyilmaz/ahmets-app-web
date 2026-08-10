@@ -87,6 +87,32 @@
   align-content: center;
 }
 
+.auth-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 5px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.auth-mode-tab {
+  min-height: 40px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-soft);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.auth-mode-tab.active {
+  color: #fff;
+  background: linear-gradient(180deg, rgba(47, 126, 247, 0.92), rgba(31, 91, 196, 0.78));
+  box-shadow: 0 12px 28px rgba(47, 126, 247, 0.2);
+}
+
 .text-input {
   width: 100%;
   background: rgba(4, 10, 20, 0.72);

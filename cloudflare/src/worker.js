@@ -1,4 +1,4 @@
-﻿const json = (data, init = {}) => {
+const json = (data, init = {}) => {
   const headers = new Headers(init.headers || {});
   headers.set('Content-Type', 'application/json; charset=utf-8');
   return new Response(JSON.stringify(data), { ...init, headers });
@@ -16,6 +16,11 @@ let firebaseCertCache = {
   expiresAt: 0,
   certs: {},
 };
+const verifiedAuthPayloads = new WeakMap();
+const MAX_AI_MESSAGES = 20;
+const MAX_AI_MESSAGE_CHARS = 8000;
+const MAX_AI_TOTAL_CHARS = 30000;
+const MAX_AI_BODY_BYTES = 65536;
 
 const getAllowedOrigins = (env) => {
   const values = [
@@ -61,7 +66,7 @@ const toUint8Array = (value) => {
 
 const parseJwt = (token) => {
   const parts = token.split('.');
-  if (parts.length !== 3) throw new Error('JWT formatÄ± geÃ§ersiz.');
+  if (parts.length !== 3) throw new Error('JWT formatı geçersiz.');
   const [encodedHeader, encodedPayload, encodedSignature] = parts;
   return {
     header: decodeBase64UrlJson(encodedHeader),
@@ -153,11 +158,22 @@ const ensureFirebaseAuth = async (request, env) => {
   }
 
   try {
-    await verifyFirebaseToken(authHeader.slice('Bearer '.length).trim(), env);
+    const payload = await verifyFirebaseToken(authHeader.slice('Bearer '.length).trim(), env);
+    verifiedAuthPayloads.set(request, payload);
     return null;
   } catch (error) {
     return withCors(json({ message: (error && error.message) || 'Oturum dogrulanamadi.' }, { status: 401 }), request, env);
   }
+};
+
+const ensureRateLimit = async (request, env, bindingName, scope) => {
+  const limiter = env[bindingName];
+  if (!limiter || typeof limiter.limit !== 'function') return null;
+  const payload = verifiedAuthPayloads.get(request);
+  const userId = typeof payload?.sub === 'string' ? payload.sub : 'unknown';
+  const result = await limiter.limit({ key: `${scope}:${userId}` });
+  if (result.success) return null;
+  return withCors(json({ message: 'Çok fazla istek gönderildi. Lütfen biraz bekleyip tekrar dene.' }, { status: 429 }), request, env);
 };
 
 const ensureAuthorized = async (request, env) => {
@@ -166,7 +182,9 @@ const ensureAuthorized = async (request, env) => {
     const originError = ensureOrigin(request, env);
     if (originError) return originError;
   }
-  return ensureFirebaseAuth(request, env);
+  const authError = await ensureFirebaseAuth(request, env);
+  if (authError) return authError;
+  return ensureRateLimit(request, env, 'API_RATE_LIMITER', new URL(request.url).pathname);
 };
 
 const isOriginAllowed = (request, env) => {
@@ -213,7 +231,7 @@ const handleDeepL = async (request, env) => {
     : ['https://api.deepl.com/v2/translate', 'https://api-free.deepl.com/v2/translate'];
 
   let lastStatus = 502;
-  let lastPayload = { message: 'DeepL servisine ulaÅŸÄ±lamadÄ±.' };
+  let lastPayload = { message: 'DeepL servisine ulaşılamadı.' };
 
   for (const deeplUrl of deeplUrls) {
     try {
@@ -239,7 +257,7 @@ const handleDeepL = async (request, env) => {
       lastPayload = payload;
     } catch {
       lastStatus = 502;
-      lastPayload = { message: 'DeepL servisine baÄŸlanÄ±lamadÄ±.' };
+      lastPayload = { message: 'DeepL servisine bağlanılamadı.' };
     }
   }
 
@@ -259,20 +277,43 @@ const handleAiChat = async (request, env) => {
     return withCors(json({ message: 'OpenRouter API key eksik.' }, { status: 500 }), request, env);
   }
 
+  const aiRateError = await ensureRateLimit(request, env, 'AI_RATE_LIMITER', 'ai-chat');
+  if (aiRateError) return aiRateError;
+
+  const contentLength = Number(request.headers.get('Content-Length') || 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_AI_BODY_BYTES) {
+    return withCors(json({ message: 'İstek içeriği çok büyük.' }, { status: 413 }), request, env);
+  }
+
   let body;
   try {
     body = await request.json();
   } catch {
-    return withCors(json({ message: 'JSON body okunamadÄ±.' }, { status: 400 }), request, env);
+    return withCors(json({ message: 'JSON body okunamadı.' }, { status: 400 }), request, env);
   }
 
-  const model = typeof body?.model === 'string' && body.model.trim() ? body.model.trim() : fallbackModel;
-  const messages = Array.isArray(body?.messages) ? body.messages : [];
-  const temperature = typeof body?.temperature === 'number' ? body.temperature : 0.7;
-  const maxTokens = typeof body?.max_tokens === 'number' ? body.max_tokens : 2048;
+  const allowedModels = String(env.OPENROUTER_ALLOWED_MODELS || fallbackModel)
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const model = allowedModels.includes(fallbackModel) ? fallbackModel : allowedModels[0];
+  const rawMessages = Array.isArray(body?.messages) ? body.messages : [];
+  const messages = rawMessages.slice(-MAX_AI_MESSAGES).flatMap((message) => {
+    const role = ['system', 'user', 'assistant'].includes(message?.role) ? message.role : null;
+    const content = typeof message?.content === 'string' ? message.content.trim().slice(0, MAX_AI_MESSAGE_CHARS) : '';
+    return role && content ? [{ role, content }] : [];
+  });
+  const totalMessageChars = messages.reduce((total, message) => total + message.content.length, 0);
+  const requestedTemperature = typeof body?.temperature === 'number' ? body.temperature : 0.7;
+  const temperature = Math.min(1, Math.max(0, requestedTemperature));
+  const requestedMaxTokens = typeof body?.max_tokens === 'number' ? body.max_tokens : 1024;
+  const maxTokens = Math.min(2048, Math.max(128, Math.round(requestedMaxTokens)));
 
-  if (messages.length === 0) {
-    return withCors(json({ message: 'Mesaj listesi boÅŸ olamaz.' }, { status: 400 }), request, env);
+  if (!model) {
+    return withCors(json({ message: 'İzin verilen bir yapay zekâ modeli yapılandırılmamış.' }, { status: 500 }), request, env);
+  }
+  if (messages.length === 0 || totalMessageChars > MAX_AI_TOTAL_CHARS) {
+    return withCors(json({ message: 'Mesaj listesi boş veya çok büyük.' }, { status: 400 }), request, env);
   }
 
   try {
@@ -294,17 +335,17 @@ const handleAiChat = async (request, env) => {
 
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-      return withCors(json({ message: payload?.error?.message || `OpenRouter isteÄŸi baÅŸarÄ±sÄ±z (${response.status})` }, { status: response.status }), request, env);
+      return withCors(json({ message: payload?.error?.message || `OpenRouter isteği başarısız (${response.status})` }, { status: response.status }), request, env);
     }
 
     const content = String(payload?.choices?.[0]?.message?.content || '').trim();
     if (!content) {
-      return withCors(json({ message: 'Model boÅŸ yanÄ±t dÃ¶ndÃ¼rdÃ¼.' }, { status: 502 }), request, env);
+      return withCors(json({ message: 'Model boş yanıt döndürdü.' }, { status: 502 }), request, env);
     }
 
     return withCors(json({ content }), request, env);
   } catch {
-    return withCors(json({ message: 'OpenRouter servisine baÄŸlanÄ±lamadÄ±.' }, { status: 502 }), request, env);
+    return withCors(json({ message: 'OpenRouter servisine bağlanılamadı.' }, { status: 502 }), request, env);
   }
 };
 
@@ -398,11 +439,11 @@ const handleCalendarEvents = async (request, env) => {
     const response = await fetch(apiUrl);
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-      return withCors(json({ message: payload?.error?.message || `Google Calendar isteÄŸi baÅŸarÄ±sÄ±z (${response.status})` }, { status: response.status }), request, env);
+      return withCors(json({ message: payload?.error?.message || `Google Calendar isteği başarısız (${response.status})` }, { status: response.status }), request, env);
     }
     return withCors(json(payload || {}), request, env);
   } catch {
-    return withCors(json({ message: 'Google Calendar servisine baÄŸlanÄ±lamadÄ±.' }, { status: 502 }), request, env);
+    return withCors(json({ message: 'Google Calendar servisine bağlanılamadı.' }, { status: 502 }), request, env);
   }
 };
 
@@ -433,11 +474,11 @@ const handleOmdb = async (request, env) => {
     const response = await fetch(omdbUrl.toString());
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-      return withCors(json({ message: payload?.Error || `OMDb isteÄŸi baÅŸarÄ±sÄ±z (${response.status})` }, { status: response.status }), request, env);
+      return withCors(json({ message: payload?.Error || `OMDb isteği başarısız (${response.status})` }, { status: response.status }), request, env);
     }
     return withCors(json(payload || {}), request, env);
   } catch {
-    return withCors(json({ message: 'OMDb servisine baÄŸlanÄ±lamadÄ±.' }, { status: 502 }), request, env);
+    return withCors(json({ message: 'OMDb servisine bağlanılamadı.' }, { status: 502 }), request, env);
   }
 };
 
