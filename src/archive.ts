@@ -71,15 +71,103 @@ export const getArchiveSourceLabel = (source: ArchiveSource) => {
   return 'Sinema';
 };
 
+/** Where each archive source lives in the app (used by "Kaynağa git"). */
+export const ARCHIVE_SOURCE_ROUTES: Record<ArchiveSource, string> = {
+  goal: '/home',
+  checklist: '/home',
+  countdown: '/home',
+  calendar: '/takvim',
+  note: '/notdefteri',
+  book: '/kitaplik',
+  cinema: '/sinema',
+};
+
+/** Device-local (not synced) auto-cleanup setting for stored archive entries: 0 = off. */
+export const ARCHIVE_AUTO_CLEANUP_LOCAL_KEY = '@ArsivLocal:autoCleanupDays';
+export const ARCHIVE_AUTO_CLEANUP_OPTIONS = [0, 90, 180] as const;
+export type ArchiveAutoCleanupDays = (typeof ARCHIVE_AUTO_CLEANUP_OPTIONS)[number];
+
+export const readArchiveAutoCleanupDays = (): ArchiveAutoCleanupDays => {
+  try {
+    const value = Number(localStorage.getItem(ARCHIVE_AUTO_CLEANUP_LOCAL_KEY) || 0);
+    return value === 90 || value === 180 ? value : 0;
+  } catch {
+    return 0;
+  }
+};
+
+export const writeArchiveAutoCleanupDays = (days: ArchiveAutoCleanupDays) => {
+  try {
+    if (days) localStorage.setItem(ARCHIVE_AUTO_CLEANUP_LOCAL_KEY, String(days));
+    else localStorage.removeItem(ARCHIVE_AUTO_CLEANUP_LOCAL_KEY);
+  } catch {
+    // Optional preference.
+  }
+};
+
+/**
+ * Device-local time of the last automatic cleanup. The archive itself is synced, so a cleanup
+ * removes entries on every device; it runs at most once a day (not on every page visit).
+ */
+const ARCHIVE_AUTO_CLEANUP_LAST_RUN_LOCAL_KEY = '@ArsivLocal:autoCleanupLastRunAt';
+const ARCHIVE_AUTO_CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+export const isArchiveAutoCleanupDue = (now = Date.now()) => {
+  try {
+    const last = Number(localStorage.getItem(ARCHIVE_AUTO_CLEANUP_LAST_RUN_LOCAL_KEY) || 0);
+    return !Number.isFinite(last) || last <= 0 || last > now || now - last >= ARCHIVE_AUTO_CLEANUP_INTERVAL_MS;
+  } catch {
+    return false;
+  }
+};
+
+export const markArchiveAutoCleanupRan = (now = Date.now()) => {
+  try {
+    localStorage.setItem(ARCHIVE_AUTO_CLEANUP_LAST_RUN_LOCAL_KEY, String(now));
+  } catch {
+    // Optional bookkeeping.
+  }
+};
+
+/** Removes stored entries older than `days`; returns the removed entries (for undo). */
+export const pruneStoredArchiveItems = (days: number): ArchiveItem[] => {
+  if (!days) return [];
+  const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+  const current = loadArchiveItems();
+  if (!Array.isArray(current)) return [];
+  const removed = current.filter((item) => typeof item.archivedAt === 'number' && item.archivedAt < cutoff);
+  if (!removed.length) return [];
+  const removedIds = new Set(removed.map((item) => item.id));
+  saveArchiveItems(current.filter((item) => !removedIds.has(item.id)));
+  return removed;
+};
+
+/** Puts previously removed entries back (re-reads storage first, so nothing newer is lost). */
+export const reinsertStoredArchiveItems = (items: ArchiveItem[]) => {
+  if (!items.length) return;
+  const current = loadArchiveItems();
+  const currentIds = new Set((Array.isArray(current) ? current : []).map((item) => item.id));
+  saveArchiveItems([...(Array.isArray(current) ? current : []), ...items.filter((item) => !currentIds.has(item.id))]);
+};
+
+/** yyyy-MM-dd in the device's local time zone (toISOString would give the UTC date). */
+const toLocalDateKey = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+const NOTE_TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
 export const buildDynamicArchiveItems = () => {
   const now = Date.now();
-  const todayKey = new Date().toISOString().slice(0, 10);
-  const countdowns = loadJson<CountdownItem[]>(COUNTDOWNS_ARRAY_KEY, []);
-  const checklist = loadJson<WeeklyChecklistItem[]>(WEEKLY_CHECKLIST_KEY, []);
-  const notesTrash = loadJson<DeletedNoteItem[]>(NOTES_TRASH_KEY, []);
-  const books = loadJson<BookItem[]>(KITAPLIK_BOOKS_KEY, []);
-  const cinemaItems = loadJson<CinemaItem[]>(SINEMA_LIST_KEY, []);
-  const customEvents = loadJson<CustomEvent[]>(CUSTOM_EVENTS_KEY, []);
+  const todayKey = toLocalDateKey(new Date());
+  const asArray = <T,>(value: T[] | unknown): T[] => (Array.isArray(value) ? value.filter((entry) => entry && typeof entry === 'object') : []);
+  const countdowns = asArray<CountdownItem>(loadJson<unknown>(COUNTDOWNS_ARRAY_KEY, []));
+  const checklist = asArray<WeeklyChecklistItem>(loadJson<unknown>(WEEKLY_CHECKLIST_KEY, []));
+  // Only notes still inside the 30-day trash window (older ones are purged by Not Defteri).
+  const notesTrash = asArray<DeletedNoteItem>(loadJson<unknown>(NOTES_TRASH_KEY, []))
+    .filter((item) => item.note && typeof item.note === 'object' && typeof item.deletedAt === 'number' && item.deletedAt + NOTE_TRASH_RETENTION_MS > now);
+  const books = asArray<BookItem>(loadJson<unknown>(KITAPLIK_BOOKS_KEY, []));
+  const cinemaItems = asArray<CinemaItem>(loadJson<unknown>(SINEMA_LIST_KEY, []));
+  const customEvents = asArray<CustomEvent>(loadJson<unknown>(CUSTOM_EVENTS_KEY, []));
 
   const completedChecklistItems = checklist
     .filter((item) => item.done)
@@ -100,7 +188,7 @@ export const buildDynamicArchiveItems = () => {
       source: 'countdown',
       reason: 'expired',
       title: item.title,
-      date: item.targetDate.slice(0, 10),
+      date: toLocalDateKey(new Date(item.targetDate)),
       archivedAt: new Date(item.targetDate).getTime(),
       originalId: item.id,
       payload: item,
@@ -111,7 +199,7 @@ export const buildDynamicArchiveItems = () => {
     source: 'note',
     reason: 'trash',
     title: item.note.title || 'Başlıksız Not',
-    description: item.note.content,
+    description: typeof item.note.content === 'string' ? item.note.content : undefined,
     archivedAt: item.deletedAt,
     originalId: item.note.id,
     payload: item,

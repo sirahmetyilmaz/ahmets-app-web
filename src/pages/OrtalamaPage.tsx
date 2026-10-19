@@ -1,132 +1,224 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../authContext';
-import { collapseBuiltInSpecialDaysForList, resolveBuiltInSpecialDaysForYears } from '../builtInSpecialDays';
-import { auth, firebaseEnabled } from '../firebase';
-import type { SyncStorageKey } from '../syncKeys';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  tools, ToolIcon, WORKER_BASE_URL, OPENROUTER_MODEL, DEEPL_TRANSLATE_URL, AI_CHAT_API_URL, WEATHER_API_URL, GOOGLE_CALENDAR_API_URL,
-  TURKISH_HOLIDAYS_CALENDAR_ID, OMDB_API_URL, CARD_RATES_API_URL, CHATS_STORAGE_KEY, CURRENT_CHAT_ID_KEY, LEARNED_WORDS_KEY, RECENT_SEARCHES_KEY, NOTES_ARRAY_KEY,
-  NOTES_TRASH_KEY, NOTES_DRAFT_KEY, HOME_DRAFT_KEY, CALENDAR_DRAFT_KEY, SINEMA_DRAFT_KEY, KITAPLIK_DRAFT_KEY, CREDIT_CARD_MIN_DRAFT_KEY, CREDIT_CARD_DELAY_DRAFT_KEY,
-  CASH_ADVANCE_DRAFT_KEY, NOTES_TRASH_RETENTION_MS, HIDDEN_ROLE_PROMPT, GOAL_KEY, WEEKLY_CHECKLIST_KEY, COUNTDOWNS_ARRAY_KEY, CUSTOM_EVENTS_KEY, FIXED_ANNUAL_EVENTS_KEY,
-  ORTALAMA_VIZE_YUZDE_KEY, ORTALAMA_FINAL_YUZDE_KEY, ORTALAMA_PASSING_AVERAGE_KEY, ORTALAMA_MIN_FINAL_GRADE_KEY, TTS_TEXT_KEY, TTS_SETTINGS_KEY, CEKILIS_STATE_KEY, SINEMA_LIST_KEY,
-  KITAPLIK_BOOKS_KEY, METIN_ANALIZ_TEXT_KEY, WEATHER_CITY_KEY, WEATHER_DISTRICT_KEY, WEATHER_NEIGHBORHOOD_KEY, HOME_USER_NAME_KEY, DEFAULT_CREDIT_CARD_RATES, loadJson,
-  saveJson, getFixedEventTypeLabel, getFixedEventDisplayTitle, getFixedEventQuickLookTitle, getNextFixedAnnualEventDate, getSourceChipClassName, getFixedEventChipClassName, getSourceChipLabel,
-  getTurkishPossessiveName, normalizeNote, loadNoteDraft, getTodayDateKey, downloadTextFile, copyText, chunkSpeechText, normalizeUrl,
-  normalizeBookSuggestionToken, dedupeBookSuggestions, fetchWithWorkerAuth, normalizeCinemaStatus, normalizeCinemaCategory, formatMinutesLabel, normalizeDurationByCategory, formatTimestamp,
-  normalizeCinemaItem, nextCinemaStatus, normalizeBookStatus, inferDatesByBookStatus, normalizeBook, getNextBookStatus, parseDurationToMinutes, getGreetingByHour,
-  getSeasonInfo, getOutfitSuggestion, formatHourMinuteInput, isValidHourMinute, toMinuteValue, formatDateTurkish, formatDateRangeTurkish, formatDateTimeTurkish,
-  getDailyStableIndex, pickDailyStableItem, normalizeLocationText, buildLocationLabel, mapFirebaseAuthError, fetchCreditCardRates
+  loadJson,
+  ORTALAMA_FINAL_YUZDE_KEY,
+  ORTALAMA_MIN_FINAL_GRADE_KEY,
+  ORTALAMA_PASSING_AVERAGE_KEY,
+  ORTALAMA_VIZE_YUZDE_KEY,
+  saveJson,
 } from '../app/shared';
-import type {
-  ToolDefinition, IconName, TranslationDirection, LearnedWordItem, RecentSearchItem, ApiHistoryItem, AhmetMessage, ChatSession,
-  NoteItem, DeletedNoteItem, GoalItem, WeeklyChecklistItem, CountdownItem, CustomEvent, FixedAnnualEvent, CekilisPersistedState,
-  CinemaDrawType, FilmLengthFilter, TtsPersistedSettings, CinemaItem, BookItem, BookCoverSuggestion, HomeWeather, HomeHourlyForecastItem,
-  UpcomingMonthlyEvent, CreditCardRates
-} from '../app/shared';
+import { formatNumberTr } from '../app/numberFormat';
+import { AgnoPanel, BandEditor } from './finance/AgnoPanel';
+import { Explain, Field, FinanceCard, Kpi, Note } from './finance/FinanceUi';
+import {
+  buildRequirementTable,
+  evaluateCourse,
+  getBands,
+  letterForScore,
+  normalizeAgnoState,
+  parseGradeNumber,
+  requiredFinalForPass,
+  validateCourseSettings,
+  type AgnoState,
+  type CourseSettings,
+  type Requirement,
+} from './finance/gradeMath';
+
+const AGNO_KEY = '@OrtalamaApp:agno';
+const TAB_KEY = 'ahmetWeb:ortalamaTab';
+
+const readSetting = (key: string, fallback: string) => {
+  const value = localStorage.getItem(key);
+  return value === null ? fallback : value;
+};
+
+/** Persists a synced setting only when the text is valid (invalid text stays local to the form). */
+function usePersistedSetting(key: string, text: string, valid: boolean) {
+  useEffect(() => {
+    if (!valid) return;
+    const value = text.trim();
+    if (localStorage.getItem(key) !== value) localStorage.setItem(key, value);
+  }, [key, text, valid]);
+}
+
+export const formatGrade = (value: number) => formatNumberTr(value, 2);
+
+export function describeRequirement(requirement: Requirement): { value: string; note: string; tone?: 'good' | 'bad' } {
+  if (requirement.status === 'noFinalWeight') return { value: '--', note: 'Final ağırlığı 0; finalle değişmez.' };
+  if (requirement.status === 'impossible') return { value: 'Mümkün değil', note: `Finalden 100 alsan bile ortalama ${formatGrade(requirement.maxAverage)} olur.`, tone: 'bad' };
+  if (requirement.status === 'already') {
+    return requirement.onlyMinFinal
+      ? { value: formatGrade(requirement.value as number), note: 'Ortalama koşulu zaten sağlanıyor; yalnızca minimum final gerekli.', tone: 'good' }
+      : { value: '0', note: 'Final 0 yeter — zaten geçiyorsun.', tone: 'good' };
+  }
+  return { value: formatGrade(requirement.value as number), note: requirement.onlyMinFinal ? 'Minimum final notu belirleyici.' : 'En az bu not (yukarı yuvarlandı).' };
+}
 
 export function OrtalamaPage() {
-  const [vize, setVize] = useState('');
-  const [final, setFinal] = useState('');
-  const [vizeYuzde, setVizeYuzde] = useState(() => localStorage.getItem(ORTALAMA_VIZE_YUZDE_KEY) ?? '40');
-  const [finalYuzde, setFinalYuzde] = useState(() => localStorage.getItem(ORTALAMA_FINAL_YUZDE_KEY) ?? '60');
-  const [passingAverage, setPassingAverage] = useState(() => localStorage.getItem(ORTALAMA_PASSING_AVERAGE_KEY) ?? '60');
-  const [minFinalGrade, setMinFinalGrade] = useState(() => localStorage.getItem(ORTALAMA_MIN_FINAL_GRADE_KEY) ?? '50');
-  const [result, setResult] = useState('');
+  const [tab, setTab] = useState<'course' | 'agno'>(() => {
+    try {
+      return sessionStorage.getItem(TAB_KEY) === 'agno' ? 'agno' : 'course';
+    } catch {
+      return 'course';
+    }
+  });
+  const [agno, setAgno] = useState<AgnoState>(() => normalizeAgnoState(loadJson<unknown>(AGNO_KEY, {})));
+  const firstSaveRef = useRef(true);
 
-  useEffect(() => localStorage.setItem(ORTALAMA_VIZE_YUZDE_KEY, vizeYuzde), [vizeYuzde]);
-  useEffect(() => localStorage.setItem(ORTALAMA_FINAL_YUZDE_KEY, finalYuzde), [finalYuzde]);
-  useEffect(() => localStorage.setItem(ORTALAMA_PASSING_AVERAGE_KEY, passingAverage), [passingAverage]);
-  useEffect(() => localStorage.setItem(ORTALAMA_MIN_FINAL_GRADE_KEY, minFinalGrade), [minFinalGrade]);
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(TAB_KEY, tab);
+    } catch {
+      // ignore
+    }
+  }, [tab]);
 
-  const midtermValue = Number(vize);
-  const finalValue = Number(final);
-  const midtermWeight = Number(vizeYuzde) / 100;
-  const finalWeight = Number(finalYuzde) / 100;
-  const weightedAveragePreview =
-    Number.isFinite(midtermValue) && Number.isFinite(finalValue) && Number.isFinite(midtermWeight) && Number.isFinite(finalWeight)
-      ? (midtermValue * midtermWeight) + (finalValue * finalWeight)
-      : null;
-  const requiredFinalForPass =
-    Number.isFinite(midtermValue) && Number.isFinite(midtermWeight) && Number.isFinite(finalWeight) && finalWeight > 0
-      ? Math.max(Number(minFinalGrade) || 0, (Number(passingAverage) - (midtermValue * midtermWeight)) / finalWeight)
-      : null;
-
-  const calculate = () => {
-    const midterm = midtermValue;
-    const finalGrade = finalValue;
-    const passLimit = Number(passingAverage);
-    const minFinal = Number(minFinalGrade || 0);
-    if ([midterm, finalGrade, midtermWeight, finalWeight, passLimit].some((item) => Number.isNaN(item))) {
-      setResult('Lütfen tüm not ve ayar alanlarını geçerli sayılarla doldurun.');
+  // Only user edits are written; opening the page never rewrites (and re-syncs) the stored value.
+  useEffect(() => {
+    if (firstSaveRef.current) {
+      firstSaveRef.current = false;
       return;
     }
-    if (midterm < 0 || midterm > 100 || finalGrade < 0 || finalGrade > 100) {
-      setResult('Notlar 0-100 aralığında olmalı.');
-      return;
-    }
-    const avg = (midterm * midtermWeight) + (finalGrade * finalWeight);
-    const passed = avg >= passLimit && finalGrade >= minFinal;
-    setResult(`Ortalama: ${avg.toFixed(2)} — ${passed ? 'GEÇTİNİZ 🎉' : 'KALDINIZ 😔'}`);
-  };
+    saveJson(AGNO_KEY, agno);
+  }, [agno]);
 
   return (
-    <section>
-      <div className="utility-summary-grid">
-        <div className="utility-summary-card accent">
-          <span>Anlık ortalama</span>
-          <strong>{weightedAveragePreview === null ? '--' : weightedAveragePreview.toFixed(2)}</strong>
-          <small>Girilen notlara göre canlı önizleme</small>
-        </div>
-        <div className="utility-summary-card">
-          <span>Geçmek için final</span>
-          <strong>{requiredFinalForPass === null ? '--' : `${Math.max(0, requiredFinalForPass).toFixed(1)}`}</strong>
-          <small>Geçme koşulu ve minimum final birlikte hesaplanır</small>
-        </div>
-        <div className="utility-summary-card">
-          <span>Geçme eşiği</span>
-          <strong>{passingAverage || '60'}</strong>
-          <small>Opsiyonel minimum final: {minFinalGrade || 'Yok'}</small>
-        </div>
+    <section className="finance-page">
+      <div className="home-pill-row finance-tabs" role="tablist" aria-label="Ortalama araçları">
+        <button type="button" role="tab" aria-selected={tab === 'course'} className={`home-pill${tab === 'course' ? ' active' : ''}`} onClick={() => setTab('course')}>Ders ortalaması</button>
+        <button type="button" role="tab" aria-selected={tab === 'agno'} className={`home-pill${tab === 'agno' ? ' active' : ''}`} onClick={() => setTab('agno')}>AGNO (dönem / genel)</button>
       </div>
-      <div className="two-col">
-        <div className="card">
-          <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="calculator" className="tool-icon" /></span><span>Notlar</span></h3>
-          <p className="muted">Buraya ders notlarını giriyorsun. Sağdaki ayarlarla hesaplama ağırlığı belirlenir.</p>
-          <div className="row wrap">
-            <input className="text-input slim" value={vize} onChange={(e) => setVize(e.target.value)} placeholder="Vize Notu" />
-            <input className="text-input slim" value={final} onChange={(e) => setFinal(e.target.value)} placeholder="Final Notu" />
-            <button className="primary-btn" onClick={calculate}>Hesapla</button>
-          </div>
-          {result ? <div className="result-box">{result}</div> : null}
-        </div>
-        <div className="card">
-          <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="spark" className="tool-icon" /></span><span>Ayarlar</span></h3>
-          <p className="muted">Örn: Vize 40 / Final 60, geçme ortalaması 60, minimum final 50.</p>
-          <div className="settings-form-grid">
-            <label className="settings-field">
-              <span>Vize etkisi</span>
-              <small>Ortalamaya vizenin kaç puan etki ettiği yüzde olarak hesaplanır.</small>
-              <input className="text-input" value={vizeYuzde} onChange={(e) => setVizeYuzde(e.target.value)} placeholder="Örnek: 40" />
-            </label>
-            <label className="settings-field">
-              <span>Final etkisi</span>
-              <small>Final notunun genel ortalamadaki ağırlığını belirler.</small>
-              <input className="text-input" value={finalYuzde} onChange={(e) => setFinalYuzde(e.target.value)} placeholder="Örnek: 60" />
-            </label>
-            <label className="settings-field">
-              <span>Geçme ortalaması</span>
-              <small>Dersi geçebilmek için gereken toplam ortalama eşiği.</small>
-              <input className="text-input" value={passingAverage} onChange={(e) => setPassingAverage(e.target.value)} placeholder="Örnek: 60" />
-            </label>
-            <label className="settings-field">
-              <span>Minimum final notu</span>
-              <small>Opsiyonel. Boş bırakırsan sadece genel ortalama eşiğine göre hesaplanır.</small>
-              <input className="text-input" value={minFinalGrade} onChange={(e) => setMinFinalGrade(e.target.value)} placeholder="Örnek: 50" />
-            </label>
-          </div>
-        </div>
-      </div>
+      {tab === 'course' ? <CourseCalculator agno={agno} onAgnoChange={setAgno} /> : <AgnoPanel state={agno} onChange={setAgno} />}
     </section>
+  );
+}
+
+function CourseCalculator({ agno, onAgnoChange }: { agno: AgnoState; onAgnoChange: (producer: (state: AgnoState) => AgnoState) => void }) {
+  const [vize, setVize] = useState('');
+  const [final, setFinal] = useState('');
+  const [vizeYuzde, setVizeYuzde] = useState(() => readSetting(ORTALAMA_VIZE_YUZDE_KEY, '40'));
+  const [finalYuzde, setFinalYuzde] = useState(() => readSetting(ORTALAMA_FINAL_YUZDE_KEY, '60'));
+  const [passingAverage, setPassingAverage] = useState(() => readSetting(ORTALAMA_PASSING_AVERAGE_KEY, '60'));
+  const [minFinalGrade, setMinFinalGrade] = useState(() => readSetting(ORTALAMA_MIN_FINAL_GRADE_KEY, '50'));
+
+  const validation = validateCourseSettings({ midterm: vizeYuzde, final: finalYuzde, passMark: passingAverage, minFinal: minFinalGrade });
+  usePersistedSetting(ORTALAMA_VIZE_YUZDE_KEY, vizeYuzde, validation.midtermPercent !== null);
+  usePersistedSetting(ORTALAMA_FINAL_YUZDE_KEY, finalYuzde, validation.finalPercent !== null);
+  usePersistedSetting(ORTALAMA_PASSING_AVERAGE_KEY, passingAverage, validation.passMark !== null);
+  usePersistedSetting(ORTALAMA_MIN_FINAL_GRADE_KEY, minFinalGrade, validation.minFinal !== undefined);
+
+  const settings: CourseSettings | null =
+    validation.midtermPercent !== null && validation.finalPercent !== null && validation.passMark !== null && validation.minFinal !== undefined
+      ? { midtermPercent: validation.midtermPercent, finalPercent: validation.finalPercent, passMark: validation.passMark, minFinal: validation.minFinal }
+      : null;
+
+  const gradeError = (text: string) => {
+    if (!text.trim()) return undefined;
+    const value = parseGradeNumber(text);
+    return Number.isFinite(value) && value >= 0 && value <= 100 ? undefined : 'Not 0–100 arasında olmalı.';
+  };
+  const vizeError = gradeError(vize);
+  const finalError = gradeError(final);
+  const midterm = vize.trim() && !vizeError ? parseGradeNumber(vize) : null;
+  const finalValue = final.trim() && !finalError ? parseGradeNumber(final) : null;
+  const bands = getBands(agno);
+
+  const evaluation = settings && midterm !== null && finalValue !== null ? evaluateCourse(midterm, finalValue, settings) : null;
+  const requirement = settings && midterm !== null ? requiredFinalForPass(midterm, settings) : null;
+  const table = useMemo(() => (settings && midterm !== null ? buildRequirementTable(midterm, settings, bands) : []), [settings?.midtermPercent, settings?.finalPercent, settings?.passMark, settings?.minFinal, midterm, bands]);
+  const requirementInfo = requirement ? describeRequirement(requirement) : null;
+  const letter = evaluation && !evaluation.belowMinFinal ? letterForScore(evaluation.average, bands) : evaluation ? bands[bands.length - 1] : null;
+
+  const failReasons = evaluation && !evaluation.passed
+    ? [
+        evaluation.belowAverage ? `ortalama ${formatGrade(evaluation.average)}, geçme notu ${formatNumberTr(settings?.passMark ?? 0)} altında` : null,
+        evaluation.belowMinFinal ? `final notu minimum ${formatNumberTr(settings?.minFinal ?? 0)} altında` : null,
+      ].filter(Boolean)
+    : [];
+
+  return (
+    <>
+      <div className="finance-kpis wide">
+        <Kpi label="Ortalama" value={evaluation ? formatGrade(evaluation.average) : '--'} sub={letter ? `Harf: ${letter.letter}` : 'Vize ve finali gir'} tone="accent" />
+        <Kpi
+          label="Durum"
+          value={evaluation ? (evaluation.passed ? 'GEÇTİN' : 'KALDIN') : '--'}
+          sub={evaluation ? (evaluation.passed ? 'Tüm koşullar sağlandı' : `Neden: ${failReasons.join(' ve ')}`) : 'Canlı hesaplanır'}
+          tone={evaluation ? (evaluation.passed ? 'good' : 'bad') : undefined}
+        />
+        <Kpi label="Geçmek için final" value={requirementInfo ? requirementInfo.value : '--'} sub={requirementInfo ? requirementInfo.note : 'Vize notunu gir'} tone={requirementInfo?.tone} />
+      </div>
+
+      <div className="finance-layout">
+        <FinanceCard title="Notlar" icon="calculator">
+          <div className="finance-form-grid two">
+            <Field label="Vize notu" hint="0–100" error={vizeError}>
+              <input className="text-input home-input" inputMode="decimal" value={vize} onChange={(event) => setVize(event.target.value)} placeholder="Örn: 46" />
+            </Field>
+            <Field label="Final notu" hint="Boş bırakırsan gereken final hesaplanır." error={finalError}>
+              <input className="text-input home-input" inputMode="decimal" value={final} onChange={(event) => setFinal(event.target.value)} placeholder="Örn: 66" />
+            </Field>
+          </div>
+          {!settings ? <Note tone="warn">Ağırlık ve geçme ayarlarında hata var; düzeltene kadar hesaplanmaz ve kaydedilmez.</Note> : null}
+          {evaluation ? (
+            <div className={`finance-verdict ${evaluation.passed ? 'good' : 'bad'}`} role="status">
+              <strong>Ortalama {formatGrade(evaluation.average)} — {evaluation.passed ? 'GEÇTİNİZ' : 'KALDINIZ'}</strong>
+              {!evaluation.passed ? <span>Neden: {failReasons.join(' ve ')}.</span> : null}
+            </div>
+          ) : null}
+          {table.length ? (
+            <div className="finance-table-wrap">
+              <table className="finance-table finance-stack-table">
+                <caption>Hangi not için finalden kaç almalıyım?</caption>
+                <thead><tr><th>Hedef</th><th>Gereken ortalama</th><th>Gereken final</th><th>Not</th></tr></thead>
+                <tbody>
+                  {table.map((row) => {
+                    const info = describeRequirement(row.requirement);
+                    return (
+                      <tr key={row.key} className={row.kind === 'pass' ? 'active' : undefined}>
+                        <th scope="row">{row.kind === 'makeup' ? 'Bütünleme (final yerine)' : row.label}</th>
+                        {/* data-label: column name shown in the stacked phone layout (finance.css). */}
+                        <td data-label="Gereken ortalama">{formatNumberTr(row.target)}</td>
+                        <td data-label="Gereken final"><strong className={info.tone ? `finance-tone-${info.tone}` : undefined}>{info.value}</strong></td>
+                        <td className="finance-cell-note">{row.kind === 'makeup' ? 'Bütünleme notu finalin yerine geçer; aynı koşul geçerli.' : info.note}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          <Explain title="Nasıl hesaplanıyor?">
+            <ul className="finance-list">
+              <li>Ortalama = vize × vize ağırlığı + final × final ağırlığı (ağırlıklar yüzde; toplamlarının 100 olması gerekmez).</li>
+              <li>Gereken final = (geçme notu − vize katkısı) ÷ final ağırlığı, iki ondalığa <strong>yukarı</strong> yuvarlanır.</li>
+              <li>Minimum final notu varsa tüm satırlarda en az o kadar gerekir; altında kalan final dersi geçirmez.</li>
+              <li>Harf aralıkları aşağıdan düzenlenebilir; AGNO sekmesiyle ortak kullanılır.</li>
+            </ul>
+          </Explain>
+        </FinanceCard>
+
+        <FinanceCard title="Ağırlıklar ve geçme koşulu" icon="spark">
+          <div className="finance-form-grid two">
+            <Field label="Vize etkisi (%)" error={validation.errors.midterm}>
+              <input className="text-input home-input" inputMode="decimal" value={vizeYuzde} onChange={(event) => setVizeYuzde(event.target.value)} placeholder="Örn: 40" />
+            </Field>
+            <Field label="Final etkisi (%)" error={validation.errors.final}>
+              <input className="text-input home-input" inputMode="decimal" value={finalYuzde} onChange={(event) => setFinalYuzde(event.target.value)} placeholder="Örn: 60" />
+            </Field>
+            <Field label="Geçme notu" hint="0–100" error={validation.errors.passMark}>
+              <input className="text-input home-input" inputMode="decimal" value={passingAverage} onChange={(event) => setPassingAverage(event.target.value)} placeholder="Örn: 60" />
+            </Field>
+            <Field label="Minimum final notu" hint="Opsiyonel; boş = kural yok." error={validation.errors.minFinal}>
+              <input className="text-input home-input" inputMode="decimal" value={minFinalGrade} onChange={(event) => setMinFinalGrade(event.target.value)} placeholder="Örn: 50" />
+            </Field>
+          </div>
+          <p className="finance-muted">Ayarlar geçerli olduğunda otomatik kaydedilir ve mobil uygulamayla eşitlenir.</p>
+          <Explain title="Harf notu aralıkları">
+            <BandEditor state={agno} onChange={onAgnoChange} />
+          </Explain>
+        </FinanceCard>
+      </div>
+    </>
   );
 }

@@ -98,7 +98,45 @@
 
 .sidebar-nav {
   display: grid;
-  gap: 6px;
+  gap: 14px;
+}
+
+.sidebar-nav-group {
+  display: grid;
+  gap: 4px;
+}
+
+.sidebar-nav-group .sidebar-section-label {
+  margin: 0 0 2px;
+}
+
+.sidebar-search-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-soft);
+  font-weight: 600;
+  text-align: left;
+}
+
+.sidebar-search-btn > span {
+  flex: 1;
+}
+
+.sidebar-search-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-main);
+}
+
+/* Mobile-only chrome (shown in responsive.css). */
+.mobile-topbar,
+.sidebar-close-btn {
+  display: none;
 }
 
 .tool-icon {
@@ -114,13 +152,12 @@
   border-radius: 16px;
   color: #d8d8dc;
   border: 1px solid transparent;
-  transition: transform 160ms ease, border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
 }
 
 .nav-link:hover {
   background: rgba(255, 255, 255, 0.04);
   border-color: rgba(255, 255, 255, 0.06);
-  transform: translateY(-1px);
 }
 
 .nav-link.active {
@@ -160,7 +197,7 @@
 .nav-link-description {
   font-size: 12px;
   line-height: 1.35;
-  color: #7f7f84;
+  color: var(--text-dim);
 }
 
 .sidebar-footer {
@@ -325,6 +362,8 @@
 }
 
 .page-banner-title {
+  margin: 0;
+  font-weight: inherit;
   font-family: 'Space Grotesk', 'Manrope', sans-serif;
   font-size: clamp(24px, 3vw, 34px);
   line-height: 1;
@@ -801,29 +840,47 @@ button {
   padding: 11px 15px;
   font-weight: 700;
   cursor: pointer;
-  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease, background 160ms ease;
+  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease, background 160ms ease, filter 120ms ease;
 }
 
-button:hover {
-  transform: translateY(-1px);
+/* Press feedback without moving the box (some buttons are positioned with transforms). */
+button:active:not(:disabled) {
+  filter: brightness(0.88);
 }
 
+/* No `transform` here: hover lifts already exclude :disabled, and resetting transform would
+   break buttons that are positioned with translate (e.g. the wheel hub, centred nav arrows). */
 button:disabled {
-  opacity: 0.7;
+  opacity: 0.5;
   cursor: not-allowed;
-  transform: none;
+  box-shadow: none;
+  filter: grayscale(0.6);
 }
 
 .primary-btn {
-  background: linear-gradient(180deg, #60b2ff, #2f7ef7);
-  color: #f7fbff;
-  box-shadow: 0 10px 20px rgba(47, 126, 247, 0.22);
+  background: var(--primary-gradient);
+  color: #fff;
+  box-shadow: 0 10px 20px rgba(31, 91, 196, 0.24);
+}
+
+.primary-btn:where(:hover:not(:disabled)) {
+  transform: translateY(-1px);
+  background: linear-gradient(180deg, #2b72de, #2160cc);
+}
+
+.primary-btn:where(:active:not(:disabled)) {
+  transform: none;
 }
 
 .secondary-btn {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.025));
   color: var(--text-main);
   border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.secondary-btn:where(:hover:not(:disabled)) {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.04));
 }
 
 .danger-btn {
@@ -853,4 +910,123 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* Lazy route loading / error (components/RouteLoading.tsx) */
+.route-fallback {
+  padding: 48px 0;
+  text-align: center;
+  color: var(--text-soft);
+  font-size: var(--fs-sm);
+}
+
+.route-error {
+  display: grid;
+  gap: 8px;
+}
+
+.route-error p {
+  margin: 0;
+}
+
+/* Account dialogs (ProtectedLayout) */
+.account-dialog-form {
+  display: grid;
+  gap: 10px;
+}
+
+.account-dialog-field {
+  display: grid;
+  gap: 8px;
+}
+
+.account-dialog-field > span {
+  color: var(--text-soft);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.account-dialog-error {
+  margin: 0;
+  color: #fca5a5;
+  font-size: 14px;
+}
+
+.account-dialog-form .ui-modal-actions {
+  margin-top: 6px;
+}
+
+/* Command palette (components/CommandPalette.tsx) */
+.ui-modal.command-palette {
+  width: min(560px, 100%);
+  align-self: start;
+  margin-top: min(12vh, 96px);
+}
+
+.command-palette-input {
+  margin-bottom: 10px;
+}
+
+.command-palette-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  max-height: min(52vh, 420px);
+  overflow-y: auto;
+}
+
+.command-palette-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.command-palette-option.active {
+  background: rgba(47, 126, 247, 0.16);
+  border-color: rgba(99, 169, 255, 0.28);
+}
+
+.command-palette-text {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.command-palette-title {
+  font-weight: 800;
+}
+
+.command-palette-description {
+  color: var(--text-soft);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.command-palette-group {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.command-palette-empty {
+  margin: 0;
+  padding: 16px 0;
+  text-align: center;
+  color: var(--text-soft);
+}
+
+.command-palette-hint {
+  margin: 10px 0 0;
+  color: var(--text-dim);
+  font-size: 12px;
 }

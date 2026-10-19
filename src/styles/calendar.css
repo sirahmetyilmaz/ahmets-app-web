@@ -227,6 +227,11 @@
   text-overflow: ellipsis;
 }
 
+/* Compact "dots + count" indicator; only shown on narrow screens (see the 720px media query). */
+.calendar-cell-dots {
+  display: none;
+}
+
 .calendar-panel-switches {
   margin-bottom: 10px;
 }
@@ -753,6 +758,45 @@
   .calendar-notification-summary {
     min-width: 0;
   }
+
+  /* Month grid on phones: no titles/source pills, just colored dots and a count. */
+  .calendar-grid {
+    gap: 4px;
+  }
+
+  .calendar-cell {
+    min-height: 54px;
+    padding: 6px 4px;
+    gap: 4px;
+    justify-items: center;
+  }
+
+  .calendar-cell .calendar-event-line,
+  .calendar-cell .calendar-event-more {
+    display: none;
+  }
+
+  .calendar-cell-dots {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    max-width: 100%;
+  }
+
+  .calendar-cell-dots .calendar-event-dot {
+    width: 6px;
+    height: 6px;
+    margin-top: 0;
+  }
+
+  .calendar-cell-count {
+    font-size: 10px;
+    line-height: 1;
+    font-weight: 700;
+    color: #cbd5e1;
+  }
 }
 
 .list-wrap {
@@ -775,6 +819,34 @@
 .list-item.vertical {
   align-items: flex-start;
   flex-direction: column;
+}
+
+/* Not Defteri: keep line breaks, wrap long words/URLs, clamp long notes. */
+.note-card-body {
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
+  display: grid;
+  gap: 4px;
+}
+
+.note-card-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.note-card-content.clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+
+.note-expand-btn {
+  justify-self: start;
+  font-size: 13px;
 }
 
 .done-text {

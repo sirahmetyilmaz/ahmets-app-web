@@ -1,47 +1,112 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../authContext';
-import { collapseBuiltInSpecialDaysForList, resolveBuiltInSpecialDaysForYears } from '../builtInSpecialDays';
-import { auth, firebaseEnabled } from '../firebase';
-import type { SyncStorageKey } from '../syncKeys';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  tools, ToolIcon, WORKER_BASE_URL, OPENROUTER_MODEL, DEEPL_TRANSLATE_URL, AI_CHAT_API_URL, WEATHER_API_URL, GOOGLE_CALENDAR_API_URL,
-  TURKISH_HOLIDAYS_CALENDAR_ID, OMDB_API_URL, CARD_RATES_API_URL, CHATS_STORAGE_KEY, CURRENT_CHAT_ID_KEY, LEARNED_WORDS_KEY, RECENT_SEARCHES_KEY, NOTES_ARRAY_KEY,
-  NOTES_TRASH_KEY, NOTES_DRAFT_KEY, HOME_DRAFT_KEY, CALENDAR_DRAFT_KEY, SINEMA_DRAFT_KEY, KITAPLIK_DRAFT_KEY, CREDIT_CARD_MIN_DRAFT_KEY, CREDIT_CARD_DELAY_DRAFT_KEY,
-  CASH_ADVANCE_DRAFT_KEY, NOTES_TRASH_RETENTION_MS, HIDDEN_ROLE_PROMPT, GOAL_KEY, WEEKLY_CHECKLIST_KEY, COUNTDOWNS_ARRAY_KEY, CUSTOM_EVENTS_KEY, FIXED_ANNUAL_EVENTS_KEY,
-  ORTALAMA_VIZE_YUZDE_KEY, ORTALAMA_FINAL_YUZDE_KEY, ORTALAMA_PASSING_AVERAGE_KEY, ORTALAMA_MIN_FINAL_GRADE_KEY, TTS_TEXT_KEY, TTS_SETTINGS_KEY, CEKILIS_STATE_KEY, SINEMA_LIST_KEY,
-  KITAPLIK_BOOKS_KEY, METIN_ANALIZ_TEXT_KEY, WEATHER_CITY_KEY, WEATHER_DISTRICT_KEY, WEATHER_NEIGHBORHOOD_KEY, HOME_USER_NAME_KEY, DEFAULT_CREDIT_CARD_RATES, loadJson,
-  saveJson, getFixedEventTypeLabel, getFixedEventDisplayTitle, getFixedEventQuickLookTitle, getNextFixedAnnualEventDate, getSourceChipClassName, getFixedEventChipClassName, getSourceChipLabel,
-  getTurkishPossessiveName, normalizeNote, loadNoteDraft, getTodayDateKey, downloadTextFile, copyText, chunkSpeechText, normalizeUrl,
-  normalizeBookSuggestionToken, dedupeBookSuggestions, fetchWithWorkerAuth, normalizeCinemaStatus, normalizeCinemaCategory, formatMinutesLabel, normalizeDurationByCategory, formatTimestamp,
-  normalizeCinemaItem, nextCinemaStatus, normalizeBookStatus, inferDatesByBookStatus, normalizeBook, getNextBookStatus, parseDurationToMinutes, getGreetingByHour,
-  getSeasonInfo, getOutfitSuggestion, formatHourMinuteInput, isValidHourMinute, toMinuteValue, formatDateTurkish, formatDateRangeTurkish, formatDateTimeTurkish,
-  getDailyStableIndex, pickDailyStableItem, normalizeLocationText, buildLocationLabel, mapFirebaseAuthError, fetchCreditCardRates
+  ToolIcon, OPENROUTER_MODEL, AI_CHAT_API_URL, CHATS_STORAGE_KEY, CURRENT_CHAT_ID_KEY, HIDDEN_ROLE_PROMPT, loadJson, saveJson, copyText,
+  fetchWithWorkerAuth,
 } from '../app/shared';
-import type {
-  ToolDefinition, IconName, TranslationDirection, LearnedWordItem, RecentSearchItem, ApiHistoryItem, AhmetMessage, ChatSession,
-  NoteItem, DeletedNoteItem, GoalItem, WeeklyChecklistItem, CountdownItem, CustomEvent, FixedAnnualEvent, CekilisPersistedState,
-  CinemaDrawType, FilmLengthFilter, TtsPersistedSettings, CinemaItem, BookItem, BookCoverSuggestion, HomeWeather, HomeHourlyForecastItem,
-  UpcomingMonthlyEvent, CreditCardRates
-} from '../app/shared';
+import type { AhmetMessage, ChatSession } from '../app/shared';
+import { notifyStorageRestored, useStorageRestoreListener } from '../app/storageRestoreEvent';
+import { useToast } from '../components/Toast';
+import { Modal } from '../components/Modal';
+import { ChatMarkdown } from './chat/ChatMarkdown';
+import { NEW_CHAT_SENTINEL_NAME, buildRequestMessages, capApiHistory, pickMostRecentChatId, titleFromFirstMessage } from './chat/chatModel';
+
+const isNarrowScreen = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1100px)').matches;
+/** The open chat is a per-device choice (the synced '@AhmetGPT:currentChatId' is only read once, for migration). */
+const LOCAL_CURRENT_CHAT_ID_KEY = '@AhmetGPT:currentChatIdLocal';
+const REQUEST_TIMEOUT_MS = 90000;
+const EXAMPLE_PROMPTS = [
+  'Bugün için kısa bir motivasyon cümlesi yaz',
+  'Akşam yemeği için 20 dakikalık bir tarif öner',
+  'İngilizce pratik yapmam için 5 basit cümle yaz',
+];
+
+const readStoredChatId = (): string | null => {
+  try {
+    return localStorage.getItem(LOCAL_CURRENT_CHAT_ID_KEY) || localStorage.getItem(CURRENT_CHAT_ID_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const getErrorMessage = (status: number, serverMessage: string) => {
+  if (status === 413) return 'Mesaj çok uzun. Daha kısa bir mesaj yazmayı ya da yeni bir sohbet başlatmayı dene.';
+  if (status === 400) return serverMessage || 'İstek işlenemedi. Mesajı kısaltıp tekrar dene.';
+  if (status === 401 || status === 403) return 'AhmetGPT için oturum doğrulanamadı. Çıkış yapıp tekrar giriş yapmayı dene.';
+  if (status === 429) return 'Çok fazla istek gönderildi ya da ücretsiz modelin limiti doldu. Biraz bekleyip tekrar dene.';
+  if (status >= 500) return 'Yapay zekâ servisi şu an yanıt vermiyor. Biraz sonra tekrar dene.';
+  return serverMessage || `İstek başarısız (${status}).`;
+};
+
+const displayName = (name?: string) => (!name || name === NEW_CHAT_SENTINEL_NAME ? 'Yeni Sohbet' : name);
 
 export function AhmetGptPage() {
+  const { showToast } = useToast();
   const [chats, setChats] = useState<Record<string, ChatSession>>(() => loadJson<Record<string, ChatSession>>(CHATS_STORAGE_KEY, {}));
-  const [currentChatId, setCurrentChatId] = useState<string | null>(() => localStorage.getItem(CURRENT_CHAT_ID_KEY));
+  const [currentChatId, setCurrentChatId] = useState<string | null>(() => {
+    const stored = readStoredChatId();
+    const initialChats = loadJson<Record<string, ChatSession>>(CHATS_STORAGE_KEY, {});
+    if (stored && initialChats[stored]) return stored;
+    return pickMostRecentChatId(initialChats);
+  });
   const [input, setInput] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+  // Chat whose reply is loading (one request at a time); "yazıyor…" is shown only there.
+  const [loadingChatId, setLoadingChatId] = useState<string | null>(null);
+  const isLoading = loadingChatId !== null;
   const [error, setError] = useState('');
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  // Chat whose last request failed or was stopped; "Tekrar dene" is offered only there.
+  const [failedChatId, setFailedChatId] = useState<string | null>(null);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() => !isNarrowScreen());
+  const [renameTarget, setRenameTarget] = useState<{ id: string; name: string } | null>(null);
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [showScrollDown, setShowScrollDown] = useState(false);
   const messagesRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const abortRef = useRef<AbortController | null>(null);
+  const isLoadingRef = useRef(false);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const renameTargetId = renameTarget?.id ?? null;
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // An undo applied from storage after this page instance was replaced: reload the live chats.
+  useStorageRestoreListener([CHATS_STORAGE_KEY], () => {
+    const next = loadJson<Record<string, ChatSession>>(CHATS_STORAGE_KEY, {});
+    if (!next || typeof next !== 'object' || Array.isArray(next)) return;
+    setChats(next);
+    const selected = readStoredChatId();
+    if (selected && next[selected]) setCurrentChatId(selected);
+  });
+
+  // Runs after the Modal's own focus handling, so the name field gets focus when the dialog opens.
+  useEffect(() => {
+    if (!renameTargetId) return;
+    renameInputRef.current?.focus();
+    renameInputRef.current?.select();
+  }, [renameTargetId]);
 
   useEffect(() => {
     if (Object.keys(chats).length === 0) {
       const id = `chat-${Date.now()}`;
-      const firstChat: ChatSession = { id, name: 'Yeni Sohbet', messages: [], createdAt: Date.now(), lastModified: Date.now(), apiChatHistory: [] };
+      const firstChat: ChatSession = { id, name: NEW_CHAT_SENTINEL_NAME, messages: [], createdAt: Date.now(), lastModified: Date.now(), apiChatHistory: [] };
       setChats({ [id]: firstChat });
       setCurrentChatId(id);
+      return;
     }
-  }, [chats]);
+    // The open chat was deleted (here or on another device): fall back to the most recent one.
+    if (!currentChatId || !chats[currentChatId]) {
+      setCurrentChatId(pickMostRecentChatId(chats));
+    }
+  }, [chats, currentChatId]);
 
   useEffect(() => {
     if (Object.keys(chats).length > 0) {
@@ -50,110 +115,294 @@ export function AhmetGptPage() {
   }, [chats]);
 
   useEffect(() => {
-    if (currentChatId) {
-      localStorage.setItem(CURRENT_CHAT_ID_KEY, currentChatId);
+    if (!currentChatId) return;
+    try {
+      localStorage.setItem(LOCAL_CURRENT_CHAT_ID_KEY, currentChatId);
+    } catch {
+      // Storage full / unavailable: the selection is just not remembered.
     }
   }, [currentChatId]);
 
-  useEffect(() => {
+  const currentChat = currentChatId ? chats[currentChatId] : null;
+  const currentMessages = currentChat?.messages || [];
+  const isWaitingHere = loadingChatId !== null && loadingChatId === currentChatId;
+
+  const scrollToBottom = () => {
     const node = messagesRef.current;
     if (!node) return;
     node.scrollTop = node.scrollHeight;
-  }, [currentChatId, isLoading, chats]);
+    stickToBottomRef.current = true;
+    setShowScrollDown(false);
+  };
 
-  const currentChat = currentChatId ? chats[currentChatId] : null;
+  // Switching chats always starts at the newest message.
+  useLayoutEffect(() => {
+    scrollToBottom();
+  }, [currentChatId]);
 
-  const sendMessage = async () => {
-    const text = input.trim();
-    if (!text || !currentChatId) return;
-    if (!AI_CHAT_API_URL) {
-      setError('AhmetGPT bu yayında kapalı. Güvenli kullanım için backend endpoint tanımlanmalı.');
-      return;
-    }
+  // New messages only scroll when the user is already at the bottom (never yanks them while reading).
+  useLayoutEffect(() => {
+    if (stickToBottomRef.current) scrollToBottom();
+    else setShowScrollDown(true);
+  }, [currentMessages.length, isWaitingHere]);
+
+  const handleMessagesScroll = () => {
+    const node = messagesRef.current;
+    if (!node) return;
+    const atBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+    stickToBottomRef.current = atBottom;
+    if (atBottom) setShowScrollDown(false);
+  };
+
+  const requestReply = async (chatId: string, messages: AhmetMessage[]) => {
+    if (!AI_CHAT_API_URL) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, REQUEST_TIMEOUT_MS);
+    isLoadingRef.current = true;
+    setLoadingChatId(chatId);
     setError('');
-    const nextChats = { ...chats };
-    const session = nextChats[currentChatId];
-    if (!session) return;
-    const userMessage: AhmetMessage = { id: `${Date.now()}-user`, text, sender: 'user', timestamp: Date.now() };
-    const history = Array.isArray(session.apiChatHistory) ? [...session.apiChatHistory] : [];
-    history.push({ role: 'user', parts: [{ text }] });
-    session.messages = [...session.messages, userMessage];
-    session.apiChatHistory = history;
-    session.lastModified = Date.now();
-    setChats(nextChats);
-    setInput('');
-    setIsLoading(true);
+    setFailedChatId(null);
     try {
       const response = await fetchWithWorkerAuth(AI_CHAT_API_URL, {
         method: 'POST',
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
           model: OPENROUTER_MODEL,
-          messages: [{ role: 'system', content: HIDDEN_ROLE_PROMPT }, ...history.map((item) => ({ role: item.role === 'model' ? 'assistant' : 'user', content: item.parts[0]?.text || '' }))],
+          messages: buildRequestMessages(messages, HIDDEN_ROLE_PROMPT),
           temperature: 0.7,
           max_tokens: 2048,
         }),
       });
-      const payload = await response.json();
+      const payload = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error(payload?.error?.message || `İstek başarısız (${response.status})`);
+        const serverMessage = String(payload?.message || payload?.error?.message || '');
+        throw new Error(getErrorMessage(response.status, serverMessage));
       }
       const content = String(payload?.content || payload?.choices?.[0]?.message?.content || '').trim();
-      if (!content) throw new Error('Boş yanıt döndü.');
+      if (!content) throw new Error('Boş yanıt döndü. Tekrar dene.');
       const botMessage: AhmetMessage = { id: `${Date.now()}-gemini`, text: content, sender: 'gemini', timestamp: Date.now() };
-      const patched = { ...nextChats };
-      const patchedSession = patched[currentChatId];
-      if (!patchedSession) return;
-      const patchedHistory = Array.isArray(patchedSession.apiChatHistory) ? [...patchedSession.apiChatHistory] : [];
-      patchedHistory.push({ role: 'model', parts: [{ text: content }] });
-      patchedSession.messages = [...patchedSession.messages, botMessage];
-      patchedSession.apiChatHistory = patchedHistory;
-      patchedSession.lastModified = Date.now();
-      if (patchedSession.name === 'Yeni Sohbet') {
-        patchedSession.name = content.substring(0, 30) + (content.length > 30 ? '...' : '');
-      }
-      setChats(patched);
+      setChats((prev) => {
+        const current = prev[chatId];
+        if (!current) return prev;
+        const patchedHistory = Array.isArray(current.apiChatHistory) ? [...current.apiChatHistory] : [];
+        patchedHistory.push({ role: 'model', parts: [{ text: content }] });
+        const firstUserText = current.messages.find((message) => message.sender === 'user')?.text || '';
+        return {
+          ...prev,
+          [chatId]: {
+            ...current,
+            messages: [...current.messages, botMessage],
+            apiChatHistory: capApiHistory(patchedHistory),
+            lastModified: Date.now(),
+            name: current.name === NEW_CHAT_SENTINEL_NAME && firstUserText ? titleFromFirstMessage(firstUserText) : current.name,
+          },
+        };
+      });
     } catch (e: unknown) {
-      setError((e as { message?: string }).message || 'Mesaj gönderilemedi.');
+      const aborted = controller.signal.aborted || (e as { name?: string })?.name === 'AbortError';
+      const message = timedOut
+        ? 'Yanıt çok uzun sürdü. Tekrar dene.'
+        : aborted
+          ? 'Yanıt durduruldu.'
+          : String((e as { message?: string })?.message || '').toLocaleLowerCase('tr-TR').includes('failed to fetch')
+            ? 'Bağlantı kurulamadı. İnternet bağlantını kontrol et.'
+            : (e as { message?: string }).message || 'Mesaj gönderilemedi.';
+      setError(message);
+      setFailedChatId(chatId);
     } finally {
-      setIsLoading(false);
+      window.clearTimeout(timeoutId);
+      if (abortRef.current === controller) abortRef.current = null;
+      isLoadingRef.current = false;
+      setLoadingChatId(null);
     }
   };
 
-  const startNewChat = () => {
-    const id = `chat-${Date.now()}`;
-    const newChat: ChatSession = { id, name: 'Yeni Sohbet', messages: [], createdAt: Date.now(), lastModified: Date.now(), apiChatHistory: [] };
-    setChats((prev) => ({ ...prev, [id]: newChat }));
-    setCurrentChatId(id);
+  const sendMessage = async (preset?: string) => {
+    // Guard against Enter / double clicks while a reply is still loading.
+    if (isLoadingRef.current) return;
+    const text = (preset ?? input).trim();
+    if (!text || !currentChatId) return;
+    if (!AI_CHAT_API_URL) {
+      setError('AhmetGPT şu anda kullanılamıyor. Lütfen daha sonra tekrar deneyin.');
+      return;
+    }
+    setError('');
+    const chatId = currentChatId;
+    const session = chats[chatId];
+    if (!session) return;
+    const userMessage: AhmetMessage = { id: `${Date.now()}-user`, text, sender: 'user', timestamp: Date.now() };
+    const history = Array.isArray(session.apiChatHistory) ? [...session.apiChatHistory] : [];
+    history.push({ role: 'user', parts: [{ text }] });
+    const nextMessages = [...session.messages, userMessage];
+    // Functional updates on copies: chats changed while the reply is loading are kept.
+    setChats((prev) => {
+      const current = prev[chatId];
+      if (!current) return prev;
+      const hasUserMessage = current.messages.some((message) => message.sender === 'user');
+      return {
+        ...prev,
+        [chatId]: {
+          ...current,
+          messages: [...current.messages, userMessage],
+          apiChatHistory: capApiHistory(history),
+          lastModified: Date.now(),
+          // The chat is named after the user's first message.
+          name: current.name === NEW_CHAT_SENTINEL_NAME && !hasUserMessage ? titleFromFirstMessage(text) : current.name,
+        },
+      };
+    });
+    setInput('');
+    stickToBottomRef.current = true;
+    await requestReply(chatId, nextMessages);
   };
 
-  const deleteChat = (chatId: string) => {
-    if (!window.confirm('Bu sohbeti silmek istediğinize emin misiniz?')) return;
+  // Resends the last (unanswered) user message without adding it again.
+  const lastMessage = currentMessages[currentMessages.length - 1];
+  const hasUnansweredUserMessage = lastMessage?.sender === 'user';
+  // Offered whenever the open chat ends with an unanswered message (also after a reload / remount
+  // or a reply lost elsewhere), not only right after a failed request.
+  const canRetry = !isLoading && hasUnansweredUserMessage && Boolean(AI_CHAT_API_URL);
+  const visibleError = error && (failedChatId === currentChatId || !failedChatId) ? error : '';
+
+  const retryLast = async () => {
+    if (isLoadingRef.current || !currentChatId || !currentChat) return;
+    const messages = currentChat.messages;
+    if (messages.length === 0 || messages[messages.length - 1]?.sender !== 'user') return;
+    stickToBottomRef.current = true;
+    await requestReply(currentChatId, messages);
+  };
+
+  const stopReply = () => {
+    abortRef.current?.abort();
+  };
+
+  const copyToClipboard = async (text: string, label = 'Yanıt kopyalandı.') => {
+    try {
+      await copyText(text);
+      showToast({ message: label, tone: 'success' });
+    } catch {
+      showToast({ message: 'Kopyalanamadı.', tone: 'error' });
+    }
+  };
+
+  const saveRename = () => {
+    if (!renameTarget) return;
+    const name = renameTarget.name.trim();
+    if (!name) return;
+    const { id } = renameTarget;
+    setChats((prev) => (prev[id] ? { ...prev, [id]: { ...prev[id], name } } : prev));
+    setRenameTarget(null);
+  };
+
+  const closeListOnNarrow = () => {
+    if (isNarrowScreen()) setIsSidebarOpen(false);
+  };
+
+  const selectChat = (chatId: string) => {
+    setCurrentChatId(chatId);
+    closeListOnNarrow();
+  };
+
+  const startNewChat = () => {
+    // An empty chat is already "new": reuse it instead of piling up empty sessions.
+    if (currentChat && currentChat.messages.length === 0) {
+      closeListOnNarrow();
+      inputRef.current?.focus();
+      return;
+    }
+    const id = `chat-${Date.now()}`;
+    const newChat: ChatSession = { id, name: NEW_CHAT_SENTINEL_NAME, messages: [], createdAt: Date.now(), lastModified: Date.now(), apiChatHistory: [] };
+    setChats((prev) => ({ ...prev, [id]: newChat }));
+    setCurrentChatId(id);
+    closeListOnNarrow();
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  };
+
+  const confirmDeleteChat = () => {
+    const chatId = deleteTargetId;
+    if (!chatId) return;
+    setDeleteTargetId(null);
+    if (loadingChatId === chatId) abortRef.current?.abort();
+    const remaining = { ...chats };
+    delete remaining[chatId];
     setChats((prev) => {
       const next = { ...prev };
       delete next[chatId];
       return next;
     });
-    if (currentChatId === chatId) {
-      const remain = Object.keys(chats).filter((id) => id !== chatId);
-      setCurrentChatId(remain.length > 0 ? remain[0] : null);
+    if (failedChatId === chatId) {
+      setFailedChatId(null);
+      setError('');
     }
+    const wasCurrent = currentChatId === chatId;
+    if (wasCurrent) {
+      setCurrentChatId(pickMostRecentChatId(remaining));
+    }
+    const snapshot = chats[chatId];
+    showToast({
+      message: 'Sohbet silindi.',
+      action: snapshot
+        ? {
+            label: 'Geri al',
+            onAction: () => {
+              if (mountedRef.current) {
+                setChats((prev) => (prev[chatId] ? prev : { ...prev, [chatId]: snapshot }));
+                if (wasCurrent) setCurrentChatId(chatId);
+                return;
+              }
+              // The toast outlived this page instance: restore in storage; the live page reloads.
+              const stored = loadJson<unknown>(CHATS_STORAGE_KEY, {});
+              let raw: string | null = null;
+              try {
+                raw = localStorage.getItem(CHATS_STORAGE_KEY);
+              } catch {
+                raw = null;
+              }
+              const storedIsObject = Boolean(stored) && typeof stored === 'object' && !Array.isArray(stored);
+              if (raw && !storedIsObject) {
+                showToast({ message: 'Sohbetler okunamadı; geri alınamadı.', tone: 'error' });
+                return;
+              }
+              const current = (storedIsObject ? stored : {}) as Record<string, ChatSession>;
+              if (!current[chatId]) saveJson(CHATS_STORAGE_KEY, { ...current, [chatId]: snapshot });
+              if (wasCurrent) {
+                try {
+                  localStorage.setItem(LOCAL_CURRENT_CHAT_ID_KEY, chatId);
+                } catch {
+                  // Selection is optional.
+                }
+              }
+              notifyStorageRestored(CHATS_STORAGE_KEY);
+            },
+          }
+        : undefined,
+    });
   };
 
-  const orderedChats = Object.values(chats).sort((a, b) => b.lastModified - a.lastModified);
+  const orderedChats = Object.entries(chats)
+    .map(([, chat]) => chat)
+    .filter(Boolean)
+    .sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
+  const deleteTarget = deleteTargetId ? chats[deleteTargetId] : null;
 
   return (
-    <section>
-      <div className={isSidebarOpen ? 'chat-shell' : 'chat-shell sidebar-closed'}>
-        <aside className={isSidebarOpen ? 'chat-sidebar' : 'chat-sidebar collapsed'}>
+    <section className="gpt-page">
+      <div className={isSidebarOpen ? 'chat-shell gpt-shell' : 'chat-shell gpt-shell sidebar-closed'}>
+        <aside className={isSidebarOpen ? 'chat-sidebar gpt-sidebar' : 'chat-sidebar gpt-sidebar collapsed'}>
           <div className="chat-sidebar-head">
-            <div>
-              <span className="sidebar-section-label">Sohbet alanı</span>
-              <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="chat" className="tool-icon" /></span><span>Konuşmalar</span></h3>
-            </div>
+            {isSidebarOpen ? (
+              <h3 className="gpt-sidebar-title"><span className="card-title-icon"><ToolIcon name="chat" className="tool-icon" /></span><span>Sohbetler</span><span className="gpt-count">{orderedChats.length}</span></h3>
+            ) : null}
             <button
+              type="button"
               className={isSidebarOpen ? 'chat-sidebar-toggle active' : 'chat-sidebar-toggle'}
               onClick={() => setIsSidebarOpen((prev) => !prev)}
               aria-label={isSidebarOpen ? 'Sohbetleri gizle' : 'Sohbetleri göster'}
@@ -165,55 +414,177 @@ export function AhmetGptPage() {
           </div>
           {isSidebarOpen ? (
             <>
-              <div className="chat-sidebar-top">
-                <button className="primary-btn full" onClick={startNewChat}>+ Yeni Sohbet</button>
-                <div className="chat-sidebar-meta">Toplam {orderedChats.length} sohbet</div>
-              </div>
-              <div className="chat-list">
+              <button type="button" className="primary-btn full gpt-new-btn" onClick={startNewChat}>+ Yeni sohbet</button>
+              <div className="chat-list gpt-chat-list">
                 {orderedChats.map((chat) => (
-                  <div key={chat.id} className="chat-row">
-                    <button className={chat.id === currentChatId ? 'chat-nav active' : 'chat-nav'} onClick={() => setCurrentChatId(chat.id)}>
-                      <span className="chat-nav-title">{chat.name}</span>
-                      <span className="chat-nav-meta">{chat.messages.length} mesaj • {new Date(chat.lastModified).toLocaleDateString('tr-TR')}</span>
+                  <div key={chat.id} className={chat.id === currentChatId ? 'gpt-chat-row active' : 'gpt-chat-row'}>
+                    <button type="button" className="gpt-chat-nav" onClick={() => selectChat(chat.id)} aria-current={chat.id === currentChatId ? 'true' : undefined}>
+                      <span className="gpt-chat-nav-title">{displayName(chat.name)}</span>
+                      <span className="gpt-chat-nav-meta">
+                        {chat.id === loadingChatId ? 'yazıyor…' : `${chat.messages.length} mesaj • ${new Date(chat.lastModified).toLocaleDateString('tr-TR')}`}
+                      </span>
                     </button>
-                    <button className="chat-delete-btn" onClick={() => deleteChat(chat.id)} aria-label="Sohbeti sil">×</button>
+                    <button
+                      type="button"
+                      className="gpt-row-icon"
+                      onClick={() => setRenameTarget({ id: chat.id, name: chat.name === NEW_CHAT_SENTINEL_NAME ? '' : chat.name })}
+                      aria-label={`${displayName(chat.name)} sohbetini yeniden adlandır`}
+                      title="Yeniden adlandır"
+                    >
+                      ✎
+                    </button>
+                    <button
+                      type="button"
+                      className="gpt-row-icon danger"
+                      onClick={() => setDeleteTargetId(chat.id)}
+                      aria-label={`${displayName(chat.name)} sohbetini sil`}
+                      title="Sohbeti sil"
+                    >
+                      ×
+                    </button>
                   </div>
                 ))}
               </div>
             </>
           ) : null}
         </aside>
-        <div className="chat-main">
-          <div className="chat-messages" ref={messagesRef}>
-            {(currentChat?.messages || []).map((message) => (
-              <div key={message.id} className={message.sender === 'user' ? 'bubble user' : 'bubble bot'}>
-                <div>{message.text}</div>
-                <small className="muted">{new Date(message.timestamp).toLocaleString('tr-TR')}</small>
+        <div className="chat-main gpt-main">
+          <div className="gpt-main-head">
+            <div className="gpt-main-title">
+              <span className="gpt-avatar" aria-hidden="true">A</span>
+              <div>
+                <strong>{displayName(currentChat?.name)}</strong>
+                <span>{isWaitingHere ? 'AhmetGPT yazıyor…' : 'AhmetGPT • ücretsiz model'}</span>
+              </div>
+            </div>
+            {currentChat && currentChat.messages.length > 0 ? (
+              <button type="button" className="gpt-head-btn" onClick={startNewChat}>+ Yeni</button>
+            ) : null}
+          </div>
+          <div className="chat-messages gpt-messages" ref={messagesRef} onScroll={handleMessagesScroll} aria-live="polite">
+            {currentMessages.length === 0 && !isWaitingHere ? (
+              <div className="gpt-empty">
+                <span className="gpt-avatar large" aria-hidden="true">A</span>
+                <strong>Selam kanka! Ne konuşalım?</strong>
+                <span>Bir örnekle başla ya da aklına geleni yaz.</span>
+                <div className="gpt-examples">
+                  {EXAMPLE_PROMPTS.map((prompt) => (
+                    <button key={prompt} type="button" className="gpt-example" onClick={() => void sendMessage(prompt)} disabled={isLoading}>
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            {currentMessages.map((message) => (
+              <div key={message.id} className={message.sender === 'user' ? 'gpt-msg user' : 'gpt-msg bot'}>
+                {message.sender !== 'user' ? <span className="gpt-avatar" aria-hidden="true">A</span> : null}
+                <div className={message.sender === 'user' ? 'gpt-bubble user' : 'gpt-bubble bot'}>
+                  {message.sender === 'user' ? (
+                    <div className="gpt-bubble-text">{message.text}</div>
+                  ) : (
+                    <ChatMarkdown text={message.text} onCopyCode={(code) => void copyToClipboard(code, 'Kod kopyalandı.')} />
+                  )}
+                  <div className="gpt-bubble-meta">
+                    <small>{new Date(message.timestamp).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</small>
+                    {message.sender !== 'user' ? (
+                      <button type="button" className="gpt-copy-btn" onClick={() => void copyToClipboard(message.text)}>Kopyala</button>
+                    ) : null}
+                  </div>
+                </div>
               </div>
             ))}
-            {(currentChat?.messages || []).length === 0 ? <div className="empty-state compact">Yeni sohbete kısa bir mesaj yazıp akışı başlat.</div> : null}
-            {isLoading ? <div className="muted">Ahmet yazıyor...</div> : null}
+            {isWaitingHere ? (
+              <div className="gpt-msg bot">
+                <span className="gpt-avatar" aria-hidden="true">A</span>
+                <div className="gpt-bubble bot gpt-typing" aria-label="AhmetGPT yazıyor">
+                  <span /><span /><span />
+                </div>
+              </div>
+            ) : null}
           </div>
-          <div className="chat-input-row">
+          {showScrollDown ? (
+            <button type="button" className="gpt-scroll-down" onClick={scrollToBottom}>↓ Yeni mesajlar</button>
+          ) : null}
+          {visibleError || canRetry ? (
+            <div className="gpt-error-row" role={visibleError ? 'alert' : 'status'}>
+              <span>{visibleError || 'Son mesajın henüz yanıtlanmadı.'}</span>
+              {canRetry ? (
+                <button type="button" className="secondary-btn gpt-retry-btn" onClick={() => void retryLast()}>Tekrar dene</button>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="gpt-input-bar">
             <textarea
-              className="editor short-editor"
+              ref={inputRef}
+              className="gpt-input"
               value={input}
+              rows={1}
               onChange={(event) => setInput(event.target.value)}
-              placeholder="Mesajını yaz..."
+              placeholder={isLoading && !isWaitingHere ? 'Diğer sohbetteki yanıt bekleniyor…' : 'Mesajını yaz… (Enter gönderir, Shift+Enter yeni satır)'}
+              aria-label="Mesaj"
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
+                  if (isLoading) return;
                   void sendMessage();
                 }
               }}
             />
-            <button className="primary-btn" onClick={() => void sendMessage()} disabled={isLoading || !input.trim()}>
-              {isLoading ? 'Gönderiliyor...' : 'Gönder'}
-            </button>
+            {isWaitingHere ? (
+              <button type="button" className="secondary-btn gpt-send-btn" onClick={stopReply}>
+                Durdur
+              </button>
+            ) : (
+              <button type="button" className="primary-btn gpt-send-btn" onClick={() => void sendMessage()} disabled={!input.trim() || isLoading}>
+                Gönder
+              </button>
+            )}
           </div>
-          {error ? <div className="error">{error}</div> : null}
         </div>
       </div>
+      <Modal
+        open={renameTarget !== null}
+        title="Sohbeti yeniden adlandır"
+        onClose={() => setRenameTarget(null)}
+        actions={
+          <>
+            <button type="button" className="secondary-btn" onClick={() => setRenameTarget(null)}>Vazgeç</button>
+            <button type="button" className="primary-btn" onClick={saveRename} disabled={!renameTarget?.name.trim()}>Kaydet</button>
+          </>
+        }
+      >
+        <input
+          ref={renameInputRef}
+          className="text-input"
+          value={renameTarget?.name || ''}
+          maxLength={80}
+          placeholder="Sohbet adı"
+          aria-label="Sohbet adı"
+          onChange={(event) => setRenameTarget((prev) => (prev ? { ...prev, name: event.target.value } : prev))}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              saveRename();
+            }
+          }}
+        />
+      </Modal>
+      <Modal
+        open={deleteTargetId !== null}
+        title="Sohbeti sil"
+        onClose={() => setDeleteTargetId(null)}
+        actions={
+          <>
+            <button type="button" className="secondary-btn" onClick={() => setDeleteTargetId(null)}>Vazgeç</button>
+            <button type="button" className="danger-btn" onClick={confirmDeleteChat}>Sil</button>
+          </>
+        }
+      >
+        <p className="gpt-modal-text">
+          “{displayName(deleteTarget?.name)}” sohbeti ve {deleteTarget?.messages.length ?? 0} mesajı silinecek.
+        </p>
+      </Modal>
     </section>
   );
 }

@@ -1,745 +1,808 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../authContext';
-import { collapseBuiltInSpecialDaysForList, resolveBuiltInSpecialDaysForYears } from '../builtInSpecialDays';
-import { auth, firebaseEnabled } from '../firebase';
-import type { SyncStorageKey } from '../syncKeys';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  tools, ToolIcon, WORKER_BASE_URL, OPENROUTER_MODEL, DEEPL_TRANSLATE_URL, AI_CHAT_API_URL, WEATHER_API_URL, GOOGLE_CALENDAR_API_URL,
-  TURKISH_HOLIDAYS_CALENDAR_ID, OMDB_API_URL, CARD_RATES_API_URL, CHATS_STORAGE_KEY, CURRENT_CHAT_ID_KEY, LEARNED_WORDS_KEY, RECENT_SEARCHES_KEY, NOTES_ARRAY_KEY,
-  NOTES_TRASH_KEY, NOTES_DRAFT_KEY, HOME_DRAFT_KEY, CALENDAR_DRAFT_KEY, SINEMA_DRAFT_KEY, KITAPLIK_DRAFT_KEY, CREDIT_CARD_MIN_DRAFT_KEY, CREDIT_CARD_DELAY_DRAFT_KEY,
-  CASH_ADVANCE_DRAFT_KEY, NOTES_TRASH_RETENTION_MS, HIDDEN_ROLE_PROMPT, GOAL_KEY, WEEKLY_CHECKLIST_KEY, COUNTDOWNS_ARRAY_KEY, CUSTOM_EVENTS_KEY, FIXED_ANNUAL_EVENTS_KEY,
-  ORTALAMA_VIZE_YUZDE_KEY, ORTALAMA_FINAL_YUZDE_KEY, ORTALAMA_PASSING_AVERAGE_KEY, ORTALAMA_MIN_FINAL_GRADE_KEY, TTS_TEXT_KEY, TTS_SETTINGS_KEY, CEKILIS_STATE_KEY, SINEMA_LIST_KEY,
-  KITAPLIK_BOOKS_KEY, METIN_ANALIZ_TEXT_KEY, WEATHER_CITY_KEY, WEATHER_DISTRICT_KEY, WEATHER_NEIGHBORHOOD_KEY, HOME_USER_NAME_KEY, DEFAULT_CREDIT_CARD_RATES, loadJson,
-  saveJson, getFixedEventTypeLabel, getFixedEventDisplayTitle, getFixedEventQuickLookTitle, getNextFixedAnnualEventDate, getSourceChipClassName, getFixedEventChipClassName, getSourceChipLabel,
-  getTurkishPossessiveName, normalizeNote, loadNoteDraft, getTodayDateKey, downloadTextFile, copyText, chunkSpeechText, normalizeUrl,
-  normalizeBookSuggestionToken, dedupeBookSuggestions, fetchWithWorkerAuth, normalizeCinemaStatus, normalizeCinemaCategory, formatMinutesLabel, normalizeDurationByCategory, formatTimestamp,
-  normalizeCinemaItem, nextCinemaStatus, normalizeBookStatus, inferDatesByBookStatus, normalizeBook, getNextBookStatus, parseDurationToMinutes, getGreetingByHour, normalizePersonalRating,
-  getSeasonInfo, getOutfitSuggestion, formatHourMinuteInput, isValidHourMinute, toMinuteValue, formatDateTurkish, formatDateRangeTurkish, formatDateTimeTurkish,
-  getDailyStableIndex, pickDailyStableItem, normalizeLocationText, buildLocationLabel, mapFirebaseAuthError, fetchCreditCardRates
+  KITAPLIK_BOOKS_KEY, copyText, downloadTextFile, loadJson, normalizeBook, normalizeBookPageCount, normalizePersonalRating, saveJson,
+  type BookItem,
 } from '../app/shared';
-import { appendArchiveItems, createArchiveItem } from '../archive';
-import type {
-  ToolDefinition, IconName, TranslationDirection, LearnedWordItem, RecentSearchItem, ApiHistoryItem, AhmetMessage, ChatSession,
-  NoteItem, DeletedNoteItem, GoalItem, WeeklyChecklistItem, CountdownItem, CustomEvent, FixedAnnualEvent, CekilisPersistedState,
-  CinemaDrawType, FilmLengthFilter, TtsPersistedSettings, CinemaItem, BookItem, BookCoverSuggestion, HomeWeather, HomeHourlyForecastItem,
-  UpcomingMonthlyEvent, CreditCardRates
-} from '../app/shared';
+import { appendArchiveItems, createArchiveItem, loadArchiveItems, saveArchiveItems } from '../archive';
+import { isStoredArrayUnreadable, mutateStoredArray, usePersistOnChange } from '../app/storageGuard';
+import { notifyStorageRestored, useStorageRestoreListener } from '../app/storageRestoreEvent';
+import { useToast } from '../components/Toast';
+import { Modal } from '../components/Modal';
+import { BookCard, statusClassName, type BookCardHandlers } from './kitaplik/BookCard';
+import { BookFormModal, clearFormDraft, inputValueToTimestamp, loadKitaplikDraft, timestampToInputValue, type BookFormTarget, type BookFormValues } from './kitaplik/BookFormModal';
+import { BulkImportModal } from './kitaplik/BulkImportModal';
+import { DiscoverModal } from './kitaplik/DiscoverModal';
+import {
+  BOOK_CATEGORY_PRESETS, BOOK_STATUSES, KITAPLIK_GOAL_KEY, KITAPLIK_UI_PREFS_KEY, applyBookStatus, bookDatesDropped, bookIdentityKey,
+  bookMatchesCategory, bookMatchesSearch, buildBooksJsonExport, clearBookDate, computeBookStats, formatBooksAsText, getBookCategoryKeys,
+  getGoalForYear, getGoalPace, getNextStatus, mergeImportedBooks, parseBookGoalState, parseBooksJson, parseBulkBookText, parseUiPrefs,
+  setBookDate, sortBooks, withGoalForYear, type BookSortMode, type BookStatus, type BookSuggestion, type CoverLanguage, type KitaplikUiPrefs,
+} from './kitaplik/bookCore';
+
+const PAGE_SIZE = 40;
+
+const SORT_LABELS: Record<BookSortMode, string> = {
+  newest: 'Yeni eklenen',
+  oldest: 'İlk eklenen',
+  title: 'Ada göre',
+  author: 'Yazara göre',
+  personalDesc: 'Puanım (yüksek)',
+  finishedDesc: 'Son bitirilen',
+  favoriteFirst: 'Favoriler önce',
+  rereadFirst: '“Tekrar okurum” önce',
+};
+
+const loadBooksFromStorage = () => {
+  const raw = loadJson<unknown>(KITAPLIK_BOOKS_KEY, []);
+  if (!Array.isArray(raw)) return [];
+  return raw.map((book, index) => normalizeBook(book as Partial<BookItem>, index)).filter((book): book is BookItem => book !== null);
+};
+
+const loadUiPrefs = (): KitaplikUiPrefs => {
+  try {
+    return parseUiPrefs(JSON.parse(localStorage.getItem(KITAPLIK_UI_PREFS_KEY) || 'null'));
+  } catch {
+    return {};
+  }
+};
 
 export function KitaplikPage() {
-  type EntryFormMode = 'quick' | 'detail' | 'bulk';
-  const discoverQueries: Record<string, string> = {
-    Genel: 'subject:fiction',
-    Roman: 'subject:fiction',
-    Kurgu: 'subject:fiction',
-    'Bilim Kurgu': 'subject:science_fiction',
-    Fantastik: 'subject:fantasy',
-    Polisiye: 'subject:mystery',
-    Tarih: 'subject:history',
-    Felsefe: 'subject:philosophy',
-    Psikoloji: 'subject:psychology',
-    Bilim: 'subject:science',
-    Biyografi: 'subject:biography',
-    Klasik: 'subject:classic_literature',
-    Şiir: 'subject:poetry',
-    Sanat: 'subject:art',
-    İş: 'subject:business',
-    Girişimcilik: 'subject:entrepreneurship',
-    Kişisel: 'subject:self_help',
-  };
-  const kitaplikDraft = useMemo(
-    () =>
-      loadJson<Partial<{
-        title: string;
-        author: string;
-        category: string;
-        publisher: string;
-        coverUrl: string;
-        noteInput: string;
-        manualStartedAtInput: string;
-        manualFinishedAtInput: string;
-        statusInput: BookItem['status'];
-        personalRatingInput: string;
-        isFavoriteInput: boolean;
-        wouldRevisitInput: boolean;
-        bulkInput: string;
-        coverLanguageFilter: 'all' | 'tur' | 'eng';
-        showForm: boolean;
-      }>>(KITAPLIK_DRAFT_KEY, {}),
-    []
-  );
-  const [books, setBooks] = useState<BookItem[]>(() => {
-    const raw = loadJson<Partial<BookItem>[]>(KITAPLIK_BOOKS_KEY, []);
-    if (!Array.isArray(raw)) return [];
-    return raw.map((book) => normalizeBook(book)).filter((book): book is BookItem => book !== null);
-  });
+  const initialPrefs = useMemo(loadUiPrefs, []);
+  const [books, setBooks] = useState<BookItem[]>(loadBooksFromStorage);
+  const booksRef = useRef(books);
+  booksRef.current = books;
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'Tümü' | BookItem['status']>('Tümü');
-  const [categoryFilter, setCategoryFilter] = useState('Tümü');
+  const [statusFilter, setStatusFilter] = useState<'Tümü' | BookStatus>(initialPrefs.statusFilter || 'Tümü');
+  const [categoryFilter, setCategoryFilter] = useState(initialPrefs.categoryFilter || 'Tümü');
+  const [sortBy, setSortBy] = useState<BookSortMode>(initialPrefs.sortBy || 'newest');
+  const [coverLanguage, setCoverLanguage] = useState<CoverLanguage>(initialPrefs.coverLanguage || 'all');
+  const [discoverSubject, setDiscoverSubject] = useState(initialPrefs.discoverSubject || '');
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'title' | 'author' | 'personalDesc' | 'favoriteFirst' | 'rereadFirst'>('newest');
-  const [showForm, setShowForm] = useState(() => Boolean(kitaplikDraft.showForm || kitaplikDraft.title || kitaplikDraft.bulkInput));
-  const [entryFormMode, setEntryFormMode] = useState<EntryFormMode>('quick');
-  const [title, setTitle] = useState(() => kitaplikDraft.title || '');
-  const [author, setAuthor] = useState(() => kitaplikDraft.author || '');
-  const [category, setCategory] = useState(() => kitaplikDraft.category || 'Genel');
-  const [publisher, setPublisher] = useState(() => kitaplikDraft.publisher || '');
-  const [coverUrl, setCoverUrl] = useState(() => kitaplikDraft.coverUrl || '');
-  const [noteInput, setNoteInput] = useState(() => kitaplikDraft.noteInput || '');
-  const [manualStartedAtInput, setManualStartedAtInput] = useState(() => kitaplikDraft.manualStartedAtInput || '');
-  const [manualFinishedAtInput, setManualFinishedAtInput] = useState(() => kitaplikDraft.manualFinishedAtInput || '');
-  const [statusInput, setStatusInput] = useState<BookItem['status']>(() => kitaplikDraft.statusInput || 'Okuyacağım');
-  const [personalRatingInput, setPersonalRatingInput] = useState(() => kitaplikDraft.personalRatingInput || '');
-  const [isFavoriteInput, setIsFavoriteInput] = useState(() => Boolean(kitaplikDraft.isFavoriteInput));
-  const [wouldRevisitInput, setWouldRevisitInput] = useState(() => Boolean(kitaplikDraft.wouldRevisitInput));
-  const [listRatingDrafts, setListRatingDrafts] = useState<Record<string, string>>({});
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [bulkInput, setBulkInput] = useState(() => kitaplikDraft.bulkInput || '');
-  const [bulkStatus, setBulkStatus] = useState('');
-  const [coverSuggestions, setCoverSuggestions] = useState<BookCoverSuggestion[]>([]);
-  const [suggestionApplied, setSuggestionApplied] = useState(false);
-  const [formStatus, setFormStatus] = useState('');
-  const [coverLanguageFilter, setCoverLanguageFilter] = useState<'all' | 'tur' | 'eng'>(() => kitaplikDraft.coverLanguageFilter || 'all');
-  const [dateModalOpen, setDateModalOpen] = useState(false);
-  const [dateModalMode, setDateModalMode] = useState<'start' | 'finish' | null>(null);
-  const [dateModalBookId, setDateModalBookId] = useState<string | null>(null);
-  const [dateModalValue, setDateModalValue] = useState('');
+  const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
+  const formSessionRef = useRef(1);
+  const [formTarget, setFormTarget] = useState<BookFormTarget | null>(() => {
+    const draft = loadKitaplikDraft();
+    // Reopen only a form that really had input (older builds left showForm on for an empty panel).
+    if (!draft.showForm || !((typeof draft.title === 'string' && draft.title.trim()) || typeof draft.editingId === 'string')) return null;
+    const editingId = typeof draft.editingId === 'string' && booksRef.current.some((book) => book.id === draft.editingId) ? draft.editingId : null;
+    return { session: 1, editingId, fromDraft: true };
+  });
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement | null>(null);
+  const [dateModal, setDateModal] = useState<{ bookId: string; field: 'startedAt' | 'finishedAt'; value: string; hadValue: boolean } | null>(null);
+  const [goalState, setGoalState] = useState(() => parseBookGoalState(loadJson<unknown>(KITAPLIK_GOAL_KEY, null)));
+  const [goalModalOpen, setGoalModalOpen] = useState(false);
+  const [goalInput, setGoalInput] = useState('');
+  const [confirmState, setConfirmState] = useState<{ title: string; message: string; confirmLabel: string; onConfirm: () => void } | null>(null);
+  const { showToast } = useToast();
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Written only after a real change (never just because the page opened), and never over a
+  // stored list that could not be read.
+  const [booksUnreadable] = useState(() => isStoredArrayUnreadable(KITAPLIK_BOOKS_KEY));
+  const markBooksSaved = usePersistOnChange(KITAPLIK_BOOKS_KEY, books, booksUnreadable);
 
   useEffect(() => {
-    saveJson(KITAPLIK_BOOKS_KEY, books);
-  }, [books]);
-  useEffect(() => {
-    saveJson(KITAPLIK_DRAFT_KEY, {
-      title,
-      author,
-      category,
-      publisher,
-      coverUrl,
-      noteInput,
-      manualStartedAtInput,
-      manualFinishedAtInput,
-      statusInput,
-      personalRatingInput,
-      isFavoriteInput,
-      wouldRevisitInput,
-      bulkInput,
-      coverLanguageFilter,
-      showForm,
-    });
-  }, [author, bulkInput, category, coverLanguageFilter, coverUrl, isFavoriteInput, manualFinishedAtInput, manualStartedAtInput, noteInput, personalRatingInput, publisher, showForm, statusInput, title, wouldRevisitInput]);
-
-  const timestampToInputValue = (value?: number) => {
-    if (!value) return '';
-    const date = new Date(value);
-    const pad = (num: number) => String(num).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  };
-
-  const inputValueToTimestamp = (value: string) => {
-    if (!value) return undefined;
-    const parsed = new Date(value).getTime();
-    return Number.isFinite(parsed) ? parsed : undefined;
-  };
-
-  const clearEntryForm = () => {
-    setTitle('');
-    setAuthor('');
-    setCategory('Genel');
-    setPublisher('');
-    setCoverUrl('');
-    setNoteInput('');
-    setManualStartedAtInput('');
-    setManualFinishedAtInput('');
-    setStatusInput('Okuyacağım');
-    setPersonalRatingInput('');
-    setIsFavoriteInput(false);
-    setWouldRevisitInput(false);
-    setEditingId(null);
-    setCoverSuggestions([]);
-    setSuggestionApplied(false);
-    setFormStatus('');
-  };
-
-  const resetForm = () => {
-    clearEntryForm();
-    setEntryFormMode('quick');
-  };
-
-  const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = { 'Tümü': books.length };
-    books.forEach((book) => {
-      book.category
-        .split('/')
-        .map((token) => token.trim())
-        .filter(Boolean)
-        .forEach((token) => {
-          counts[token] = (counts[token] || 0) + 1;
-        });
-    });
-    return counts;
-  }, [books]);
-
-  const categoryFilters = useMemo(() => ['Tümü', ...Object.keys(categoryCounts).filter((key) => key !== 'Tümü')], [categoryCounts]);
-
-  const statusCounts = useMemo(() => {
-    const counts: Record<string, number> = { 'Tümü': books.length, 'Okuyacağım': 0, Okuyorum: 0, Okudum: 0 };
-    books.forEach((book) => {
-      counts[book.status] = (counts[book.status] || 0) + 1;
-    });
-    return counts;
-  }, [books]);
-
-  const liveBookCounts = useMemo(() => {
-    const allFilterLabel = categoryFilters[0] || 'all';
-    const searchMatches = (book: BookItem) => {
-      const q = search.trim().toLocaleLowerCase('tr-TR');
-      if (!q) return true;
-      return [book.title, book.author, book.category, book.publisher].filter(Boolean).join(' ').toLocaleLowerCase('tr-TR').includes(q);
-    };
-    const statusMatches = (book: BookItem) => statusFilter === allFilterLabel || book.status === statusFilter;
-    const categoryMatches = (book: BookItem) => {
-      if (categoryFilter === allFilterLabel) return true;
-      return book.category
-        .split('/')
-        .map((token) => token.trim().toLocaleLowerCase('tr-TR'))
-        .includes(categoryFilter.toLocaleLowerCase('tr-TR'));
-    };
-    const nextStatusCounts: Record<string, number> = { [allFilterLabel]: 0 };
-    Object.keys(statusCounts).forEach((key) => { nextStatusCounts[key] = nextStatusCounts[key] || 0; });
-    const nextCategoryCounts: Record<string, number> = { [allFilterLabel]: 0 };
-
-    books.filter((book) => searchMatches(book) && categoryMatches(book)).forEach((book) => {
-      nextStatusCounts[allFilterLabel] += 1;
-      nextStatusCounts[book.status] = (nextStatusCounts[book.status] || 0) + 1;
-    });
-    books.filter((book) => searchMatches(book) && statusMatches(book)).forEach((book) => {
-      nextCategoryCounts[allFilterLabel] += 1;
-      book.category.split('/').map((token) => token.trim()).filter(Boolean).forEach((token) => {
-        nextCategoryCounts[token] = (nextCategoryCounts[token] || 0) + 1;
-      });
-    });
-
-    return { statusCounts: nextStatusCounts, categoryCounts: nextCategoryCounts };
-  }, [books, categoryFilter, categoryFilters, search, statusCounts, statusFilter]);
-
-  const filtered = [...books]
-    .filter((item) => (statusFilter === 'Tümü' ? true : item.status === statusFilter))
-    .filter((item) => {
-      if (categoryFilter === 'Tümü') return true;
-      return item.category
-        .split('/')
-        .map((token) => token.trim().toLocaleLowerCase('tr-TR'))
-        .includes(categoryFilter.toLocaleLowerCase('tr-TR'));
-    })
-    .filter((item) => {
-      const q = search.trim().toLocaleLowerCase('tr-TR');
-      if (!q) return true;
-      return [item.title, item.author, item.category, item.publisher].filter(Boolean).join(' ').toLocaleLowerCase('tr-TR').includes(q);
-    })
-    .sort((a, b) => {
-      if (sortBy === 'oldest') return a.createdAt - b.createdAt;
-      if (sortBy === 'title') return a.title.localeCompare(b.title, 'tr');
-      if (sortBy === 'author') return (a.author || '').localeCompare(b.author || '', 'tr');
-      if (sortBy === 'personalDesc') return Number(b.personalRating || 0) - Number(a.personalRating || 0) || (b.createdAt - a.createdAt);
-      if (sortBy === 'favoriteFirst') return Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite)) || (b.createdAt - a.createdAt);
-      if (sortBy === 'rereadFirst') return Number(Boolean(b.wouldRevisit)) - Number(Boolean(a.wouldRevisit)) || (b.createdAt - a.createdAt);
-      return b.createdAt - a.createdAt;
-    });
-
-  const isDuplicateBook = (candidateTitle: string, candidateAuthor?: string) =>
-    books.some(
-      (book) =>
-        book.id !== editingId &&
-        book.title.toLocaleLowerCase('tr-TR') === candidateTitle.toLocaleLowerCase('tr-TR') &&
-        (book.author || '').toLocaleLowerCase('tr-TR') === (candidateAuthor || '').toLocaleLowerCase('tr-TR')
-    );
-
-  const saveBook = () => {
-    const normalized = normalizeBook({
-      id: editingId || `${Date.now()}`,
-      title,
-      author,
-      category,
-      publisher,
-      coverUrl,
-      note: noteInput,
-      status: statusInput,
-      personalRating: normalizePersonalRating(personalRatingInput),
-      isFavorite: isFavoriteInput,
-      wouldRevisit: wouldRevisitInput,
-      createdAt: editingId ? books.find((book) => book.id === editingId)?.createdAt || Date.now() : Date.now(),
-      startedAt: inputValueToTimestamp(manualStartedAtInput),
-      finishedAt: inputValueToTimestamp(manualFinishedAtInput),
-    });
-    if (!normalized) {
-      setFormStatus('Lütfen kitap adını girin.');
-      return;
-    }
-    if (isDuplicateBook(normalized.title, normalized.author)) {
-      setFormStatus('Aynı kitap ve yazar ile başka bir kayıt zaten var.');
-      return;
-    }
-    setBooks((prev) => (editingId ? prev.map((book) => (book.id === editingId ? normalized : book)) : [normalized, ...prev]));
-    resetForm();
-    setShowForm(false);
-    setFormStatus('Kayıt güncellendi.');
-  };
-
-  const updateBookPreferences = (id: string, patch: Omit<Partial<BookItem>, 'personalRating'> & { personalRating?: string | number }) => {
-    setBooks((prev) =>
-      prev.map((book) => (book.id === id ? normalizeBook({ ...book, ...patch } as Partial<BookItem>) || book : book))
-    );
-  };
-
-  const commitInlineRating = (id: string) => {
-    const target = books.find((book) => book.id === id);
-    if (!target) return;
-    if (target.status === 'Okuyacağım') {
-      setListRatingDrafts((prev) => {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      return;
-    }
-    const nextValue = listRatingDrafts[id] ?? (target.personalRating ? String(target.personalRating) : '');
-    updateBookPreferences(id, { personalRating: nextValue });
-    setListRatingDrafts((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-  };
-
-  const getInlineRatingValue = (book: BookItem) => listRatingDrafts[book.id] ?? (book.personalRating ? String(book.personalRating) : '');
-
-  const suggestCover = async (forcedQuery?: string) => {
-    const q = (forcedQuery || title).trim();
-    if (q.length < 2) {
-      setFormStatus('Öneri için en az 2 karakter yazın.');
-      return;
-    }
     try {
-      const normalizedAuthor = author.trim();
-      const language = coverLanguageFilter === 'all' ? '' : coverLanguageFilter;
-      const isSubjectQuery = q.startsWith('subject:');
-      const subjectQuery = isSubjectQuery ? q.slice('subject:'.length).replace(/_/g, ' ').trim() : '';
-      const [googleResult, openLibraryResult] = await Promise.allSettled([
-        (async () => {
-          const params = new URLSearchParams({
-            q: isSubjectQuery ? q : normalizedAuthor ? `intitle:${q} inauthor:${normalizedAuthor}` : `intitle:${q}`,
-            maxResults: '12',
-            printType: 'books',
-          });
-          if (language) params.append('langRestrict', language);
-          const response = await fetch(`https://www.googleapis.com/books/v1/volumes?${params.toString()}`);
-          const payload = await response.json();
-          const items = Array.isArray(payload?.items) ? payload.items : [];
-          return items
-            .map((item: { id?: string; volumeInfo?: { title?: string; authors?: string[]; categories?: string[]; publishedDate?: string; publisher?: string; imageLinks?: { thumbnail?: string; smallThumbnail?: string } } }) => {
-              const info = item?.volumeInfo;
-              const imageUrl = normalizeUrl(info?.imageLinks?.thumbnail || info?.imageLinks?.smallThumbnail);
-              if (!info?.title || !imageUrl) return null;
-              const authorName = Array.isArray(info.authors) ? info.authors[0] : undefined;
-              const publisherName = typeof info.publisher === 'string' ? info.publisher : undefined;
-              const categoryName = Array.isArray(info.categories) ? info.categories[0] : undefined;
-              const publishedYear = typeof info.publishedDate === 'string' ? info.publishedDate.slice(0, 4) : undefined;
-              return {
-                id: String(item.id || imageUrl),
-                url: imageUrl,
-                title: String(info.title),
-                subtitle: ['Google Books', authorName, publisherName, publishedYear].filter(Boolean).join(' • '),
-                author: authorName,
-                publisher: publisherName,
-                category: categoryName,
-              } satisfies BookCoverSuggestion;
-            })
-            .filter((item: BookCoverSuggestion | null): item is BookCoverSuggestion => item !== null);
-        })(),
-        (async () => {
-          const params = isSubjectQuery
-            ? new URLSearchParams({ subject: subjectQuery, limit: '12' })
-            : new URLSearchParams({ title: q, limit: '12' });
-          if (normalizedAuthor) params.append('author', normalizedAuthor);
-          if (language) params.append('language', language);
-          const response = await fetch(`https://openlibrary.org/search.json?${params.toString()}`);
-          const payload = await response.json();
-          const docs = Array.isArray(payload?.docs) ? payload.docs : [];
-          return docs
-            .map((doc: { key?: string; title?: string; author_name?: string[]; cover_i?: number; first_publish_year?: number; publisher?: string[]; subject?: string[] }) => {
-              if (!doc?.cover_i) return null;
-              const authorName = Array.isArray(doc.author_name) ? doc.author_name[0] : undefined;
-              const publisherName = Array.isArray(doc.publisher) ? doc.publisher[0] : undefined;
-              const categoryName = Array.isArray(doc.subject) ? doc.subject[0] : undefined;
-              return {
-                id: String(doc.key || doc.cover_i),
-                url: `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg`,
-                title: String(doc.title || ''),
-                subtitle: ['Open Library', authorName, publisherName, doc.first_publish_year].filter(Boolean).join(' • '),
-                author: authorName,
-                publisher: publisherName,
-                category: categoryName,
-              } satisfies BookCoverSuggestion;
-            })
-            .filter((item: BookCoverSuggestion | null): item is BookCoverSuggestion => item !== null);
-        })(),
-      ]);
-
-      const googleRows = googleResult.status === 'fulfilled' ? googleResult.value : [];
-      const openLibraryRows = openLibraryResult.status === 'fulfilled' ? openLibraryResult.value : [];
-      const rows = dedupeBookSuggestions([...googleRows, ...openLibraryRows]);
-      setCoverSuggestions(rows);
-      setFormStatus(rows.length === 0 ? 'Kapak bulunamadı.' : `${rows.length} öneri bulundu. Google Books ve Open Library birlikte tarandı.`);
+      localStorage.setItem(KITAPLIK_UI_PREFS_KEY, JSON.stringify({ statusFilter, categoryFilter, sortBy, coverLanguage, discoverSubject }));
     } catch {
-      setFormStatus('Kapak önerileri alınamadı.');
+      // Remembering filters is a convenience only.
     }
-  };
+  }, [categoryFilter, coverLanguage, discoverSubject, sortBy, statusFilter]);
 
-  const discoverBookSuggestion = async () => {
-    const selectedCategory = categoryFilter !== 'Tümü' ? categoryFilter : '';
-    const query = selectedCategory
-      ? discoverQueries[selectedCategory] || `subject:${selectedCategory.toLocaleLowerCase('tr-TR').replace(/\s+/g, '_')}`
-      : 'subject:fiction';
-    setShowForm(true);
-    setEntryFormMode('quick');
-    setTitle('');
-    await suggestCover(query);
-  };
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [search, statusFilter, categoryFilter, sortBy]);
 
-  const parseBulkBookLine = (line: string): Partial<BookItem> | null => {
-    const trimmed = line.trim();
-    if (!trimmed) return null;
-    const parts = trimmed.split(/\s*[|\t;]\s*/).map((part) => part.trim());
-    if (!parts[0]) return null;
-    return { title: parts[0], author: parts[1] || undefined, category: parts[2] || 'Genel', publisher: parts[3] || undefined, status: parts[4] === 'Okuyorum' || parts[4] === 'Okudum' ? parts[4] : 'Okuyacağım', coverUrl: parts[5] || undefined, note: parts[6] || undefined };
-  };
+  // A write made outside this page instance (late undo, note flushed by a replaced instance): reload.
+  useStorageRestoreListener([KITAPLIK_BOOKS_KEY], () => {
+    const next = loadBooksFromStorage();
+    markBooksSaved(next);
+    setBooks(next);
+  });
 
-  const handleBulkImport = () => {
-    const parsedItems = bulkInput.split('\n').map(parseBulkBookLine).filter((item): item is Partial<BookItem> => item !== null);
-    if (parsedItems.length === 0) {
-      setBulkStatus('İçe aktarılacak satır bulunamadı.');
+  useEffect(() => {
+    if (!moreOpen) return undefined;
+    const onPointer = (event: MouseEvent) => {
+      if (moreRef.current && !moreRef.current.contains(event.target as Node)) setMoreOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMoreOpen(false);
+    };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [moreOpen]);
+
+  /** Applies a list update; when the page is gone (undo from a late toast) it goes straight to storage. */
+  const applyBooksUpdate = useCallback((updater: (list: BookItem[]) => BookItem[]) => {
+    if (mountedRef.current) {
+      setBooks((prev) => updater(prev));
       return;
     }
-    const existingKeys = new Set(books.map((book) => `${book.title.toLocaleLowerCase('tr-TR')}|${(book.author || '').toLocaleLowerCase('tr-TR')}`));
-    const nextBooks = parsedItems
-      .map((item, index) =>
-        normalizeBook({
-          id: `${Date.now()}-${index}`,
-          title: item.title,
-          author: item.author,
-          category: item.category,
-          publisher: item.publisher,
-          status: item.status,
-          coverUrl: item.coverUrl,
-          note: item.note,
-          createdAt: Date.now() + index,
-        })
-      )
-      .filter((item): item is BookItem => item !== null)
-      .filter((item) => !existingKeys.has(`${item.title.toLocaleLowerCase('tr-TR')}|${(item.author || '').toLocaleLowerCase('tr-TR')}`));
-    setBooks((prev) => [...nextBooks, ...prev]);
-    setBulkInput('');
-    setBulkStatus(`${nextBooks.length} kayıt eklendi.`);
+    if (isStoredArrayUnreadable(KITAPLIK_BOOKS_KEY)) return;
+    saveJson(KITAPLIK_BOOKS_KEY, updater(loadBooksFromStorage()));
+    notifyStorageRestored(KITAPLIK_BOOKS_KEY);
+  }, []);
+
+  const restoreBookSnapshot = useCallback((snapshot: BookItem) => {
+    applyBooksUpdate((list) => (list.some((book) => book.id === snapshot.id) ? list.map((book) => (book.id === snapshot.id ? snapshot : book)) : list));
+  }, [applyBooksUpdate]);
+
+  /** Changes one book; if the change removed a date, offers "Geri al". */
+  const changeBook = (id: string, transform: (book: BookItem) => BookItem, message?: (before: BookItem, after: BookItem) => string | null) => {
+    const current = booksRef.current.find((book) => book.id === id);
+    if (!current) return;
+    const next = normalizeBook(transform(current)) || current;
+    setBooks((prev) => prev.map((book) => (book.id === id ? next : book)));
+    const text = message ? message(current, next) : bookDatesDropped(current, next) ? `“${next.title}”: durum “${next.status}”, tarihler temizlendi.` : null;
+    if (text) showToast({ message: text, action: { label: 'Geri al', onAction: () => restoreBookSnapshot(current) } });
   };
 
-  const handleBulkDeleteFiltered = () => {
-    if (filtered.length === 0) return;
-    if (!window.confirm(`${filtered.length} kitabı silmek istediğinize emin misiniz?`)) return;
-    appendArchiveItems(...filtered.map((book) => createArchiveItem({
+  const removeArchiveEntries = (archiveIds: string[]) => {
+    if (archiveIds.length === 0) return;
+    const ids = new Set(archiveIds);
+    try {
+      const current = loadArchiveItems();
+      if (Array.isArray(current)) saveArchiveItems(current.filter((entry) => !ids.has(entry.id)));
+    } catch {
+      // Arşiv kaydı kalırsa sorun değil; kitap listeye yine geri yüklenir.
+    }
+  };
+
+  /** Deletes books (moving them to the archive) and offers "Geri al" that restores them in place. */
+  const deleteBooksWithUndo = (targetIds: Set<string>, message: string) => {
+    const removed = booksRef.current
+      .map((book, index) => ({ book, index }))
+      .filter(({ book }) => targetIds.has(book.id));
+    if (removed.length === 0) return;
+    const archiveEntries = removed.map(({ book }) => createArchiveItem({
       source: 'book',
       reason: 'deleted',
       title: book.title,
       description: book.author,
       originalId: book.id,
       payload: book,
-    })));
-    const ids = new Set(filtered.map((book) => book.id));
-    setBooks((prev) => prev.filter((book) => !ids.has(book.id)));
+    }));
+    appendArchiveItems(...archiveEntries);
+    setBooks((prev) => prev.filter((book) => !targetIds.has(book.id)));
+    setExpandedId((current) => (current && targetIds.has(current) ? null : current));
+    setMenuOpenId(null);
+    showToast({
+      message,
+      action: {
+        label: 'Geri al',
+        onAction: () => {
+          const restoreInto = <T extends { id?: string }>(list: T[]) => {
+            const existingIds = new Set(list.map((book) => book.id));
+            const next = [...list];
+            removed.forEach(({ book, index }) => {
+              if (existingIds.has(book.id)) return;
+              next.splice(Math.min(index, next.length), 0, book as unknown as T);
+            });
+            return next;
+          };
+          if (!mountedRef.current) {
+            // The toast outlived the page: restore straight into storage and keep the archive
+            // copy, so the book can never end up missing from both places.
+            if (mutateStoredArray<Partial<BookItem>>(KITAPLIK_BOOKS_KEY, (stored) => restoreInto(stored))) {
+              notifyStorageRestored(KITAPLIK_BOOKS_KEY);
+            } else {
+              showToast({ message: 'Kitap listesi okunamadı; silinenler Arşiv’de duruyor.', tone: 'error' });
+            }
+            return;
+          }
+          setBooks((prev) => restoreInto(prev));
+          removeArchiveEntries(archiveEntries.map((entry) => entry.id));
+        },
+      },
+    });
   };
 
-  const handleDeleteAll = () => {
-    if (books.length === 0) return;
-    if (!window.confirm(`Kitaplıktaki ${books.length} kaydı silmek istediğinize emin misiniz?`)) return;
-    appendArchiveItems(...books.map((book) => createArchiveItem({
-      source: 'book',
-      reason: 'deleted',
-      title: book.title,
-      description: book.author,
-      originalId: book.id,
-      payload: book,
-    })));
-    setBooks([]);
+  // Direct storage write for a note committed while the page itself is unmounting. If this page
+  // instance is gone afterwards (e.g. replaced on a sync remount), the live instance — which read
+  // storage before this write — is told to reload, so its next save keeps the note.
+  const persistNoteToStorage = (id: string, note: string) => {
+    let wrote = false;
+    mutateStoredArray<Partial<BookItem>>(KITAPLIK_BOOKS_KEY, (stored) => stored.map((entry, index) => {
+      if (normalizeBook(entry, index)?.id !== id) return entry;
+      wrote = true;
+      return normalizeBook({ ...entry, note }, index) || entry;
+    }));
+    if (!wrote) return;
+    window.setTimeout(() => {
+      if (!mountedRef.current) notifyStorageRestored(KITAPLIK_BOOKS_KEY);
+    }, 0);
+  };
+
+  /* ---------------- Derived data ---------------- */
+
+  const stats = useMemo(() => computeBookStats(books), [books]);
+  const currentGoal = getGoalForYear(goalState, stats.currentYear);
+  const goalPace = currentGoal ? getGoalPace(currentGoal, stats.readThisYear) : null;
+  const libraryKeys = useMemo(() => new Set(books.map((book) => bookIdentityKey(book.title, book.author))), [books]);
+
+  const liveCounts = useMemo(() => {
+    const statusCounts: Record<string, number> = { 'Tümü': 0, 'Okuyacağım': 0, Okuyorum: 0, Okudum: 0 };
+    const categoryCounts = new Map<string, number>();
+    let categoryTotal = 0;
+    books.forEach((book) => {
+      if (!bookMatchesSearch(book, search)) return;
+      if (categoryFilter === 'Tümü' || bookMatchesCategory(book, categoryFilter)) {
+        statusCounts['Tümü'] += 1;
+        statusCounts[book.status] = (statusCounts[book.status] || 0) + 1;
+      }
+      if (statusFilter === 'Tümü' || book.status === statusFilter) {
+        categoryTotal += 1;
+        getBookCategoryKeys(book.category).forEach((key) => categoryCounts.set(key, (categoryCounts.get(key) || 0) + 1));
+      }
+    });
+    return { statusCounts, categoryCounts, categoryTotal };
+  }, [books, categoryFilter, search, statusFilter]);
+
+  /** Presets first (only those with books), then custom categories; the active one always stays visible. */
+  const categoryChips = useMemo(() => {
+    const allKeys = new Set<string>();
+    books.forEach((book) => getBookCategoryKeys(book.category).forEach((key) => allKeys.add(key)));
+    const presets = BOOK_CATEGORY_PRESETS.filter((preset) => allKeys.has(preset));
+    const custom = Array.from(allKeys).filter((key) => !(BOOK_CATEGORY_PRESETS as readonly string[]).includes(key)).sort((a, b) => a.localeCompare(b, 'tr'));
+    const list: string[] = [...presets, ...custom];
+    if (categoryFilter !== 'Tümü' && !list.some((key) => key.toLocaleLowerCase('tr-TR') === categoryFilter.toLocaleLowerCase('tr-TR'))) list.unshift(categoryFilter);
+    return list;
+  }, [books, categoryFilter]);
+
+  const filtered = useMemo(() => sortBooks(
+    books.filter((book) => (statusFilter === 'Tümü' || book.status === statusFilter)
+      && (categoryFilter === 'Tümü' || bookMatchesCategory(book, categoryFilter))
+      && bookMatchesSearch(book, search)),
+    sortBy,
+  ), [books, categoryFilter, search, sortBy, statusFilter]);
+  const visibleBooks = filtered.slice(0, visibleCount);
+  const filtersActive = statusFilter !== 'Tümü' || categoryFilter !== 'Tümü' || search.trim() !== '';
+
+  const resetFilters = () => {
     setStatusFilter('Tümü');
     setCategoryFilter('Tümü');
     setSearch('');
   };
 
-  const handleExport = async () => {
-    const payload = filtered.map((book) => [book.title, book.author || '', book.category, book.publisher || '', book.status, book.coverUrl || '', book.note || ''].join(' | ')).join('\n');
-    await copyText(payload);
-    downloadTextFile(`kitaplik-export-${Date.now()}.txt`, payload);
+  /* ---------------- Card handlers ---------------- */
+
+  const openForm = (target: Omit<BookFormTarget, 'session'>) => {
+    formSessionRef.current += 1;
+    setFormTarget({ ...target, session: formSessionRef.current });
   };
 
-  const openBookDateModal = (mode: 'start' | 'finish', id: string) => {
-    const book = books.find((item) => item.id === id);
-    if (mode === 'start' && book?.startedAt) {
-      setBooks((prev) => prev.map((item) => item.id === id ? normalizeBook({ ...item, startedAt: undefined, finishedAt: undefined, status: 'Okuyacağım' }) || item : item));
+  const commitRating = (id: string, value: string) => {
+    const book = booksRef.current.find((item) => item.id === id);
+    if (!book) return;
+    if (value.trim() && normalizePersonalRating(value) === undefined) {
+      showToast({ message: 'Puan 0 ile 10 arasında olmalı (ör. 8.1).', tone: 'error' });
       return;
     }
-    if (mode === 'finish' && book?.finishedAt) {
-      setBooks((prev) => prev.map((item) => item.id === id ? normalizeBook({ ...item, finishedAt: undefined, status: item.startedAt ? 'Okuyorum' : 'Okuyacağım' }) || item : item));
+    changeBook(id, (item) => ({ ...item, personalRating: normalizePersonalRating(value) }), (before, after) => (
+      before.personalRating && !after.personalRating ? 'Puan kaldırıldı.' : null
+    ));
+  };
+
+  const cardHandlersImpl: BookCardHandlers = {
+    onToggleExpand: (id) => setExpandedId((current) => (current === id ? null : id)),
+    onToggleMenu: (id) => setMenuOpenId((current) => (current === id ? null : id)),
+    onCycleStatus: (id) => changeBook(id, (book) => applyBookStatus(book, getNextStatus(book.status))),
+    onSetStatus: (id, status) => changeBook(id, (book) => applyBookStatus(book, status)),
+    onEdit: (book) => openForm({ editingId: book.id }),
+    onOpenDate: (id, field) => {
+      const book = booksRef.current.find((item) => item.id === id);
+      if (!book) return;
+      setDateModal({ bookId: id, field, value: timestampToInputValue(book[field] || Date.now()), hadValue: Boolean(book[field]) });
+    },
+    onTogglePreference: (id, field) => changeBook(id, (book) => (field === 'isFavorite' ? { ...book, isFavorite: !book.isFavorite } : { ...book, wouldRevisit: !book.wouldRevisit })),
+    onCommitRating: commitRating,
+    onCommitNote: (id, note) => changeBook(id, (book) => ({ ...book, note }), () => null),
+    onUnmountNote: persistNoteToStorage,
+    onDelete: (book) => deleteBooksWithUndo(new Set([book.id]), `“${book.title}” silindi.`),
+  };
+  const cardHandlersRef = useRef(cardHandlersImpl);
+  cardHandlersRef.current = cardHandlersImpl;
+  const cardHandlers = useMemo<BookCardHandlers>(() => ({
+    onToggleExpand: (id) => cardHandlersRef.current.onToggleExpand(id),
+    onToggleMenu: (id) => cardHandlersRef.current.onToggleMenu(id),
+    onCycleStatus: (id) => cardHandlersRef.current.onCycleStatus(id),
+    onSetStatus: (id, status) => cardHandlersRef.current.onSetStatus(id, status),
+    onEdit: (book) => cardHandlersRef.current.onEdit(book),
+    onOpenDate: (id, field) => cardHandlersRef.current.onOpenDate(id, field),
+    onTogglePreference: (id, field) => cardHandlersRef.current.onTogglePreference(id, field),
+    onCommitRating: (id, value) => cardHandlersRef.current.onCommitRating(id, value),
+    onCommitNote: (id, note) => cardHandlersRef.current.onCommitNote(id, note),
+    onUnmountNote: (id, note) => cardHandlersRef.current.onUnmountNote(id, note),
+    onDelete: (book) => cardHandlersRef.current.onDelete(book),
+  }), []);
+
+  /* ---------------- Dates ---------------- */
+
+  const closeDateModal = () => setDateModal(null);
+
+  const applyDateModal = () => {
+    if (!dateModal) return;
+    const picked = inputValueToTimestamp(dateModal.value);
+    closeDateModal();
+    if (!picked) return;
+    changeBook(dateModal.bookId, (book) => setBookDate(book, dateModal.field, picked), (before, after) => (
+      before.status !== after.status ? `Durum “${after.status}” yapıldı.` : null
+    ));
+  };
+
+  const clearDateFromModal = () => {
+    if (!dateModal) return;
+    closeDateModal();
+    changeBook(dateModal.bookId, (book) => clearBookDate(book, dateModal.field), (before, after) => (
+      `${dateModal.field === 'startedAt' ? 'Başlama' : 'Bitiş'} tarihi silindi${before.status !== after.status ? `; durum “${after.status}”` : ''}.`
+    ));
+  };
+
+  /* ---------------- Add / edit ---------------- */
+
+  const editingBook = formTarget?.editingId ? books.find((book) => book.id === formTarget.editingId) || null : null;
+
+  const closeForm = () => {
+    setFormTarget(null);
+    clearFormDraft();
+  };
+
+  const submitForm = (values: BookFormValues, baseValues: BookFormValues | null): string | null => {
+    const previous = editingBook;
+    const isEdit = Boolean(previous);
+    const hideRatingForNew = !isEdit && values.status === 'Okuyacağım';
+    if (!hideRatingForNew && values.rating.trim() && normalizePersonalRating(values.rating) === undefined) return 'Puan 0 ile 10 arasında olmalı (ör. 8.1).';
+    const fromForm: Partial<BookItem> = {
+      title: values.title,
+      author: values.author,
+      category: values.category.trim() || 'Genel',
+      publisher: values.publisher,
+      coverUrl: values.coverUrl,
+      note: values.note,
+      pageCount: normalizeBookPageCount(values.pageCount),
+      status: values.status,
+      personalRating: hideRatingForNew ? undefined : normalizePersonalRating(values.rating),
+      isFavorite: values.isFavorite,
+      wouldRevisit: hideRatingForNew ? false : values.wouldRevisit,
+      startedAt: inputValueToTimestamp(values.startedAt),
+      finishedAt: inputValueToTimestamp(values.finishedAt),
+    };
+    if (previous && baseValues) {
+      // 3-way merge (like Sinema): a field the user did not change in the form keeps the latest
+      // saved value, so a form restored after a remount never writes stale values over newer data.
+      const FIELD_MAP: Array<[keyof BookFormValues, keyof BookItem]> = [
+        ['title', 'title'], ['author', 'author'], ['category', 'category'], ['publisher', 'publisher'],
+        ['coverUrl', 'coverUrl'], ['note', 'note'], ['pageCount', 'pageCount'], ['status', 'status'],
+        ['rating', 'personalRating'], ['isFavorite', 'isFavorite'], ['wouldRevisit', 'wouldRevisit'],
+        ['startedAt', 'startedAt'], ['finishedAt', 'finishedAt'],
+      ];
+      const target = fromForm as Record<string, unknown>;
+      FIELD_MAP.forEach(([formField, bookField]) => {
+        if (values[formField] === baseValues[formField]) target[bookField] = previous[bookField];
+      });
+    }
+    const normalized = normalizeBook({
+      ...(previous || {}),
+      ...fromForm,
+      id: previous?.id || `${Date.now()}`,
+      createdAt: previous?.createdAt || Date.now(),
+    });
+    if (!normalized) return 'Lütfen kitap adını girin.';
+    const key = bookIdentityKey(normalized.title, normalized.author);
+    if (booksRef.current.some((book) => book.id !== normalized.id && bookIdentityKey(book.title, book.author) === key)) {
+      return 'Aynı ad ve yazarla başka bir kayıt zaten var.';
+    }
+    setBooks((prev) => (previous && prev.some((book) => book.id === previous.id)
+      ? prev.map((book) => (book.id === previous.id ? normalized : book))
+      : [normalized, ...prev]));
+    closeForm();
+    if (previous) {
+      showToast({
+        message: bookDatesDropped(previous, normalized) ? 'Kayıt güncellendi; başlama/bitiş tarihi temizlendi.' : 'Kayıt güncellendi.',
+        tone: 'success',
+        action: { label: 'Geri al', onAction: () => restoreBookSnapshot(previous) },
+      });
+    } else {
+      showToast({
+        message: `“${normalized.title}” eklendi.`,
+        tone: 'success',
+        action: { label: 'Geri al', onAction: () => applyBooksUpdate((list) => list.filter((book) => book.id !== normalized.id)) },
+      });
+    }
+    return null;
+  };
+
+  const suggestionToBook = (item: BookSuggestion, subject: string): Partial<BookItem> => ({
+    title: item.title,
+    author: item.author,
+    publisher: item.publisher,
+    category: item.category || subject || 'Genel',
+    coverUrl: item.coverUrl,
+    pageCount: item.pageCount,
+    status: 'Okuyacağım',
+  });
+
+  const addFromDiscover = (item: BookSuggestion, subject: string) => {
+    const now = Date.now();
+    const book = normalizeBook({ ...suggestionToBook(item, subject), id: `${now}`, createdAt: now });
+    if (!book) return;
+    if (booksRef.current.some((entry) => bookIdentityKey(entry.title, entry.author) === bookIdentityKey(book.title, book.author))) {
+      showToast({ message: 'Bu kitap zaten listede.', tone: 'info' });
       return;
     }
-    setDateModalMode(mode);
-    setDateModalBookId(id);
-    setDateModalValue(timestampToInputValue(mode === 'start' ? (book?.startedAt || Date.now()) : (book?.finishedAt || Date.now())));
-    setDateModalOpen(true);
+    setBooks((prev) => [book, ...prev]);
+    showToast({
+      message: `“${book.title}” Okuyacağım listesine eklendi.`,
+      tone: 'success',
+      action: { label: 'Geri al', onAction: () => applyBooksUpdate((list) => list.filter((entry) => entry.id !== book.id)) },
+    });
   };
 
-  const applyPickedBookDate = () => {
-    const pickedTimestamp = inputValueToTimestamp(dateModalValue);
-    if (!dateModalBookId || !dateModalMode || !pickedTimestamp) {
-      setDateModalOpen(false);
+  /* ---------------- Import / export / bulk delete ---------------- */
+
+  const importBooks = (text: string, defaultStatus: BookStatus): string | null => {
+    const json = parseBooksJson(text);
+    let result;
+    if (json) {
+      if (!json.length) return 'JSON içinde kitap bulunamadı.';
+      result = mergeImportedBooks(booksRef.current, json, { keepIds: true });
+    } else {
+      if (/^\s*[[{]/.test(text)) return 'JSON okunamadı. Dosyanın tamamını yapıştırın ya da dosyadan yükleyin.';
+      const { items } = parseBulkBookText(text);
+      if (!items.length) return 'İçe aktarılacak satır bulunamadı.';
+      result = mergeImportedBooks(booksRef.current, items, { keepIds: false, defaultStatus });
+    }
+    if (!result.added && !result.merged) return `Yeni bir şey yok: ${result.skipped} kitap zaten listede.`;
+    const snapshot = booksRef.current;
+    const snapshotById = new Map(snapshot.map((book) => [book.id, book]));
+    const addedIds = new Set(result.next.filter((book) => !snapshotById.has(book.id)).map((book) => book.id));
+    const mergedIds = new Set(result.next.filter((book) => snapshotById.has(book.id) && snapshotById.get(book.id) !== book).map((book) => book.id));
+    setBooks(result.next);
+    showToast({
+      message: `${result.added} kitap eklendi${result.merged ? `, ${result.merged} kayıt tamamlandı` : ''}${result.skipped ? `, ${result.skipped} atlandı` : ''}.`,
+      tone: 'success',
+      action: {
+        label: 'Geri al',
+        onAction: () => applyBooksUpdate((list) => list
+          .filter((book) => !addedIds.has(book.id))
+          .map((book) => (mergedIds.has(book.id) ? snapshotById.get(book.id) || book : book))),
+      },
+    });
+    return null;
+  };
+
+  const exportText = async () => {
+    setMoreOpen(false);
+    const payload = formatBooksAsText(filtered);
+    let copied = true;
+    try {
+      await copyText(payload);
+    } catch {
+      copied = false;
+    }
+    downloadTextFile(`kitaplik-${new Date().toISOString().slice(0, 10)}.txt`, payload);
+    showToast(copied
+      ? { message: `${filtered.length} kitap panoya kopyalandı ve .txt indirildi.`, tone: 'success' }
+      : { message: `${filtered.length} kitap .txt olarak indirildi.`, tone: 'info' });
+  };
+
+  const exportJson = () => {
+    setMoreOpen(false);
+    downloadTextFile(`kitaplik-yedek-${new Date().toISOString().slice(0, 10)}.json`, buildBooksJsonExport(books));
+    showToast({ message: `${books.length} kitabın tüm alanlarıyla JSON yedeği indirildi.`, tone: 'success' });
+  };
+
+  const handleBulkDeleteFiltered = () => {
+    setMoreOpen(false);
+    if (filtered.length === 0) return;
+    const targetIds = new Set(filtered.map((book) => book.id));
+    const count = targetIds.size;
+    setConfirmState({
+      title: 'Filtredekileri sil',
+      message: `Filtrede görünen ${count} kitap silinecek ve arşive taşınacak. Emin misiniz?`,
+      confirmLabel: `${count} kitabı sil`,
+      onConfirm: () => deleteBooksWithUndo(targetIds, `${count} kitap silindi.`),
+    });
+  };
+
+  const handleDeleteAll = () => {
+    setMoreOpen(false);
+    if (books.length === 0) return;
+    const targetIds = new Set(books.map((book) => book.id));
+    const count = targetIds.size;
+    setConfirmState({
+      title: 'Tümünü sil',
+      message: `Kitaplıktaki ${count} kaydın tamamı silinecek ve arşive taşınacak. Emin misiniz?`,
+      confirmLabel: 'Tümünü sil',
+      onConfirm: () => {
+        deleteBooksWithUndo(targetIds, `${count} kitap silindi.`);
+        resetFilters();
+      },
+    });
+  };
+
+  /* ---------------- Goal ---------------- */
+
+  const openGoalModal = () => {
+    setGoalInput(currentGoal ? String(currentGoal) : '');
+    setGoalModalOpen(true);
+  };
+
+  const saveGoal = (value: number | undefined) => {
+    // Re-read storage so a goal for another year set on the phone is never overwritten.
+    const fresh = parseBookGoalState(loadJson<unknown>(KITAPLIK_GOAL_KEY, null));
+    const next = withGoalForYear(fresh, stats.currentYear, value);
+    saveJson(KITAPLIK_GOAL_KEY, next);
+    setGoalState(next);
+    setGoalModalOpen(false);
+    showToast({ message: value ? `${stats.currentYear} hedefi: ${value} kitap.` : `${stats.currentYear} hedefi kaldırıldı.`, tone: 'success' });
+  };
+
+  const submitGoal = () => {
+    const numeric = Number(goalInput.trim());
+    if (!Number.isFinite(numeric) || numeric < 1 || numeric > 10000) {
+      showToast({ message: 'Hedef 1 ile 10000 arasında bir sayı olmalı.', tone: 'error' });
       return;
     }
-    setBooks((prev) => prev.map((book) => {
-      if (book.id !== dateModalBookId) return book;
-      if (dateModalMode === 'start') {
-        return normalizeBook({
-          ...book,
-          startedAt: pickedTimestamp,
-          finishedAt: book.finishedAt && book.finishedAt < pickedTimestamp ? pickedTimestamp : book.finishedAt,
-          status: book.status === 'Okuyacağım' ? 'Okuyorum' : book.status,
-        }) || book;
-      }
-      return normalizeBook({
-        ...book,
-        startedAt: book.startedAt,
-        finishedAt: pickedTimestamp,
-        status: 'Okudum',
-      }) || book;
-    }));
-    setDateModalOpen(false);
-    setDateModalMode(null);
-    setDateModalBookId(null);
+    saveGoal(Math.round(numeric));
   };
 
-  const cycleBookStatus = (id: string) => {
-    setBooks((prev) => prev.map((book) => (book.id === id ? normalizeBook({ ...book, status: getNextBookStatus(book.status) }) || book : book)));
-  };
-
-  const deleteBook = (book: BookItem) => {
-    appendArchiveItems(createArchiveItem({
-      source: 'book',
-      reason: 'deleted',
-      title: book.title,
-      description: book.author,
-      originalId: book.id,
-      payload: book,
-    }));
-    setBooks((prev) => prev.filter((row) => row.id !== book.id));
-  };
-
-  const queuedBooksCount = books.filter((book) => book.status === 'Okuyacağım').length;
-  const readingBooksCount = books.filter((book) => book.status === 'Okuyorum').length;
-  const completedBooksCount = books.filter((book) => book.status === 'Okudum').length;
+  const defaultDiscoverSubject = discoverSubject
+    || stats.topCategories.find((name) => (BOOK_CATEGORY_PRESETS as readonly string[]).includes(name))
+    || BOOK_CATEGORY_PRESETS[0];
 
   return (
-    <section>
-      <div className="utility-summary-grid">
-        <div className="utility-summary-card accent">
-          <span>Toplam kitap</span>
-          <strong>{books.length}</strong>
-          <small>Arşive eklenen tüm kayıtlar</small>
-        </div>
-        <div className="utility-summary-card">
-          <span>Okuma sırası</span>
-          <strong>{queuedBooksCount + readingBooksCount}</strong>
-          <small>{readingBooksCount} tanesi aktif okunuyor</small>
-        </div>
-        <div className="utility-summary-card">
-          <span>Tamamlanan</span>
-          <strong>{completedBooksCount}</strong>
-          <small>Okudum durumuna alınmış kayıtlar</small>
-        </div>
-      </div>
-      <div className="card">
-        <div className="media-toolbar">
-          <button className="primary-btn toolbar-btn-primary" onClick={() => { if (showForm) { resetForm(); setShowForm(false); return; } setEntryFormMode('quick'); setShowForm(true); }}>{showForm ? 'Yeni Kayıt Bölümünü Kapat' : 'Yeni Kayıt'}</button>
-          <button className="secondary-btn toolbar-btn-secondary" onClick={() => void discoverBookSuggestion()}>Keşfet</button>
-          <button className="secondary-btn toolbar-btn-secondary" onClick={handleExport} disabled={filtered.length === 0}>Dışa Aktar</button>
-          <button className="secondary-btn toolbar-btn-secondary" onClick={handleBulkDeleteFiltered} disabled={filtered.length === 0}>Filtredekileri Sil</button>
-          <button className="danger-btn toolbar-btn-danger" onClick={handleDeleteAll} disabled={books.length === 0}>Tümünü Sil</button>
-        </div>
-        {showForm ? (
-          <div className="list-wrap">
-            <div className="chips-row filter-chip-row">
-              <button type="button" className={entryFormMode === 'quick' ? 'filter-chip active' : 'filter-chip'} onClick={() => setEntryFormMode('quick')}>Hızlı Ekle</button>
-              <button type="button" className={entryFormMode === 'detail' ? 'filter-chip active' : 'filter-chip'} onClick={() => setEntryFormMode('detail')}>Detaylı</button>
-              <button type="button" className={entryFormMode === 'bulk' ? 'filter-chip active' : 'filter-chip'} onClick={() => setEntryFormMode('bulk')}>Toplu</button>
-            </div>
-            {entryFormMode === 'quick' ? (
-              <div className="row wrap">
-                <input className="text-input slim" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Kitap adı" />
-                <input className="text-input slim" value={author} onChange={(event) => setAuthor(event.target.value)} placeholder="Yazar" />
-                <select className="text-input slim" value={statusInput} onChange={(event) => setStatusInput(event.target.value as BookItem['status'])}><option value="Okuyacağım">Okuyacağım</option><option value="Okuyorum">Okuyorum</option><option value="Okudum">Okudum</option></select>
-                <button type="button" className="secondary-btn" onClick={() => void suggestCover()}>Kitap Bul</button>
-                <button type="button" className="primary-btn" onClick={saveBook}>{editingId ? 'Kaydet' : 'Ekle'}</button>
-              </div>
-            ) : null}
-            {entryFormMode === 'detail' ? (
-              <>
-                <div className="row wrap">
-                  <input className="text-input slim" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Kitap adı" />
-                  <input className="text-input slim" value={author} onChange={(event) => setAuthor(event.target.value)} placeholder="Yazar" />
-                  <input className="text-input slim" value={category} onChange={(event) => setCategory(event.target.value)} placeholder="Kategori" />
-                  <input className="text-input slim" value={publisher} onChange={(event) => setPublisher(event.target.value)} placeholder="Yayınevi" />
-                  <input className="text-input slim" value={coverUrl} onChange={(event) => setCoverUrl(event.target.value)} placeholder="Kapak URL" />
-                  <textarea className="editor mini-editor" value={noteInput} onChange={(event) => setNoteInput(event.target.value)} placeholder="Not: kim önerdi, neden eklendi, nerede kaldım..." />
-                  <select className="text-input slim" value={statusInput} onChange={(event) => setStatusInput(event.target.value as BookItem['status'])}><option value="Okuyacağım">Okuyacağım</option><option value="Okuyorum">Okuyorum</option><option value="Okudum">Okudum</option></select>
-                  <select className="text-input slim" value={coverLanguageFilter} onChange={(event) => setCoverLanguageFilter(event.target.value as 'all' | 'tur' | 'eng')}><option value="all">Kapak dili: Tümü</option><option value="tur">Kapak dili: TR</option><option value="eng">Kapak dili: EN</option></select>
-                  <button type="button" className={isFavoriteInput ? 'filter-chip active' : 'filter-chip'} onClick={() => setIsFavoriteInput((current) => !current)}>Favori</button>
-                  {statusInput !== 'Okuyacağım' ? <input className="text-input slim" value={personalRatingInput} onChange={(event) => setPersonalRatingInput(event.target.value)} placeholder="Puan (8.1)" inputMode="decimal" /> : null}
-                  {statusInput !== 'Okuyacağım' ? <button type="button" className={wouldRevisitInput ? 'filter-chip active' : 'filter-chip'} onClick={() => setWouldRevisitInput((current) => !current)}>Tekrar Okurum</button> : null}
-                  <input className="text-input slim" type="datetime-local" value={manualStartedAtInput} onChange={(event) => setManualStartedAtInput(event.target.value)} placeholder="Başlama" />
-                  <input className="text-input slim" type="datetime-local" value={manualFinishedAtInput} onChange={(event) => setManualFinishedAtInput(event.target.value)} placeholder="Bitiş" />
-                  <button type="button" className="secondary-btn" onClick={() => void suggestCover()}>Kitap Bul</button>
-                  <button type="button" className="primary-btn" onClick={saveBook}>{editingId ? 'Kaydet' : 'Ekle'}</button>
-                </div>
-              </>
-            ) : null}
-            {entryFormMode !== 'bulk' && suggestionApplied ? (
-              <div className="row wrap" style={{ gap: 8, alignItems: 'center', marginTop: 8 }}>
-                <span className="muted">Öneriden dolduruldu.</span>
-                <button type="button" className="secondary-btn" onClick={clearEntryForm}>Temizle</button>
-              </div>
-            ) : null}
-            {entryFormMode !== 'bulk' && coverSuggestions.length > 0 ? (
-                  <div className="suggestion-grid">
-                    {coverSuggestions.map((item) => (
-                      <button key={item.id} className="suggestion-card" onClick={() => { setSuggestionApplied(true); setEntryFormMode('detail'); setCoverUrl(item.url); setTitle((prev) => prev || item.title); setAuthor((prev) => prev || item.author || ''); setPublisher((prev) => prev || item.publisher || ''); setCategory((prev) => (prev && prev !== 'Genel') ? prev : item.category || 'Genel'); }}>
-                        <img src={item.url} alt={item.title} className="mini-cover" />
-                        <div>{item.title}</div>
-                        <small className="muted">{item.subtitle || item.author || '-'}</small>
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-            {entryFormMode === 'bulk' ? (
-              <>
-                <div className="panel-title">PC’den Toplu Ekle</div>
-                <textarea className="editor short-editor" value={bulkInput} onChange={(event) => setBulkInput(event.target.value)} placeholder="Kitap | Yazar | Kategori | Yayınevi | Durum | KapakURL | Not" />
-                <div className="row wrap">
-                  <button className="primary-btn" onClick={handleBulkImport}>Toplu Ekle</button>
-                  {bulkStatus ? <span className="muted">{bulkStatus}</span> : null}
-                </div>
-              </>
-            ) : null}
-            {formStatus ? <div className="muted">{formStatus}</div> : null}
-          </div>
-        ) : null}
-      </div>
-      <div className="card">
-        <input className="text-input" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Ara..." />
-        <div className="chips-row filter-chip-row">
-          {(['Tümü', 'Okuyacağım', 'Okuyorum', 'Okudum'] as const).map((filter) => (
-            <button key={filter} className={statusFilter === filter ? 'filter-chip active' : 'filter-chip'} onClick={() => setStatusFilter(filter)}>{filter} ({liveBookCounts.statusCounts[filter] || 0})</button>
-          ))}
-        </div>
-        <div className="chips-row filter-chip-row">
-          {categoryFilters.map((filter) => (
-            <button key={filter} className={categoryFilter === filter ? 'filter-chip active' : 'filter-chip'} onClick={() => setCategoryFilter(filter)}>{filter} ({liveBookCounts.categoryCounts[filter] || 0})</button>
-          ))}
-        </div>
-        <div className="row wrap filter-sort-row">
-          <select className="text-input slim" value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}>
-            <option value="newest">Yeni → Eski</option>
-            <option value="oldest">Eski → Yeni</option>
-            <option value="title">Ada Göre</option>
-            <option value="author">Yazara Göre</option>
-            <option value="personalDesc">Benim Puanım Yüksek</option>
-            <option value="favoriteFirst">Favori Önce</option>
-            <option value="rereadFirst">Tekrar Okurum Önce</option>
-          </select>
-        </div>
-        <div className="list-wrap media-list">
-          {filtered.map((book) => (
-            <div key={book.id} className="list-item vertical book-card-item">
-              <div className="row media-card-main">
-                {book.coverUrl ? <img src={book.coverUrl} alt={book.title} className="cover-img" /> : <div className="cover-img fallback-cover typed-fallback"><ToolIcon name="books" className="tool-icon" /><span>Kitap</span></div>}
-                <div className="meta-stack">
-                  <strong>{book.title}</strong>
-                  <div className="muted">{book.author || '-'} • {book.category}</div>
-                  <div className="muted">{book.publisher || '-'} • {book.status}</div>
-                  <div className="row wrap" style={{ gap: 8 }}>
-                    {book.personalRating ? <span className="chip">{book.personalRating}/10</span> : null}
-                    {book.isFavorite ? <span className="chip">Favori</span> : null}
-                    {book.status !== 'Okuyacağım' && book.wouldRevisit ? <span className="chip">Tekrar Okurum</span> : null}
-                  </div>
-                  <div className="row wrap" style={{ gap: 8, marginTop: 8, alignItems: 'center' }}>
-                    {book.status === 'Okuyacağım' ? (
-                      <span className="muted">Puan için durum: Okuyorum / Okudum</span>
-                    ) : (
-                      <input
-                        className="text-input slim"
-                        style={{ maxWidth: 120 }}
-                        inputMode="decimal"
-                        placeholder="Puan (8.1)"
-                        value={getInlineRatingValue(book)}
-                        onChange={(event) => setListRatingDrafts((prev) => ({ ...prev, [book.id]: event.target.value }))}
-                        onBlur={() => commitInlineRating(book.id)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') {
-                            event.preventDefault();
-                            event.currentTarget.blur();
-                          }
-                        }}
-                      />
-                    )}
-                    <button type="button" className={book.isFavorite ? 'filter-chip active' : 'filter-chip'} onClick={() => updateBookPreferences(book.id, { isFavorite: !book.isFavorite })}>Favori</button>
-                    {book.status !== 'Okuyacağım' ? <button type="button" className={book.wouldRevisit ? 'filter-chip active' : 'filter-chip'} onClick={() => updateBookPreferences(book.id, { wouldRevisit: !book.wouldRevisit })}>Tekrar Okurum</button> : null}
-                  </div>
-                  <div className="muted">Eklenme: {formatTimestamp(book.createdAt)}</div>
-                  <div className="muted">Başlama: {formatTimestamp(book.startedAt)} • Bitiş: {formatTimestamp(book.finishedAt)}</div>
-                  {book.note ? <div className="media-note-preview">{book.note}</div> : null}
-                </div>
-              </div>
-              <div className="row wrap media-card-actions">
-                <button className="secondary-btn action-btn-meta" onClick={() => setExpandedId((current) => current === book.id ? null : book.id)}>{expandedId === book.id ? 'Detayı Kapat' : 'Detay'}</button>
-                <button className="secondary-btn action-btn-meta" onClick={() => { setSuggestionApplied(false); setEditingId(book.id); setEntryFormMode('detail'); setShowForm(true); setTitle(book.title); setAuthor(book.author || ''); setCategory(book.category); setPublisher(book.publisher || ''); setCoverUrl(book.coverUrl || ''); setNoteInput(book.note || ''); setStatusInput(book.status); setPersonalRatingInput(book.personalRating ? String(book.personalRating) : ''); setIsFavoriteInput(Boolean(book.isFavorite)); setWouldRevisitInput(Boolean(book.wouldRevisit)); setManualStartedAtInput(timestampToInputValue(book.startedAt)); setManualFinishedAtInput(timestampToInputValue(book.finishedAt)); }}>Düzenle</button>
-                <button className={`secondary-btn action-btn-main status-cycle-btn ${book.status === 'Okuyacağım' ? 'is-waiting' : book.status === 'Okuyorum' ? 'is-active' : 'is-done'}`} onClick={() => cycleBookStatus(book.id)}>{book.status}</button>
-                <button className={`${book.startedAt ? 'chip-action watching' : 'chip-action waiting'} action-btn-state`} onClick={() => openBookDateModal('start', book.id)}>{book.startedAt ? 'Başlamayı Sil' : 'Başlama'}</button>
-                <button className={`${book.finishedAt ? 'chip-action watched' : 'chip-action waiting'} action-btn-state`} onClick={() => openBookDateModal('finish', book.id)}>{book.finishedAt ? 'Bitişi Sil' : 'Bitiş'}</button>
-                <button className="danger-btn action-btn-danger" onClick={() => { if (!window.confirm('Bu kitabı silmek istediğinize emin misiniz?')) return; deleteBook(book); }}>Sil</button>
-              </div>
-              {expandedId === book.id ? (
-                <div className="media-detail-panel">
-                  <textarea className="editor mini-editor" value={book.note || ''} onChange={(event) => updateBookPreferences(book.id, { note: event.target.value })} placeholder="Bu kitapla ilgili not..." />
-                  <div className="media-detail-grid">
-                    <span>Eklenme: {formatTimestamp(book.createdAt)}</span>
-                    <span>Yazar: {book.author || '-'}</span>
-                    <span>Kategori: {book.category || '-'}</span>
-                    <span>Yayınevi: {book.publisher || '-'}</span>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          ))}
-          {filtered.length === 0 ? <div className="empty-state compact">Seçili filtrelerde kitap bulunamadı.</div> : null}
-        </div>
-      </div>
-      {dateModalOpen ? (
-        <div className="inline-modal-overlay" onClick={() => setDateModalOpen(false)}>
-          <div className="inline-modal-card" onClick={(event) => event.stopPropagation()}>
-            <h3>{dateModalMode === 'start' ? 'Başlama tarihini seç' : 'Bitiş tarihini seç'}</h3>
-            <input className="text-input" type="datetime-local" value={dateModalValue} onChange={(event) => setDateModalValue(event.target.value)} />
-            <div className="row wrap">
-              <button className="secondary-btn" onClick={() => setDateModalOpen(false)}>Vazgeç</button>
-              <button className="primary-btn" onClick={applyPickedBookDate}>Kaydet</button>
-            </div>
-          </div>
+    <section className="kt-page">
+      {booksUnreadable ? (
+        <div className="card kt-panel" role="alert">
+          <strong>Kayıtlı kitap listesi okunamadı.</strong>
+          <p className="kt-help">Verini korumak için bu sayfadaki değişiklikler kaydedilmiyor. Senkronizasyonu bekle ya da Yedekler sayfasından geri yükle.</p>
         </div>
       ) : null}
+      <div className="kt-stats" aria-label="Kitaplık istatistikleri">
+        <div className="kt-stat">
+          <span className="kt-stat-label">Toplam kitap</span>
+          <strong className="kt-stat-value">{books.length}</strong>
+          <small>{stats.byStatus['Okuyacağım']} okunacak • {stats.byStatus.Okuyorum} okunuyor • {stats.byStatus.Okudum} okundu</small>
+        </div>
+        <div className="kt-stat kt-stat-goal">
+          <span className="kt-stat-label">{stats.currentYear} okuma hedefi</span>
+          {currentGoal && goalPace ? (
+            <>
+              <strong className="kt-stat-value">{stats.readThisYear}<span className="kt-stat-of"> / {currentGoal}</span></strong>
+              <div className="kt-progress" role="progressbar" aria-valuemin={0} aria-valuemax={currentGoal} aria-valuenow={stats.readThisYear} aria-label="Yıllık hedef ilerlemesi">
+                <span style={{ width: `${goalPace.percent}%` }} />
+              </div>
+              <small>
+                {goalPace.remaining ? `${goalPace.remaining} kitap kaldı` : 'Hedef tamamlandı 🎉'}
+                {goalPace.remaining ? (goalPace.diff >= 0 ? ` • plana göre ${goalPace.diff ? `${goalPace.diff} önde` : 'tam zamanında'}` : ` • plana göre ${-goalPace.diff} geride`) : ''}
+              </small>
+            </>
+          ) : (
+            <>
+              <strong className="kt-stat-value">{stats.readThisYear}</strong>
+              <small>Bu yıl bitirilen • bu ay {stats.readThisMonth}</small>
+            </>
+          )}
+          <button type="button" className="kt-link-btn" onClick={openGoalModal}>{currentGoal ? 'Hedefi düzenle' : 'Yıllık hedef belirle'}</button>
+        </div>
+        <div className="kt-stat">
+          <span className="kt-stat-label">Ortalama puanım</span>
+          <strong className="kt-stat-value">{stats.averageRating ?? '–'}</strong>
+          <small>{stats.ratingCount} puanlı kitap</small>
+        </div>
+        <div className="kt-stat">
+          <span className="kt-stat-label">En çok okunan türler</span>
+          <strong className="kt-stat-value kt-stat-text">{stats.topCategories.length ? stats.topCategories.join(', ') : '–'}</strong>
+          <small>Tüm kitaplara göre</small>
+        </div>
+      </div>
+
+      <div className="card kt-panel">
+        <div className="kt-toolbar">
+          <button type="button" className="primary-btn kt-btn" onClick={() => openForm({ editingId: null })}>+ Kitap ekle</button>
+          <button type="button" className="secondary-btn kt-btn" onClick={() => setDiscoverOpen(true)}>Keşfet</button>
+          <div className="kt-more" ref={moreRef}>
+            <button type="button" className={moreOpen ? 'secondary-btn kt-btn active' : 'secondary-btn kt-btn'} aria-haspopup="true" aria-expanded={moreOpen} onClick={() => setMoreOpen((current) => !current)}>⋯ Diğer</button>
+            {moreOpen ? (
+              <div className="kt-more-menu" role="menu">
+                <button type="button" role="menuitem" className="kt-menu-btn" onClick={() => { setMoreOpen(false); setBulkOpen(true); }}>Toplu içe aktar (metin / JSON)…</button>
+                <button type="button" role="menuitem" className="kt-menu-btn" onClick={() => void exportText()} disabled={filtered.length === 0}>Filtredekileri dışa aktar (.txt)</button>
+                <button type="button" role="menuitem" className="kt-menu-btn" onClick={exportJson} disabled={books.length === 0}>JSON yedeği indir (tüm alanlar)</button>
+                <button type="button" role="menuitem" className="kt-menu-btn danger-text" onClick={handleBulkDeleteFiltered} disabled={filtered.length === 0 || !filtersActive}>Filtredekileri sil…</button>
+                <button type="button" role="menuitem" className="kt-menu-btn danger-text" onClick={handleDeleteAll} disabled={books.length === 0}>Tümünü sil…</button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="kt-filters">
+          <input className="text-input kt-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Ara: ad, yazar, kategori, not…" aria-label="Kitaplıkta ara" />
+          <div className="kt-filter-row">
+            <div className="kt-segmented" role="group" aria-label="Durum filtresi">
+              {(['Tümü', ...BOOK_STATUSES] as const).map((filter) => (
+                <button
+                  key={filter}
+                  type="button"
+                  className={statusFilter === filter ? `kt-seg-btn active ${filter === 'Tümü' ? '' : statusClassName(filter)}`.trim() : 'kt-seg-btn'}
+                  aria-pressed={statusFilter === filter}
+                  onClick={() => setStatusFilter(filter)}
+                >
+                  {filter} <span className="kt-count">{liveCounts.statusCounts[filter] || 0}</span>
+                </button>
+              ))}
+            </div>
+            <label className="kt-sort">
+              <span>Sırala</span>
+              <select className="text-input" value={sortBy} onChange={(event) => setSortBy(event.target.value as BookSortMode)}>
+                {(Object.keys(SORT_LABELS) as BookSortMode[]).map((mode) => <option key={mode} value={mode}>{SORT_LABELS[mode]}</option>)}
+              </select>
+            </label>
+          </div>
+          {categoryChips.length ? (
+            <div className="kt-chip-scroll" role="group" aria-label="Kategori filtresi">
+              <button type="button" className={categoryFilter === 'Tümü' ? 'kt-chip active' : 'kt-chip'} aria-pressed={categoryFilter === 'Tümü'} onClick={() => setCategoryFilter('Tümü')}>
+                Tüm türler <span className="kt-count">{liveCounts.categoryTotal}</span>
+              </button>
+              {categoryChips.map((chip) => {
+                const active = categoryFilter.toLocaleLowerCase('tr-TR') === chip.toLocaleLowerCase('tr-TR');
+                return (
+                  <button key={chip} type="button" className={active ? 'kt-chip active' : 'kt-chip'} aria-pressed={active} onClick={() => setCategoryFilter(active ? 'Tümü' : chip)}>
+                    {chip} <span className="kt-count">{liveCounts.categoryCounts.get(chip) || 0}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          <div className="kt-result-row">
+            <span className="kt-help" role="status">{filtered.length} kitap</span>
+            {filtersActive ? <button type="button" className="kt-link-btn" onClick={resetFilters}>Filtreleri sıfırla</button> : null}
+          </div>
+        </div>
+
+        {books.length === 0 ? (
+          <div className="kt-empty">
+            <strong>Kitaplığın boş.</strong>
+            <span>Bir kitap ekle ya da Keşfet’ten öneri seç. Elindeki listeyi “⋯ Diğer → Toplu içe aktar” ile tek seferde aktarabilirsin.</span>
+            <div className="kt-toolbar">
+              <button type="button" className="primary-btn kt-btn" onClick={() => openForm({ editingId: null })}>+ Kitap ekle</button>
+              <button type="button" className="secondary-btn kt-btn" onClick={() => setBulkOpen(true)}>Toplu içe aktar</button>
+            </div>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="kt-empty">
+            <strong>Bu filtrelere uyan kitap yok.</strong>
+            <button type="button" className="kt-link-btn" onClick={resetFilters}>Filtreleri sıfırla</button>
+          </div>
+        ) : (
+          <div className="kt-grid">
+            {visibleBooks.map((book) => (
+              <BookCard key={book.id} book={book} expanded={expandedId === book.id} menuOpen={menuOpenId === book.id} handlers={cardHandlers} />
+            ))}
+          </div>
+        )}
+        {filtered.length > visibleBooks.length ? (
+          <button type="button" className="secondary-btn kt-load-more" onClick={() => setVisibleCount((current) => current + PAGE_SIZE)}>
+            Daha fazla göster ({filtered.length - visibleBooks.length} kitap kaldı)
+          </button>
+        ) : null}
+      </div>
+
+      {formTarget ? (
+        <BookFormModal
+          key={formTarget.session}
+          target={formTarget}
+          editingBook={editingBook}
+          coverLanguage={coverLanguage}
+          onCoverLanguageChange={setCoverLanguage}
+          onCancel={closeForm}
+          onSubmit={submitForm}
+        />
+      ) : null}
+
+      {bulkOpen ? <BulkImportModal onClose={() => setBulkOpen(false)} onImport={importBooks} /> : null}
+
+      {discoverOpen ? (
+        <DiscoverModal
+          initialSubject={defaultDiscoverSubject}
+          coverLanguage={coverLanguage}
+          libraryKeys={libraryKeys}
+          onCoverLanguageChange={setCoverLanguage}
+          onSubjectChange={setDiscoverSubject}
+          onAdd={addFromDiscover}
+          onEditAndAdd={(item, subject) => {
+            setDiscoverOpen(false);
+            openForm({ editingId: null, prefill: suggestionToBook(item, subject) });
+          }}
+          onClose={() => setDiscoverOpen(false)}
+        />
+      ) : null}
+
+      <Modal
+        open={dateModal !== null}
+        title={dateModal?.field === 'startedAt' ? 'Başlama tarihi' : 'Bitiş tarihi'}
+        onClose={closeDateModal}
+        actions={(
+          <>
+            {dateModal?.hadValue ? <button type="button" className="secondary-btn danger-text kt-push-left" onClick={clearDateFromModal}>Tarihi sil</button> : null}
+            <button type="button" className="secondary-btn" onClick={closeDateModal}>Vazgeç</button>
+            <button type="button" className="primary-btn" onClick={applyDateModal}>Kaydet</button>
+          </>
+        )}
+      >
+        <div className="kt-form">
+          <input
+            className="text-input"
+            type="datetime-local"
+            value={dateModal?.value || ''}
+            onChange={(event) => setDateModal((current) => (current ? { ...current, value: event.target.value } : current))}
+            aria-label={dateModal?.field === 'startedAt' ? 'Başlama tarihi' : 'Bitiş tarihi'}
+          />
+          <p className="kt-help">
+            {dateModal?.field === 'startedAt' ? 'Okuyacağım listesindeki bir kitaba başlama tarihi eklemek onu “Okuyorum” yapar.' : 'Bitiş tarihi eklemek kitabı “Okudum” yapar ve yıllık hedefe sayılır.'}
+          </p>
+        </div>
+      </Modal>
+
+      <Modal
+        open={goalModalOpen}
+        title={`${stats.currentYear} okuma hedefi`}
+        onClose={() => setGoalModalOpen(false)}
+        actions={(
+          <>
+            {currentGoal ? <button type="button" className="secondary-btn danger-text kt-push-left" onClick={() => saveGoal(undefined)}>Hedefi kaldır</button> : null}
+            <button type="button" className="secondary-btn" onClick={() => setGoalModalOpen(false)}>Vazgeç</button>
+            <button type="button" className="primary-btn" onClick={submitGoal}>Kaydet</button>
+          </>
+        )}
+      >
+        <form className="kt-form" onSubmit={(event) => { event.preventDefault(); submitGoal(); }}>
+          <label className="kt-field">
+            <span>Bu yıl kaç kitap okumak istiyorsun?</span>
+            <input className="text-input" inputMode="numeric" value={goalInput} onChange={(event) => setGoalInput(event.target.value.replace(/[^\d]/g, ''))} placeholder="ör. 24" aria-label="Yıllık kitap hedefi" />
+          </label>
+          <p className="kt-help">İlerleme, bitiş tarihi {stats.currentYear} olan “Okudum” kitaplardan hesaplanır (şu an {stats.readThisYear}). Hedef telefonla da eşitlenir.</p>
+        </form>
+      </Modal>
+
+      <Modal
+        open={confirmState !== null}
+        title={confirmState?.title || ''}
+        onClose={() => setConfirmState(null)}
+        actions={(
+          <>
+            <button type="button" className="secondary-btn" onClick={() => setConfirmState(null)}>Vazgeç</button>
+            <button
+              type="button"
+              className="danger-btn"
+              onClick={() => {
+                const action = confirmState?.onConfirm;
+                setConfirmState(null);
+                action?.();
+              }}
+            >
+              {confirmState?.confirmLabel || 'Sil'}
+            </button>
+          </>
+        )}
+      >
+        <p className="kt-help">{confirmState?.message}</p>
+      </Modal>
     </section>
   );
 }

@@ -5,7 +5,7 @@ React + Vite + TypeScript tabanli tek sayfa uygulama. Uygulama statik olarak yay
 ## Kurulum
 
 ```bash
-cd C:\Users\RRR\Desktop\ahmet-web
+cd C:\Users\RRR\Desktop\projects\ahmet-web
 npm install
 ```
 
@@ -83,6 +83,7 @@ Worker su endpointleri proxyler:
 - `/weather`
 - `/calendar/events`
 - `/omdb`
+- `/tmdb/discover`
 - `/card-rates`
 
 Worker artik origin kontrolune ek olarak gecerli bir Firebase oturumu bekler.
@@ -93,13 +94,14 @@ Kurulum:
 ```bash
 npm install -g wrangler
 wrangler login
-cd C:\Users\RRR\Desktop\ahmet-web\cloudflare
+cd C:\Users\RRR\Desktop\projects\ahmet-web\cloudflare
 wrangler secret put OPENROUTER_API_KEY
 wrangler secret put DEEPL_API_KEY
 wrangler secret put WEATHER_API_KEY
 wrangler secret put GOOGLE_CALENDAR_API_KEY
 wrangler secret put OMDB_API_KEY
 wrangler secret put TMDB_API_KEY
+wrangler secret put TMDB_READ_TOKEN   # opsiyonel, TMDb v4 okuma token'i
 wrangler deploy
 ```
 
@@ -114,9 +116,13 @@ Yerelde API test edebilmek icin worker tarafinda `localhost:4173` ve `127.0.0.1:
 
 ## Canliya Alma
 
-Bu repo domain kokune deploy edilir.
+Guncel yayin: site `https://ahmetyilmaz.me/app/` altinda, GitHub'a bagli Cloudflare Worker (`recto-pc`, `wrangler.jsonc`) ile yayinlanir. `main` branch'ine push gelince Cloudflare build alip yayinlar. Bu yuzden `vite.config.ts` icindeki `base: '/app/'` dogrudur; `/` yapilirsa canli sitede dosyalar 404 verir.
 
-### Onerilen Yontem: GitHub Actions + SSH Deploy
+API Worker'i (`cloudflare/`, `recto-worker`) bu otomatik yayina dahil degildir; degistiginde `cloudflare/` klasorunden `wrangler deploy` ile ayrica yayinlanir.
+
+Asagidaki Apache / GitHub Actions anlatimi eski yayin yontemidir ve referans icin duruyor.
+
+### Eski Yontem: GitHub Actions + SSH Deploy
 
 Repoda hazir workflow dosyasi vardir:
 

@@ -33,7 +33,10 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [userName, setUserName] = useState('');
   const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const location = useLocation();
   const returnTo = (location.state as { from?: string } | undefined)?.from || '/home';
 
@@ -42,42 +45,54 @@ export function LoginPage() {
   }
 
   const submit = async (mode: 'login' | 'register') => {
+    // Prevent double requests (double click / repeated Enter) while one is in flight.
+    if (submittingRef.current) return;
+    setError('');
+    setInfo('');
+    if (mode === 'register' && !userName.trim()) {
+      setError('Ana sayfada görünecek adınızı yazın.');
+      return;
+    }
+    submittingRef.current = true;
+    setIsSubmitting(true);
     try {
-      setError('');
-      if (mode === 'register' && !userName.trim()) {
-        const message = 'Ana sayfada görünecek adınızı yazın.';
-        setError(message);
-        window.alert(message);
-        return;
-      }
       if (mode === 'login') await login(email, password);
       else await register(email, password, userName);
       navigate(returnTo, { replace: true });
     } catch (e: unknown) {
-      const message = mapFirebaseAuthError(e);
-      setError(message);
-      window.alert(message);
+      setError(mapFirebaseAuthError(e));
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
   const handleForgotPassword = async () => {
+    if (submittingRef.current) return;
     const normalizedEmail = email.trim();
+    setInfo('');
     if (!normalizedEmail) {
-      const message = 'Şifre sıfırlama için önce e-posta girin.';
-      setError(message);
-      window.alert(message);
+      setError('Şifre sıfırlama için önce e-posta girin.');
       return;
     }
+    submittingRef.current = true;
+    setIsSubmitting(true);
     try {
       await resetPassword(normalizedEmail);
-      const message = 'Şifre sıfırlama bağlantısı e-posta adresinize gönderildi.';
       setError('');
-      window.alert(message);
+      setInfo('Şifre sıfırlama bağlantısı e-posta adresinize gönderildi.');
     } catch (e: unknown) {
-      const message = mapFirebaseAuthError(e);
-      setError(message);
-      window.alert(message);
+      setError(mapFirebaseAuthError(e));
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
     }
+  };
+
+  const switchMode = (mode: 'login' | 'register') => {
+    setAuthMode(mode);
+    setError('');
+    setInfo('');
   };
 
   return (
@@ -90,24 +105,20 @@ export function LoginPage() {
           </p>
           <div className="auth-showcase-grid">
             <div className="auth-showcase-card">
-              <strong>14 modül</strong>
-              <span>Dağınık sekmeler yerine tek navigasyon içinde toplanmış kullanım.</span>
+              <strong>{tools.length} araç</strong>
+              <span>Takvim, notlar, çeviri, kitaplık, sinema listesi ve daha fazlası tek yerde.</span>
             </div>
             <div className="auth-showcase-card">
-              <strong>Anlık senkron</strong>
-              <span>Yerel veriler buluta düzenli olarak taşınır ve farklı cihazlarda korunur.</span>
+              <strong>Bulut senkronu</strong>
+              <span>Verilerin buluta kaydedilir; telefonda ve bilgisayarda aynı kayıtları görürsün.</span>
             </div>
             <div className="auth-showcase-card wide">
-              <strong>Odaklı düzen</strong>
-              <span>Koyu ama derinlikli yüzeyler, güçlü başlık hiyerarşisi ve daha temiz form alanlarıyla kullanım yükü azaltıldı.</span>
+              <strong>Yedekli ve güvenli</strong>
+              <span>Verilerin düzenli olarak yedeklenir; gerektiğinde eski bir yedeğe geri dönebilirsin.</span>
             </div>
           </div>
         </div>
         <div className="auth-card">
-          <div className="auth-lang-toggle">
-            <button className="lang-chip active">TR</button>
-            <button className="lang-chip">EN</button>
-          </div>
           <div className="logo-frame login-logo-frame">
             <span className="login-logo" role="img" aria-label="Logo" />
           </div>
@@ -117,10 +128,7 @@ export function LoginPage() {
               role="tab"
               aria-selected={authMode === 'login'}
               className={authMode === 'login' ? 'auth-mode-tab active' : 'auth-mode-tab'}
-              onClick={() => {
-                setAuthMode('login');
-                setError('');
-              }}
+              onClick={() => switchMode('login')}
             >
               Giriş Yap
             </button>
@@ -129,10 +137,7 @@ export function LoginPage() {
               role="tab"
               aria-selected={authMode === 'register'}
               className={authMode === 'register' ? 'auth-mode-tab active' : 'auth-mode-tab'}
-              onClick={() => {
-                setAuthMode('register');
-                setError('');
-              }}
+              onClick={() => switchMode('register')}
             >
               Kayıt Ol
             </button>
@@ -144,9 +149,21 @@ export function LoginPage() {
               : 'Yeni hesabını oluştur, verilerin cihazlar arasında senkron kalsın.'}
           </p>
           {!firebaseEnabled ? <div className="warning">Firebase yapılandırması eksik. .env dosyasına VITE_FIREBASE alanlarını ekleyin.</div> : null}
+          <form
+            className="auth-form"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit(authMode);
+            }}
+          >
           <input
             className="text-input"
             type="email"
+            name="email"
+            autoComplete="email"
+            inputMode="email"
+            aria-label="E-posta"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="E-posta"
@@ -155,6 +172,9 @@ export function LoginPage() {
             <input
               className="text-input"
               type="text"
+              name="name"
+              autoComplete="name"
+              aria-label="Adınız"
               value={userName}
               onChange={(e) => setUserName(e.target.value)}
               placeholder="Adınız"
@@ -165,16 +185,14 @@ export function LoginPage() {
             <input
               className="text-input password-input"
               type={showPassword ? 'text' : 'password'}
+              name="password"
+              autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
+              aria-label="Şifre"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Şifre"
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  submit(authMode);
-                }
-              }}
             />
-            <button className="eye-btn" onClick={() => setShowPassword((prev) => !prev)} aria-label={showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}>
+            <button type="button" className="eye-btn" onClick={() => setShowPassword((prev) => !prev)} aria-label={showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}>
               {showPassword ? (
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20C7 20 2.73 16.11 1 12c.92-2.2 2.5-4.1 4.52-5.55" />
@@ -192,19 +210,21 @@ export function LoginPage() {
           </div>
           {authMode === 'login' ? (
             <div className="row wrap auth-forgot-row">
-              <button className="link-btn" onClick={() => void handleForgotPassword()}>Şifremi Unuttum</button>
+              <button type="button" className="link-btn" onClick={() => void handleForgotPassword()} disabled={isSubmitting}>Şifremi Unuttum</button>
             </div>
           ) : null}
-          {error ? <div className="error">{error}</div> : null}
-          <button className="primary-btn full" onClick={() => submit(authMode)}>
-            {authMode === 'login' ? 'Giriş Yap' : 'Kayıt Ol'}
+          {error ? <div className="error" role="alert">{error}</div> : null}
+          {info ? <div className="ok" role="status">{info}</div> : null}
+          <button type="submit" className="primary-btn full" disabled={isSubmitting} aria-busy={isSubmitting}>
+            {isSubmitting
+              ? (authMode === 'login' ? 'Giriş yapılıyor...' : 'Hesap oluşturuluyor...')
+              : (authMode === 'login' ? 'Giriş Yap' : 'Kayıt Ol')}
           </button>
+          </form>
           <button
+            type="button"
             className="secondary-btn full auth-register-btn"
-            onClick={() => {
-              setAuthMode((prev) => (prev === 'login' ? 'register' : 'login'));
-              setError('');
-            }}
+            onClick={() => switchMode(authMode === 'login' ? 'register' : 'login')}
           >
             {authMode === 'login' ? 'Yeni hesap oluştur' : 'Zaten hesabım var'}
           </button>

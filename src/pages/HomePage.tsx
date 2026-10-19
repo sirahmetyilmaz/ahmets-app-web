@@ -1,59 +1,197 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { RRule, RRuleSet, type Options as RRuleOptions, type Weekday as RRuleWeekday } from 'rrule';
-import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../authContext';
-import { collapseBuiltInSpecialDaysForList, resolveBuiltInSpecialDayForSourceId, resolveBuiltInSpecialDaysForYears } from '../builtInSpecialDays';
-import { auth, firebaseEnabled } from '../firebase';
-import type { SyncStorageKey } from '../syncKeys';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  tools, ToolIcon, WORKER_BASE_URL, OPENROUTER_MODEL, DEEPL_TRANSLATE_URL, AI_CHAT_API_URL, WEATHER_API_URL, GOOGLE_CALENDAR_API_URL,
-  TURKISH_HOLIDAYS_CALENDAR_ID, OMDB_API_URL, CARD_RATES_API_URL, CHATS_STORAGE_KEY, CURRENT_CHAT_ID_KEY, LEARNED_WORDS_KEY, RECENT_SEARCHES_KEY, NOTES_ARRAY_KEY,
-  NOTES_TRASH_KEY, NOTES_DRAFT_KEY, HOME_DRAFT_KEY, CALENDAR_DRAFT_KEY, SINEMA_DRAFT_KEY, KITAPLIK_DRAFT_KEY, CREDIT_CARD_MIN_DRAFT_KEY, CREDIT_CARD_DELAY_DRAFT_KEY,
-  CASH_ADVANCE_DRAFT_KEY, NOTES_TRASH_RETENTION_MS, HIDDEN_ROLE_PROMPT, GOAL_KEY, WEEKLY_CHECKLIST_KEY, COUNTDOWNS_ARRAY_KEY, CUSTOM_EVENTS_KEY, FIXED_ANNUAL_EVENTS_KEY,
-  ORTALAMA_VIZE_YUZDE_KEY, ORTALAMA_FINAL_YUZDE_KEY, ORTALAMA_PASSING_AVERAGE_KEY, ORTALAMA_MIN_FINAL_GRADE_KEY, TTS_TEXT_KEY, TTS_SETTINGS_KEY, CEKILIS_STATE_KEY, SINEMA_LIST_KEY,
-  KITAPLIK_BOOKS_KEY, METIN_ANALIZ_TEXT_KEY, WEATHER_CITY_KEY, WEATHER_DISTRICT_KEY, WEATHER_NEIGHBORHOOD_KEY, HOME_USER_NAME_KEY, DEFAULT_CREDIT_CARD_RATES, loadJson,
-  saveJson, getFixedEventTypeLabel, getFixedEventDisplayTitle, getFixedEventQuickLookTitle, getNextFixedAnnualEventDate, getSourceChipClassName, getFixedEventChipClassName, getSourceChipLabel,
-  getTurkishPossessiveName, normalizeNote, loadNoteDraft, getTodayDateKey, downloadTextFile, copyText, chunkSpeechText, normalizeUrl,
-  normalizeBookSuggestionToken, dedupeBookSuggestions, fetchWithWorkerAuth, normalizeCinemaStatus, normalizeCinemaCategory, formatMinutesLabel, normalizeDurationByCategory, formatTimestamp,
-  normalizeCinemaItem, nextCinemaStatus, normalizeBookStatus, inferDatesByBookStatus, normalizeBook, getNextBookStatus, parseDurationToMinutes, getGreetingByHour,
-  getSeasonInfo, getOutfitSuggestion, formatHourMinuteInput, isValidHourMinute, toMinuteValue, formatDateTurkish, formatDateRangeTurkish, formatDateTimeTurkish,
-  pickDailyStableItem, normalizeLocationText, buildLocationLabel, mapFirebaseAuthError, fetchCreditCardRates, getCurrentWeekDateKey
+  ToolIcon, WEATHER_API_URL, GOOGLE_CALENDAR_API_URL, TURKISH_HOLIDAYS_CALENDAR_ID, HOME_DRAFT_KEY, GOAL_KEY, WEEKLY_CHECKLIST_KEY,
+  COUNTDOWNS_ARRAY_KEY, CUSTOM_EVENTS_KEY, FIXED_ANNUAL_EVENTS_KEY, SINEMA_LIST_KEY, KITAPLIK_BOOKS_KEY, WEATHER_CITY_KEY,
+  WEATHER_DISTRICT_KEY, WEATHER_NEIGHBORHOOD_KEY, HOME_USER_NAME_KEY, loadJson, saveJson, getFixedEventTypeLabel,
+  getFixedEventDisplayTitle, getNextFixedAnnualEventDate, getSourceChipClassName, getSourceChipLabel, getTurkishPossessiveName,
+  getTodayDateKey, fetchWithWorkerAuth, normalizeCinemaItem, applyCinemaStatusChange, normalizeBook, getGreetingByHour, getSeasonInfo, getOutfitSuggestion,
+  isValidHourMinute, toMinuteValue, pickDailyStableItem, normalizeLocationText, buildLocationLabel, getCurrentWeekDateKey,
 } from '../app/shared';
 import type {
-  ToolDefinition, IconName, TranslationDirection, LearnedWordItem, RecentSearchItem, ApiHistoryItem, AhmetMessage, ChatSession,
-  NoteItem, DeletedNoteItem, GoalItem, WeeklyChecklistItem, CountdownItem, CustomEvent, FixedAnnualEvent, CekilisPersistedState,
-  CinemaDrawType, FilmLengthFilter, TtsPersistedSettings, CinemaItem, BookItem, BookCoverSuggestion, HomeWeather, HomeHourlyForecastItem,
-  UpcomingMonthlyEvent, CreditCardRates, CalendarCollectionId
+  GoalItem, WeeklyChecklistItem, CountdownItem, CustomEvent, FixedAnnualEvent, CinemaItem, BookItem, HomeWeather,
+  HomeHourlyForecastItem, UpcomingMonthlyEvent,
 } from '../app/shared';
-import { appendArchiveItems, createArchiveItem } from '../archive';
+import { appendArchiveItems, createArchiveItem, loadArchiveItems, saveArchiveItems } from '../archive';
+import { Modal } from '../components/Modal';
+import { useToast } from '../components/Toast';
 
 import {
-  parseCountdownDateTimeInput, formatCountdownDateTime, getWeekdayLabelFromParts, HOME_ALL_DAY_EVENT_LABELS,
-  HOME_COLLECTION_META, isHomeCalendarCollectionId, getHomeCalendarCollectionMeta, HOME_RRULE_WEEKDAY_MAP,
-  getUtcNoonDateFromIso, formatUtcDateAsIso, addDaysToDateKey, SPECIAL_EVENTS_KEY,
-  BUILT_IN_SPECIAL_OVERRIDES_KEY, SPECIAL_EVENTS_DEFAULT_MERGE_KEY, SPECIAL_EVENTS_DEFAULT_MERGE_VERSION, NEW_DEFAULT_SPECIAL_SOURCE_IDS,
-  HomeBuiltInSpecialOverride, HomeManagedSpecialEvent, HomeEditableBuiltInSpecialEvent, getAnnualSpecialDateForYear,
-  getAnnualBuiltInSpecialSourceId, buildHomeDefaultManagedSpecialEvents, upgradeHomeManagedSpecialEventRules, mergeHomeNewDefaultManagedSpecialEvents,
-  loadHomeManagedSpecialEvents, getHomeEditableBuiltInSpecialEvents, isDateRangeActiveOn, isDateRangeWithin,
-  HomeEventRecurrenceJson, getRecurrenceUntilIsoDate, buildHomeEventRRuleSet, getNextHomeRecurringOccurrenceDate,
-  formatHomeCustomEventTime, HomeDraftState, normalizeChecklistCategory, normalizeChecklistDurationMinutes,
-  normalizeChecklistNote, CHECKLIST_DURATION_PRESETS, getChecklistDurationPresetMinutes, getChecklistDurationPresetId,
-  formatChecklistDuration, formatChecklistRemainingTime, ChecklistScope, CHECKLIST_CATEGORY_TONES,
-  getChecklistCategoryTone, getTomorrowStart, getDayEnd, isChecklistItemDeferred,
-  clearChecklistDateOverride, applyChecklistDateOverride, formatChecklistHistoryTime, normalizeGoalItem,
+  addDaysToDateKey, isHomeCalendarCollectionId, getHomeCalendarCollectionMeta, getHomeEditableBuiltInSpecialEvents,
+  isDateRangeActiveOn, isDateRangeWithin, getNextHomeRecurringOccurrenceDate, formatHomeCustomEventTime, HomeDraftState,
+  normalizeChecklistCategory, normalizeChecklistNote, CHECKLIST_DURATION_PRESETS, getChecklistDurationPresetMinutes,
+  formatChecklistDuration, formatChecklistRemainingTime, ChecklistScope, getChecklistCategoryTone, getTomorrowStart,
+  isChecklistItemDeferred, clearChecklistDateOverride, applyChecklistDateOverride, formatChecklistHistoryTime, normalizeGoalItem,
   normalizeChecklistItem, sortChecklistByCompletion, toggleChecklistItemWithRestore, mergeGoalsIntoChecklist,
-  reorderChecklistItems, isChecklistItemOverdue
+  reorderChecklistItems, isChecklistItemOverdue, CHECKLIST_DURATION_KEEP_PRESET, isChecklistDurationPresetId,
+  getChecklistEditDurationPreset, applyChecklistEdit, toggleChecklistItemToday, toggleChecklistItemDeferred, getChecklistDueAt, compareDailyPickCandidates,
 } from './HomePageModel';
+import { normalizeCalendarEvent } from './takvim/normalize';
+import { HomeCard } from './home/HomeCard';
+import { HomeChecklistRow } from './home/HomeChecklistRow';
+import { HomeCountdownsCard, formatCountdownRemaining, formatCountdownTarget } from './home/HomeCountdownsCard';
+import { HomeRecommendationsCard } from './home/HomeRecommendationsCard';
+import { HomeUpcomingEventsCard } from './home/HomeUpcomingEventsCard';
+import { HomeWeatherCard } from './home/HomeWeatherCard';
+import {
+  HOME_LIBRARY_CHANGED_EVENT, getLiveHomeSetters, loadHomeUiState, registerLiveHomeSetters, saveHomeUiState,
+  type HomeEditingSnapshot, type HomeSectionId, type HomeUiState,
+} from './home/homeUiState';
+
+const WEATHER_AUTO_REFRESH_MS = 15 * 60 * 1000;
+const WEATHER_STALE_ON_VISIBLE_MS = 10 * 60 * 1000;
+const WEATHER_REFRESH_CHECK_MS = 60 * 1000;
+const HOME_DRAFT_SAVE_DELAY_MS = 500;
+const HOME_CLOCK_TICK_MS = 30 * 1000;
+const CHECKLIST_COLLAPSED_PREVIEW_COUNT = 4;
+
+const weatherCodeToDescription = (code: number) => {
+  if ([0].includes(code)) return 'Açık';
+  if ([1, 2, 3].includes(code)) return 'Parçalı bulutlu';
+  if ([45, 48].includes(code)) return 'Sisli';
+  if ([51, 53, 55, 56, 57].includes(code)) return 'Çisenti';
+  if ([61, 63, 65, 66, 67].includes(code)) return 'Yağmurlu';
+  if ([71, 73, 75, 77].includes(code)) return 'Karlı';
+  if ([80, 81, 82].includes(code)) return 'Sağanak';
+  if ([95, 96, 99].includes(code)) return 'Fırtına';
+  return 'Bulutlu';
+};
+
+const weatherCodeToIcon = (code: number) => {
+  if ([0].includes(code)) return '01d';
+  if ([1, 2].includes(code)) return '02d';
+  if ([3].includes(code)) return '03d';
+  if ([45, 48].includes(code)) return '50d';
+  if ([61, 63, 65, 80, 81, 82].includes(code)) return '10d';
+  if ([71, 73, 75, 77].includes(code)) return '13d';
+  if ([95, 96, 99].includes(code)) return '11d';
+  return '04d';
+};
+
+/** Returns a finite number for numeric (or numeric-string) values, otherwise null. */
+const toFiniteNumberOrNull = (value: unknown): number | null => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+};
+
+type ChecklistRestoreEntry = { item: WeeklyChecklistItem; index: number };
+type CountdownRestoreEntry = { item: CountdownItem; index: number };
+
+const insertChecklistEntries = (list: WeeklyChecklistItem[], entries: ChecklistRestoreEntry[]) => {
+  const next = [...list];
+  [...entries].sort((left, right) => left.index - right.index).forEach(({ item, index }) => {
+    if (next.some((check) => check?.id === item.id)) return;
+    next.splice(index < 0 ? 0 : Math.min(index, next.length), 0, item);
+  });
+  return next.every((check) => check && typeof check === 'object') ? sortChecklistByCompletion(next) : next;
+};
+
+/**
+ * Undo for removed checklist items. Restores into the Anasayfa on screen (and drops the archive
+ * copies), or — when no Anasayfa is mounted — straight into storage, keeping the archive copies.
+ */
+const restoreChecklistEntries = (entries: ChecklistRestoreEntry[], archiveIds: string[]) => {
+  const live = getLiveHomeSetters();
+  if (live) {
+    live.setChecklist((prev) => insertChecklistEntries(prev, entries));
+    if (archiveIds.length > 0) {
+      const ids = new Set(archiveIds);
+      saveArchiveItems(loadArchiveItems().filter((entry) => !ids.has(entry.id)));
+    }
+    return;
+  }
+  const stored = loadJson<WeeklyChecklistItem[]>(WEEKLY_CHECKLIST_KEY, []);
+  saveJson(WEEKLY_CHECKLIST_KEY, insertChecklistEntries(Array.isArray(stored) ? stored : [], entries));
+};
+
+const insertCountdownEntries = (list: CountdownItem[], entries: CountdownRestoreEntry[]) => {
+  const next = [...list];
+  [...entries].sort((left, right) => left.index - right.index).forEach(({ item, index }) => {
+    if (next.some((countdown) => countdown?.id === item.id)) return;
+    next.splice(index < 0 ? 0 : Math.min(index, next.length), 0, item);
+  });
+  return next;
+};
+
+const restoreCountdownEntries = (entries: CountdownRestoreEntry[], archiveIds: string[]) => {
+  const live = getLiveHomeSetters();
+  if (live) {
+    live.setCountdowns((prev) => insertCountdownEntries(prev, entries));
+    if (archiveIds.length > 0) {
+      const ids = new Set(archiveIds);
+      saveArchiveItems(loadArchiveItems().filter((entry) => !ids.has(entry.id)));
+    }
+    return;
+  }
+  const stored = loadJson<CountdownItem[]>(COUNTDOWNS_ARRAY_KEY, []);
+  saveJson(COUNTDOWNS_ARRAY_KEY, insertCountdownEntries(Array.isArray(stored) ? stored : [], entries));
+};
+
+/** Puts a previous library entry (film/book) back by id; used by the "İzledim" / "Okumaya başladım" undo. */
+const restoreLibraryEntry = (key: string, previous: { id?: unknown }) => {
+  const stored = loadJson<unknown[]>(key, []);
+  if (!Array.isArray(stored)) return;
+  const index = stored.findIndex((entry) => (entry as { id?: unknown } | null)?.id === previous.id);
+  if (index < 0) return;
+  const next = [...stored];
+  next[index] = previous;
+  saveJson(key, next);
+  window.dispatchEvent(new Event(HOME_LIBRARY_CHANGED_EVENT));
+};
+
+type HomeTodayEvent = {
+  id: string;
+  title: string;
+  timeLabel: string;
+  /** Start minute of the day for timed events; null for all-day / untimed entries. */
+  sortMinutes: number | null;
+  source: string;
+  chipLabel: string;
+  chipClassName: string;
+  celebrationText: string;
+  recurring?: boolean;
+};
+
+const getCustomEventSortMinutes = (event: CustomEvent) => {
+  if (event.allDay) return null;
+  const start = (event.time || '').trim().slice(0, 5);
+  return isValidHourMinute(start) ? toMinuteValue(start) : null;
+};
+
+/** "1 gün 6 saat", "1 saat 30 dk" — exact, for durations that are not one of the presets. */
+const formatExactDuration = (totalMinutes: number) => {
+  if (!Number.isFinite(totalMinutes) || totalMinutes <= 0) return '';
+  const days = Math.floor(totalMinutes / (24 * 60));
+  const hours = Math.floor((totalMinutes % (24 * 60)) / 60);
+  const minutes = Math.round(totalMinutes % 60);
+  return [days ? `${days} gün` : '', hours ? `${hours} saat` : '', minutes ? `${minutes} dk` : ''].filter(Boolean).join(' ');
+};
+
+const isTypingTarget = (target: EventTarget | null) => {
+  const element = target as HTMLElement | null;
+  if (!element) return false;
+  if (element.isContentEditable) return true;
+  if (element.tagName === 'INPUT') {
+    const type = (element as HTMLInputElement).type;
+    return !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file'].includes(type);
+  }
+  return element.tagName === 'TEXTAREA' || element.tagName === 'SELECT';
+};
+
 export function HomePage() {
-  const hourlyScrollRef = useRef<HTMLDivElement | null>(null);
-  const hourlyDragStartXRef = useRef(0);
-  const hourlyDragStartScrollRef = useRef(0);
-  const hourlyDraggingRef = useRef(false);
+  const { showToast } = useToast();
   const checklistDragClientYRef = useRef<number | null>(null);
   const checklistDragFrameRef = useRef<number | null>(null);
+  const composerRef = useRef<HTMLFormElement | null>(null);
+  const quickAddInputRef = useRef<HTMLInputElement | null>(null);
+  const categoryListId = useId();
+  const composerDetailsId = useId();
+  const durationLabelId = useId();
   const homeDraft = useMemo(() => loadJson<HomeDraftState>(HOME_DRAFT_KEY, {}), []);
-  const [canScrollHourlyLeft, setCanScrollHourlyLeft] = useState(false);
-  const [canScrollHourlyRight, setCanScrollHourlyRight] = useState(false);
+  const initialHomeUi = useMemo(() => loadHomeUiState(), []);
   const [userName, setUserName] = useState(() => localStorage.getItem(HOME_USER_NAME_KEY) || 'Ahmet');
   const initialChecklistState = useMemo(() => {
     const rawGoals = loadJson<unknown[]>(GOAL_KEY, []);
@@ -74,32 +212,40 @@ export function HomePage() {
       shouldClearGoals: goals.length > 0,
     };
   }, []);
-  const [checklistInput, setChecklistInput] = useState(() => homeDraft.checklistInput || '');
-  const [checklistCategoryInput, setChecklistCategoryInput] = useState(() => homeDraft.checklistCategoryInput || '');
-  const [checklistNoteInput, setChecklistNoteInput] = useState(() => homeDraft.checklistNoteInput || '');
-  const [checklistDurationPreset, setChecklistDurationPreset] = useState(() => homeDraft.checklistDurationPreset || '1-week');
-  const [checklistFocusToday, setChecklistFocusToday] = useState(() => homeDraft.checklistFocusToday || false);
+  // An edit that was in progress before a remount resumes on the same item (never as a new item).
+  const initialEditing = useMemo((): HomeEditingSnapshot | null => {
+    const snapshot = initialHomeUi.editing;
+    if (!snapshot) return null;
+    const item = initialChecklistState.checklist.find((check) => check.id === snapshot.id);
+    if (!item) return null;
+    // An unrecognised preset must never silently clear the item's duration on save.
+    const presetIsValid = snapshot.durationPreset === ''
+      || snapshot.durationPreset === CHECKLIST_DURATION_KEEP_PRESET
+      || isChecklistDurationPresetId(snapshot.durationPreset);
+    return presetIsValid ? snapshot : { ...snapshot, durationPreset: getChecklistEditDurationPreset(item.durationMinutes) };
+  }, [initialChecklistState, initialHomeUi]);
+  const draftChecklistText = typeof homeDraft.checklistInput === 'string' ? homeDraft.checklistInput : '';
+  const [checklistInput, setChecklistInput] = useState(() => (initialEditing ? initialEditing.text : draftChecklistText));
+  const [checklistCategoryInput, setChecklistCategoryInput] = useState(() => (initialEditing ? initialEditing.category : homeDraft.checklistCategoryInput || ''));
+  const [checklistNoteInput, setChecklistNoteInput] = useState(() => (initialEditing ? initialEditing.note : homeDraft.checklistNoteInput || ''));
+  // New items default to no duration. Older builds saved '1-week' into the draft even with an empty
+  // composer, so a stored preset is only honoured while the draft still has text.
+  const [checklistDurationPreset, setChecklistDurationPreset] = useState(() => {
+    if (initialEditing) return initialEditing.durationPreset;
+    const preset = homeDraft.checklistDurationPreset;
+    return draftChecklistText.trim() && isChecklistDurationPresetId(preset) ? preset : '';
+  });
+  const [checklistFocusToday, setChecklistFocusToday] = useState(() => (initialEditing ? initialEditing.focusToday : Boolean(homeDraft.checklistFocusToday)));
   const [weeklyChecklist, setWeeklyChecklist] = useState<WeeklyChecklistItem[]>(() => sortChecklistByCompletion(initialChecklistState.checklist));
   const [draggedChecklistId, setDraggedChecklistId] = useState<string | null>(null);
-  const [editingChecklistId, setEditingChecklistId] = useState<string | null>(null);
+  const [editingChecklistId, setEditingChecklistId] = useState<string | null>(() => initialEditing?.id ?? null);
   const [activeChecklistScope, setActiveChecklistScope] = useState<ChecklistScope>('open');
   const [activeChecklistCategoryFilter, setActiveChecklistCategoryFilter] = useState<'all' | string>('all');
-  const goalInput = '';
-  const setGoalInput: React.Dispatch<React.SetStateAction<string>> = () => undefined;
-  const sortedGoals: GoalItem[] = [];
-  const setGoals: React.Dispatch<React.SetStateAction<GoalItem[]>> = () => undefined;
-  const addGoal = () => undefined;
-  const deleteGoal = (_goal: GoalItem) => undefined;
-  const pinnedGoalCount = 0;
+  const [openChecklistMenuId, setOpenChecklistMenuId] = useState<string | null>(null);
+  const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
   const [countdownTitle, setCountdownTitle] = useState(() => homeDraft.countdownTitle || '');
   const [countdownDateTime, setCountdownDateTime] = useState(() => homeDraft.countdownDateTime || '');
   const [countdowns, setCountdowns] = useState<CountdownItem[]>(() => loadJson<CountdownItem[]>(COUNTDOWNS_ARRAY_KEY, []));
-  const [countdownPickerOpen, setCountdownPickerOpen] = useState(false);
-  const [countdownPickerDay, setCountdownPickerDay] = useState('01');
-  const [countdownPickerMonth, setCountdownPickerMonth] = useState('01');
-  const [countdownPickerYear, setCountdownPickerYear] = useState(String(new Date().getFullYear()));
-  const [countdownPickerHour, setCountdownPickerHour] = useState('12');
-  const [countdownPickerMinute, setCountdownPickerMinute] = useState('00');
   const [weatherCity, setWeatherCity] = useState(() => localStorage.getItem(WEATHER_CITY_KEY) || 'Istanbul');
   const [weatherDistrict, setWeatherDistrict] = useState(() => localStorage.getItem(WEATHER_DISTRICT_KEY) || '');
   const [weatherNeighborhood, setWeatherNeighborhood] = useState(() => localStorage.getItem(WEATHER_NEIGHBORHOOD_KEY) || '');
@@ -111,16 +257,33 @@ export function HomePage() {
   const [weatherError, setWeatherError] = useState('');
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [showWeatherSettings, setShowWeatherSettings] = useState(false);
-  const [outingStartTime, setOutingStartTime] = useState('16:00');
-  const [outingEndTime, setOutingEndTime] = useState('21:00');
-  const [outingPlanSuggestion, setOutingPlanSuggestion] = useState('Saat aralığını girince öneri burada görünecek.');
   const [greeting, setGreeting] = useState(getGreetingByHour(userName));
   const [googleEvents, setGoogleEvents] = useState<Array<{ id: string; date: string; title: string }>>([]);
-  const [movieRefreshKey, setMovieRefreshKey] = useState(0);
-  const [bookRefreshKey, setBookRefreshKey] = useState(0);
   const [isChecklistExpanded, setIsChecklistExpanded] = useState(() => homeDraft.isChecklistExpanded ?? true);
-  const [isChecklistDetailsOpen, setIsChecklistDetailsOpen] = useState(false);
+  const [isChecklistDetailsOpen, setIsChecklistDetailsOpen] = useState(() => Boolean(initialEditing));
   const [showChecklistHistory, setShowChecklistHistory] = useState(false);
+  const [composerFocusRequest, setComposerFocusRequest] = useState(0);
+  // Web-only UI preferences (@WebUi:home, not synced): collapsed sections, outing hours, reroll offsets.
+  const [homeUi, setHomeUi] = useState<HomeUiState>(() => ({ ...initialHomeUi, editing: null }));
+  // Re-render every 30s so countdowns / "kalan süre" / overdue states stay current.
+  const [clockTick, setClockTick] = useState(0);
+  // Bumped when the tab becomes visible again so the film/book lists are re-read.
+  const [libraryReadKey, setLibraryReadKey] = useState(0);
+  const [weatherUpdatedAt, setWeatherUpdatedAt] = useState<number | null>(null);
+  const [isCoarsePointer] = useState(() => typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+  const weatherRequestIdRef = useRef(0);
+  const weatherLastSuccessAtRef = useRef(0);
+  const weatherLastAttemptAtRef = useRef(0);
+  const weatherInFlightRef = useRef(false);
+  const weatherLocationRef = useRef({ city: weatherCity, district: weatherDistrict, neighborhood: weatherNeighborhood });
+  const weatherLastRequestRef = useRef<{ city: string; district: string; neighborhood: string; background: boolean } | null>(null);
+  const pendingHomeDraftRef = useRef<HomeDraftState | null>(null);
+  const homeUiRef = useRef(homeUi);
+  homeUiRef.current = homeUi;
+  const editingSnapshotRef = useRef<HomeEditingSnapshot | null>(initialEditing);
+
+  /** Writes @WebUi:home from refs, so it is safe to call from any closure (timers, unmount, toasts). */
+  const writeHomeUiNow = () => saveHomeUiState({ ...homeUiRef.current, editing: editingSnapshotRef.current });
 
   useEffect(() => {
     if (initialChecklistState.shouldPersistChecklist) {
@@ -132,12 +295,14 @@ export function HomePage() {
   }, [initialChecklistState]);
   useEffect(() => saveJson(WEEKLY_CHECKLIST_KEY, weeklyChecklist), [weeklyChecklist]);
   useEffect(() => saveJson(COUNTDOWNS_ARRAY_KEY, countdowns), [countdowns]);
+  // Draft writes are debounced so typing doesn't hit localStorage on every keystroke.
   useEffect(() => {
-    saveJson(HOME_DRAFT_KEY, {
+    const draft: HomeDraftState = {
       checklistInput,
       checklistCategoryInput,
       checklistNoteInput,
-      checklistDurationPreset,
+      // The "keep current duration" marker is web-only; the synced draft only ever holds preset ids.
+      checklistDurationPreset: checklistDurationPreset === CHECKLIST_DURATION_KEEP_PRESET ? '' : checklistDurationPreset,
       checklistFocusToday,
       isChecklistExpanded,
       countdownTitle,
@@ -145,8 +310,60 @@ export function HomePage() {
       weatherInput,
       districtInput,
       neighborhoodInput,
-    });
+    };
+    pendingHomeDraftRef.current = draft;
+    const timer = window.setTimeout(() => {
+      saveJson(HOME_DRAFT_KEY, draft);
+      if (pendingHomeDraftRef.current === draft) pendingHomeDraftRef.current = null;
+    }, HOME_DRAFT_SAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
   }, [checklistCategoryInput, checklistDurationPreset, checklistFocusToday, checklistInput, checklistNoteInput, countdownDateTime, countdownTitle, districtInput, isChecklistExpanded, neighborhoodInput, weatherInput]);
+  // UI preferences are tiny and change rarely: write immediately.
+  useEffect(() => {
+    writeHomeUiNow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [homeUi]);
+  // While an edit is in progress, its composer state follows into @WebUi:home (debounced like the draft).
+  useEffect(() => {
+    if (!editingChecklistId) return;
+    editingSnapshotRef.current = {
+      id: editingChecklistId,
+      text: checklistInput,
+      category: checklistCategoryInput,
+      note: checklistNoteInput,
+      durationPreset: checklistDurationPreset,
+      focusToday: checklistFocusToday,
+    };
+    const timer = window.setTimeout(writeHomeUiNow, HOME_DRAFT_SAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingChecklistId, checklistInput, checklistCategoryInput, checklistNoteInput, checklistDurationPreset, checklistFocusToday]);
+  // Flush a pending draft on unmount and when the page is being hidden/closed.
+  useEffect(() => {
+    const flushDraft = () => {
+      writeHomeUiNow();
+      if (!pendingHomeDraftRef.current) return;
+      saveJson(HOME_DRAFT_KEY, pendingHomeDraftRef.current);
+      pendingHomeDraftRef.current = null;
+    };
+    window.addEventListener('pagehide', flushDraft);
+    return () => {
+      window.removeEventListener('pagehide', flushDraft);
+      flushDraft();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Undo toasts restore into whichever Anasayfa instance is on screen (see homeUiState.ts).
+  useEffect(() => registerLiveHomeSetters({ owner: Symbol('home'), setChecklist: setWeeklyChecklist, setCountdowns }), []);
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockTick((current) => current + 1), HOME_CLOCK_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    const handleLibraryChanged = () => setLibraryReadKey((current) => current + 1);
+    window.addEventListener(HOME_LIBRARY_CHANGED_EVENT, handleLibraryChanged);
+    return () => window.removeEventListener(HOME_LIBRARY_CHANGED_EVENT, handleLibraryChanged);
+  }, []);
   useEffect(() => {
     localStorage.setItem(WEATHER_CITY_KEY, weatherCity);
   }, [weatherCity]);
@@ -156,6 +373,9 @@ export function HomePage() {
   useEffect(() => {
     localStorage.setItem(WEATHER_NEIGHBORHOOD_KEY, weatherNeighborhood);
   }, [weatherNeighborhood]);
+  useEffect(() => {
+    weatherLocationRef.current = { city: weatherCity, district: weatherDistrict, neighborhood: weatherNeighborhood };
+  }, [weatherCity, weatherDistrict, weatherNeighborhood]);
 
   useEffect(() => {
     const refreshUserName = () => setUserName(localStorage.getItem(HOME_USER_NAME_KEY) || 'Ahmet');
@@ -174,7 +394,8 @@ export function HomePage() {
     return () => window.clearInterval(timer);
   }, [userName]);
 
-  const fetchWeather = async (city: string, district?: string, neighborhood?: string) => {
+  const fetchWeather = async (city: string, district?: string, neighborhood?: string, options?: { background?: boolean }) => {
+    const isBackground = Boolean(options?.background);
     const normalizedCity = city.trim();
     const normalizedDistrict = (district || '').trim();
     const normalizedNeighborhood = (neighborhood || '').trim();
@@ -183,54 +404,33 @@ export function HomePage() {
       setWeatherError('Hava durumu bu yayında kapalı. Güvenli kullanım için backend endpoint tanımlanmalı.');
       return;
     }
+    // Background refreshes never interrupt a request that is already running.
+    if (isBackground && weatherInFlightRef.current) return;
+    // Only the latest request may update state (manual change vs. background refresh races).
+    const requestId = ++weatherRequestIdRef.current;
+    weatherLastRequestRef.current = { city: normalizedCity, district: normalizedDistrict, neighborhood: normalizedNeighborhood, background: isBackground };
+    weatherInFlightRef.current = true;
+    weatherLastAttemptAtRef.current = Date.now();
     setWeatherLoading(true);
-    setWeatherError('');
+    if (!isBackground) setWeatherError('');
     try {
       const params = new URLSearchParams({ city: normalizedCity });
       if (normalizedDistrict) params.set('district', normalizedDistrict);
       if (normalizedNeighborhood) params.set('neighborhood', normalizedNeighborhood);
       const response = await fetchWithWorkerAuth(`${WEATHER_API_URL}?${params.toString()}`);
       const payload = await response.json().catch(() => null);
-      if (!response.ok || !payload?.weatherPayload || !payload?.openMeteoPayload) {
+      const openMeteoPayload = payload?.openMeteoPayload;
+      const currentPayload = openMeteoPayload?.current && typeof openMeteoPayload.current === 'object' ? openMeteoPayload.current : null;
+      const currentTemp = toFiniteNumberOrNull(currentPayload?.temperature_2m);
+      const hasCurrent = currentTemp !== null;
+      if (!response.ok || !openMeteoPayload || (!payload?.weatherPayload && !hasCurrent)) {
         throw new Error(String(payload?.message || 'Hava durumu alınamadı.'));
       }
+      if (requestId !== weatherRequestIdRef.current) return;
       const weatherPayload = payload.weatherPayload;
-      const openMeteoPayload = payload.openMeteoPayload;
       const cityName = normalizeLocationText(String(payload.cityName || normalizedCity));
       const districtName = normalizeLocationText(String(payload.districtName || normalizedDistrict));
       const neighborhoodName = normalizeLocationText(String(payload.neighborhoodName || normalizedNeighborhood));
-      const currentRainProbability = Number(openMeteoPayload?.hourly?.precipitation_probability?.[0] || 0) / 100;
-      setWeather({
-        city: cityName,
-        temp: Number(weatherPayload?.main?.temp || 0),
-        description: String(weatherPayload?.weather?.[0]?.description || ''),
-        humidity: Number(weatherPayload?.main?.humidity || 0),
-        windSpeed: Number(weatherPayload?.wind?.speed || 0),
-        feelsLike: Number(weatherPayload?.main?.feels_like || 0),
-        icon: String(weatherPayload?.weather?.[0]?.icon || ''),
-        rainProbability: currentRainProbability,
-      });
-      const weatherCodeToDescription = (code: number) => {
-        if ([0].includes(code)) return 'Açık';
-        if ([1, 2, 3].includes(code)) return 'Parçalı bulutlu';
-        if ([45, 48].includes(code)) return 'Sisli';
-        if ([51, 53, 55, 56, 57].includes(code)) return 'Çisenti';
-        if ([61, 63, 65, 66, 67].includes(code)) return 'Yağmurlu';
-        if ([71, 73, 75, 77].includes(code)) return 'Karlı';
-        if ([80, 81, 82].includes(code)) return 'Sağanak';
-        if ([95, 96, 99].includes(code)) return 'Fırtına';
-        return 'Bulutlu';
-      };
-      const weatherCodeToIcon = (code: number) => {
-        if ([0].includes(code)) return '01d';
-        if ([1, 2].includes(code)) return '02d';
-        if ([3].includes(code)) return '03d';
-        if ([45, 48].includes(code)) return '50d';
-        if ([61, 63, 65, 80, 81, 82].includes(code)) return '10d';
-        if ([71, 73, 75, 77].includes(code)) return '13d';
-        if ([95, 96, 99].includes(code)) return '11d';
-        return '04d';
-      };
       const times: string[] = Array.isArray(openMeteoPayload?.hourly?.time) ? openMeteoPayload.hourly.time : [];
       const temperatures: number[] = Array.isArray(openMeteoPayload?.hourly?.temperature_2m) ? openMeteoPayload.hourly.temperature_2m : [];
       const feelsArray: number[] = Array.isArray(openMeteoPayload?.hourly?.apparent_temperature) ? openMeteoPayload.hourly.apparent_temperature : [];
@@ -269,60 +469,100 @@ export function HomePage() {
             outfitSuggestion: getOutfitSuggestion(`${Math.round(temp)}°C`, description, feels, wind, humidity, rain),
           } as HomeHourlyForecastItem;
         });
+
+      // Prefer Open-Meteo "current" (new Worker format); fall back to the OpenWeather payload (old format).
+      const legacyTemp = Number(weatherPayload?.main?.temp || 0);
+      const temp = currentTemp ?? legacyTemp;
+      const currentFeels = toFiniteNumberOrNull(currentPayload?.apparent_temperature);
+      const currentHumidity = toFiniteNumberOrNull(currentPayload?.relative_humidity_2m);
+      const currentWindKmh = toFiniteNumberOrNull(currentPayload?.wind_speed_10m);
+      const currentRain = toFiniteNumberOrNull(currentPayload?.precipitation_probability);
+      const currentCode = toFiniteNumberOrNull(currentPayload?.weather_code);
+      const legacyFeels = toFiniteNumberOrNull(weatherPayload?.main?.feels_like);
+      const fallbackRainProbability = hourly.length > 0
+        ? hourly[0].rainProbability
+        : Number(openMeteoPayload?.hourly?.precipitation_probability?.[0] || 0) / 100;
+      setWeather({
+        city: cityName,
+        temp,
+        description: hasCurrent && currentCode !== null
+          ? weatherCodeToDescription(currentCode)
+          : String(weatherPayload?.weather?.[0]?.description || (currentCode !== null ? weatherCodeToDescription(currentCode) : '')),
+        humidity: hasCurrent && currentHumidity !== null ? currentHumidity : Number(weatherPayload?.main?.humidity || 0),
+        windSpeed: hasCurrent && currentWindKmh !== null ? currentWindKmh / 3.6 : Number(weatherPayload?.wind?.speed || 0),
+        feelsLike: hasCurrent && currentFeels !== null ? currentFeels : (legacyFeels ?? temp),
+        icon: hasCurrent && currentCode !== null ? weatherCodeToIcon(currentCode) : String(weatherPayload?.weather?.[0]?.icon || ''),
+        rainProbability: hasCurrent && currentRain !== null ? currentRain / 100 : fallbackRainProbability,
+      });
       setHourlyForecast(hourly);
       setWeatherCity(cityName);
       setWeatherDistrict(districtName);
       setWeatherNeighborhood(neighborhoodName);
-      setWeatherInput(cityName);
-      setDistrictInput(districtName);
-      setNeighborhoodInput(neighborhoodName);
-      setShowWeatherSettings(false);
+      if (!isBackground) {
+        setWeatherInput(cityName);
+        setDistrictInput(districtName);
+        setNeighborhoodInput(neighborhoodName);
+        setShowWeatherSettings(false);
+      }
+      const now = Date.now();
+      weatherLastSuccessAtRef.current = now;
+      setWeatherUpdatedAt(now);
+      setWeatherError('');
     } catch (error) {
-      setWeatherError((error as { message?: string }).message || 'Hava durumu alınamadı.');
+      if (requestId !== weatherRequestIdRef.current) return;
+      const message = (error as { message?: string }).message || 'Hava durumu alınamadı.';
+      setWeatherError(isBackground ? `Hava durumu güncellenemedi: ${message}` : message);
     } finally {
-      setWeatherLoading(false);
+      if (requestId === weatherRequestIdRef.current) {
+        weatherInFlightRef.current = false;
+        setWeatherLoading(false);
+      }
     }
+  };
+  const fetchWeatherRef = useRef(fetchWeather);
+  fetchWeatherRef.current = fetchWeather;
+
+  const refreshWeatherNow = () => {
+    const location = weatherLocationRef.current;
+    void fetchWeather(location.city, location.district, location.neighborhood, { background: true });
+  };
+
+  /** "Tekrar dene": repeats the last request the same way it was made (manual or background). */
+  const retryWeather = () => {
+    const last = weatherLastRequestRef.current;
+    if (!last) {
+      refreshWeatherNow();
+      return;
+    }
+    void fetchWeather(last.city, last.district, last.neighborhood, { background: last.background });
   };
 
   useEffect(() => {
-    void fetchWeather(weatherCity, weatherDistrict, weatherNeighborhood);
+    void fetchWeatherRef.current(weatherCity, weatherDistrict, weatherNeighborhood);
+    const runBackgroundRefresh = () => {
+      const location = weatherLocationRef.current;
+      void fetchWeatherRef.current(location.city, location.district, location.neighborhood, { background: true });
+    };
+    // Auto refresh every 15 minutes while the tab is visible.
+    const interval = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - weatherLastAttemptAtRef.current >= WEATHER_AUTO_REFRESH_MS) runBackgroundRefresh();
+    }, WEATHER_REFRESH_CHECK_MS);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      setLibraryReadKey((current) => current + 1);
+      setClockTick((current) => current + 1);
+      const isStale = Date.now() - weatherLastSuccessAtRef.current > WEATHER_STALE_ON_VISIBLE_MS;
+      const recentlyAttempted = Date.now() - weatherLastAttemptAtRef.current < 30 * 1000;
+      if (isStale && !recentlyAttempted) runBackgroundRefresh();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    const start = toMinuteValue(outingStartTime);
-    const end = toMinuteValue(outingEndTime);
-    if (start === null || end === null) {
-      setOutingPlanSuggestion('Saat formatını HH:MM olarak gir (örn: 16:00 - 21:00).');
-      return;
-    }
-    if (hourlyForecast.length === 0) {
-      setOutingPlanSuggestion('Saatlik tahmin yükleniyor.');
-      return;
-    }
-    const selected = hourlyForecast.filter((item) => {
-      const minute = toMinuteValue(item.time);
-      if (minute === null) return false;
-      return end >= start ? minute >= start && minute <= end : minute >= start || minute <= end;
-    });
-    if (selected.length === 0) {
-      setOutingPlanSuggestion('Bu aralık için yeterli saatlik tahmin bulunamadı. Aralığı yakın saatlere çekebilirsin.');
-      return;
-    }
-    const maxRain = Math.max(...selected.map((item) => item.rainProbability));
-    const maxWind = Math.max(...selected.map((item) => item.windSpeed));
-    const maxFeels = Math.max(...selected.map((item) => item.feelsLike));
-    const minFeels = Math.min(...selected.map((item) => item.feelsLike));
-    const worst = selected.find((item) => item.rainProbability === maxRain) || selected[0];
-    if (maxRain >= 0.45) {
-      setOutingPlanSuggestion(`${outingStartTime}-${outingEndTime} aralığında yağış olasılığı yüksek (%${Math.round(maxRain * 100)}). Şemsiye al ve kısa plan yap.`);
-      return;
-    }
-    if (maxWind >= 10) {
-      setOutingPlanSuggestion(`${outingStartTime}-${outingEndTime} aralığında rüzgar kuvvetli (${maxWind.toFixed(1)} m/s). Dış katman ekle.`);
-      return;
-    }
-    setOutingPlanSuggestion(`${outingStartTime}-${outingEndTime} aralığı uygun görünüyor. Hissedilen ${Math.round(minFeels)}°C - ${Math.round(maxFeels)}°C. ${worst.outfitSuggestion}`);
-  }, [hourlyForecast, outingStartTime, outingEndTime]);
 
   useEffect(() => {
     const loadGoogleEvents = async () => {
@@ -345,53 +585,91 @@ export function HomePage() {
     void loadGoogleEvents();
   }, []);
 
-  const addChecklist = () => {
-    const text = checklistInput.trim();
-    if (!text) return;
-    const durationMinutes = getChecklistDurationPresetMinutes(checklistDurationPreset);
-    const note = normalizeChecklistNote(checklistNoteInput);
-    if (editingChecklistId) {
-      setWeeklyChecklist((prev) => sortChecklistByCompletion(prev.map((item) => (
-        item.id === editingChecklistId
-          ? {
-            ...item,
-            text,
-            category: normalizeChecklistCategory(checklistCategoryInput),
-            note,
-            focusToday: checklistFocusToday,
-            durationMinutes,
-            deferredUntil: checklistFocusToday || item.dateOverrideMode === 'today' ? undefined : item.deferredUntil,
-            dateOverrideMode: checklistFocusToday || item.dateOverrideMode === 'today' ? undefined : item.dateOverrideMode,
-            dateOverrideOriginalCreatedAt: checklistFocusToday || item.dateOverrideMode === 'today' ? undefined : item.dateOverrideOriginalCreatedAt,
-          }
-          : item
-      ))));
-      setEditingChecklistId(null);
-      setActiveChecklistScope('all');
-      setActiveChecklistCategoryFilter('all');
-    } else {
-      setWeeklyChecklist((prev) => sortChecklistByCompletion([
-        {
-          id: `checklist-${Date.now()}`,
-          text,
-          done: false,
-          category: normalizeChecklistCategory(checklistCategoryInput),
-          note,
-          focusToday: checklistFocusToday,
-          durationMinutes,
-          createdAt: Date.now(),
-        },
-        ...prev,
-      ]));
-      setActiveChecklistScope('open');
-      setActiveChecklistCategoryFilter('all');
-    }
+  // Scroll the composer into view and focus it (after "Düzenle", the "n" shortcut, empty-state buttons).
+  useEffect(() => {
+    if (!composerFocusRequest) return;
+    const frame = window.requestAnimationFrame(() => {
+      const prefersReducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      composerRef.current?.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'center' });
+      const input = quickAddInputRef.current;
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [composerFocusRequest]);
+  const requestComposerFocus = () => setComposerFocusRequest((current) => current + 1);
+
+  // "n" (while not typing) jumps to the quick-add field.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'n' && event.key !== 'N') return;
+      if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || event.repeat) return;
+      if (isTypingTarget(event.target)) return;
+      if (document.querySelector('.ui-modal-backdrop, .inline-modal-overlay')) return;
+      event.preventDefault();
+      requestComposerFocus();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const resetComposer = () => {
+    setEditingChecklistId(null);
     setChecklistInput('');
     setChecklistCategoryInput('');
     setChecklistNoteInput('');
     setChecklistFocusToday(false);
-    setChecklistDurationPreset('1-week');
+    setChecklistDurationPreset('');
     setIsChecklistDetailsOpen(false);
+    editingSnapshotRef.current = null;
+    writeHomeUiNow();
+  };
+
+  const addChecklist = () => {
+    const text = checklistInput.trim();
+    if (!text) return;
+    const note = normalizeChecklistNote(checklistNoteInput);
+    const category = normalizeChecklistCategory(checklistCategoryInput);
+    const editingId = editingChecklistId;
+    if (editingId && weeklyChecklist.some((item) => item.id === editingId)) {
+      const edit = { text, category, note, durationPreset: checklistDurationPreset, focusToday: checklistFocusToday };
+      setWeeklyChecklist((prev) => sortChecklistByCompletion(prev.map((item) => (item.id === editingId ? applyChecklistEdit(item, edit) : item))));
+      // The current filter stays as it is.
+      resetComposer();
+      return;
+    }
+    // (An edited item that disappeared meanwhile is saved as a new item instead of being lost.)
+    const durationMinutes = checklistDurationPreset === CHECKLIST_DURATION_KEEP_PRESET
+      ? null
+      : getChecklistDurationPresetMinutes(checklistDurationPreset);
+    setWeeklyChecklist((prev) => sortChecklistByCompletion([
+      {
+        id: `checklist-${Date.now()}`,
+        text,
+        done: false,
+        category,
+        note,
+        focusToday: checklistFocusToday,
+        durationMinutes,
+        createdAt: Date.now(),
+      },
+      ...prev,
+    ]));
+    // Keep the current filter unless it would hide the new item.
+    if (
+      activeChecklistScope === 'done' ||
+      activeChecklistScope === 'overdue' ||
+      activeChecklistScope === 'deferred' ||
+      (activeChecklistScope === 'today' && !checklistFocusToday)
+    ) {
+      setActiveChecklistScope('open');
+    }
+    if (activeChecklistCategoryFilter !== 'all' && activeChecklistCategoryFilter !== category) {
+      setActiveChecklistCategoryFilter('all');
+    }
+    resetComposer();
   };
 
   const submitChecklistForm = (event: React.FormEvent<HTMLFormElement>) => {
@@ -409,55 +687,61 @@ export function HomePage() {
   };
 
   const toggleChecklistTodayFocus = (id: string) => {
-    setWeeklyChecklist((prev) => prev.map((item) => (
-      item.id === id
-        ? (item.durationMinutes
-          ? (item.dateOverrideMode === 'today' ? clearChecklistDateOverride(item) : applyChecklistDateOverride(item, 'today'))
-          : {
-            ...item,
-            focusToday: !item.focusToday,
-            deferredUntil: undefined,
-            dateOverrideMode: undefined,
-            dateOverrideOriginalCreatedAt: undefined,
-          })
-        : item
-    )));
+    setWeeklyChecklist((prev) => prev.map((item) => (item.id === id ? toggleChecklistItemToday(item) : item)));
   };
 
   const deferChecklistItemToTomorrow = (id: string) => {
-    setWeeklyChecklist((prev) => prev.map((item) => (
-      item.id === id
-        ? (item.durationMinutes
-          ? (item.dateOverrideMode === 'tomorrow' ? clearChecklistDateOverride(item) : applyChecklistDateOverride(item, 'tomorrow'))
-          : {
-            ...item,
-            focusToday: false,
-            deferredUntil: isChecklistItemDeferred(item) ? undefined : getTomorrowStart(),
-            dateOverrideMode: undefined,
-            dateOverrideOriginalCreatedAt: undefined,
-          })
-        : item
-    )));
+    setWeeklyChecklist((prev) => prev.map((item) => (item.id === id ? toggleChecklistItemDeferred(item) : item)));
   };
 
   const deleteChecklistItem = (item: WeeklyChecklistItem) => {
-    appendArchiveItems(createArchiveItem({
+    const archiveItem = createArchiveItem({
       source: 'checklist',
       reason: item.done ? 'completed' : 'deleted',
       title: item.text,
       originalId: item.id,
       payload: item,
-    }));
+    });
+    appendArchiveItems(archiveItem);
+    const previousIndex = weeklyChecklist.findIndex((check) => check.id === item.id);
     setWeeklyChecklist((prev) => prev.filter((check) => check.id !== item.id));
-    if (editingChecklistId === item.id) {
-      setEditingChecklistId(null);
-      setChecklistInput('');
-      setChecklistCategoryInput('');
-      setChecklistNoteInput('');
-      setChecklistFocusToday(false);
-      setChecklistDurationPreset('1-week');
-      setIsChecklistDetailsOpen(false);
-    }
+    setOpenChecklistMenuId((current) => (current === item.id ? null : current));
+    showToast({
+      message: `"${item.text}" silindi ve arşive taşındı.`,
+      action: {
+        label: 'Geri al',
+        onAction: () => restoreChecklistEntries([{ item, index: previousIndex }], [archiveItem.id]),
+      },
+    });
+    if (editingChecklistId === item.id) resetComposer();
+  };
+
+  const archiveCompletedChecklistItems = () => {
+    const completed = weeklyChecklist
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => item.done);
+    if (completed.length === 0) return;
+    const archiveItems = completed.map(({ item }) => createArchiveItem({
+      source: 'checklist',
+      reason: 'completed',
+      title: item.text,
+      originalId: item.id,
+      payload: item,
+    }));
+    appendArchiveItems(...archiveItems);
+    const completedIds = new Set(completed.map(({ item }) => item.id));
+    setWeeklyChecklist((prev) => prev.filter((item) => !completedIds.has(item.id)));
+    if (editingChecklistId && completedIds.has(editingChecklistId)) resetComposer();
+    if (activeChecklistScope === 'done') setActiveChecklistScope('open');
+    setShowChecklistHistory(false);
+    showToast({
+      message: `${completed.length} tamamlanan madde arşive taşındı.`,
+      tone: 'success',
+      action: {
+        label: 'Geri al',
+        onAction: () => restoreChecklistEntries(completed, archiveItems.map((entry) => entry.id)),
+      },
+    });
   };
 
   const handleChecklistDrop = (targetId: string) => {
@@ -467,28 +751,57 @@ export function HomePage() {
   };
 
   const startEditingChecklistItem = (item: WeeklyChecklistItem) => {
+    const durationPreset = getChecklistEditDurationPreset(item.durationMinutes);
     setEditingChecklistId(item.id);
     setChecklistInput(item.text);
     setChecklistCategoryInput(item.category || '');
     setChecklistNoteInput(item.note || '');
     setChecklistFocusToday(Boolean(item.focusToday));
-    setChecklistDurationPreset(getChecklistDurationPresetId(item.durationMinutes) || '1-week');
+    setChecklistDurationPreset(durationPreset);
     setIsChecklistDetailsOpen(true);
+    setIsChecklistExpanded(true);
+    setOpenChecklistMenuId(null);
+    // Persist the edit right away so a remount within the debounce window resumes it.
+    editingSnapshotRef.current = {
+      id: item.id,
+      text: item.text,
+      category: item.category || '',
+      note: item.note || '',
+      durationPreset,
+      focusToday: Boolean(item.focusToday),
+    };
+    writeHomeUiNow();
+    requestComposerFocus();
   };
 
   const cancelEditingChecklistItem = () => {
-    setEditingChecklistId(null);
-    setChecklistInput('');
-    setChecklistCategoryInput('');
-    setChecklistNoteInput('');
-    setChecklistFocusToday(false);
-    setChecklistDurationPreset('1-week');
-    setIsChecklistDetailsOpen(false);
+    resetComposer();
+  };
+
+  const handleComposerKeyDown = (event: React.KeyboardEvent<HTMLFormElement>) => {
+    if (event.key !== 'Escape') return;
+    if (editingChecklistId) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelEditingChecklistItem();
+      return;
+    }
+    if (isChecklistDetailsOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      setIsChecklistDetailsOpen(false);
+      quickAddInputRef.current?.focus();
+    }
   };
 
   const deleteChecklistCategory = (category: string) => {
     const normalized = normalizeChecklistCategory(category);
     if (!normalized) return;
+    // Remember each affected item's original category so the change can be undone.
+    const previousCategories = new Map<string, string | undefined>();
+    weeklyChecklist.forEach((item) => {
+      if (normalizeChecklistCategory(item.category) === normalized) previousCategories.set(item.id, item.category);
+    });
     setWeeklyChecklist((prev) => prev.map((item) => (
       normalizeChecklistCategory(item.category) === normalized
         ? { ...item, category: '' }
@@ -500,78 +813,60 @@ export function HomePage() {
     if (activeChecklistCategoryFilter === normalized) {
       setActiveChecklistCategoryFilter('all');
     }
+    const restore = (list: WeeklyChecklistItem[]) => list.map((item) => (
+      item && previousCategories.has(item.id) && !normalizeChecklistCategory(item.category)
+        ? { ...item, category: previousCategories.get(item.id) || '' }
+        : item
+    ));
+    showToast({
+      message: `"${normalized}" kategorisi ${previousCategories.size} maddeden kaldırıldı.`,
+      action: {
+        label: 'Geri al',
+        onAction: () => {
+          const live = getLiveHomeSetters();
+          if (live) {
+            live.setChecklist((prev) => restore(prev));
+            return;
+          }
+          const stored = loadJson<WeeklyChecklistItem[]>(WEEKLY_CHECKLIST_KEY, []);
+          if (Array.isArray(stored)) saveJson(WEEKLY_CHECKLIST_KEY, restore(stored));
+        },
+      },
+    });
   };
 
-  const addCountdown = () => {
-    if (!countdownDateTime) return;
-    const parsed = parseCountdownDateTimeInput(countdownDateTime);
-    if (!parsed || Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) return;
-    const title = countdownTitle.trim() || 'Yeni Geri Sayım';
-    setCountdowns((prev) => [{ id: `${Date.now()}`, title, targetDate: parsed.toISOString() }, ...prev]);
-    setCountdownTitle('');
-    setCountdownDateTime('');
+  const addCountdown = (countdown: CountdownItem) => {
+    setCountdowns((prev) => [countdown, ...prev]);
   };
 
-  const deleteCountdown = (countdown: CountdownItem) => {
-    appendArchiveItems(createArchiveItem({
+  const removeCountdownWithUndo = (countdown: CountdownItem, reason: 'deleted' | 'expired') => {
+    const archiveItem = createArchiveItem({
       source: 'countdown',
-      reason: 'deleted',
+      reason,
       title: countdown.title,
       originalId: countdown.id,
       date: countdown.targetDate.slice(0, 10),
       payload: countdown,
-    }));
+    });
+    appendArchiveItems(archiveItem);
+    const previousIndex = countdowns.findIndex((item) => item.id === countdown.id);
     setCountdowns((prev) => prev.filter((item) => item.id !== countdown.id));
+    showToast({
+      message: reason === 'expired' ? `"${countdown.title}" arşive taşındı.` : `"${countdown.title}" silindi ve arşive taşındı.`,
+      action: {
+        label: 'Geri al',
+        onAction: () => restoreCountdownEntries([{ item: countdown, index: previousIndex }], [archiveItem.id]),
+      },
+    });
   };
 
-  const openCountdownDatePicker = () => {
-    const parsed = parseCountdownDateTimeInput(countdownDateTime);
-    const fallback = new Date(Date.now() + 60 * 60 * 1000);
-    const source = parsed || fallback;
-    setCountdownPickerDay(String(source.getDate()).padStart(2, '0'));
-    setCountdownPickerMonth(String(source.getMonth() + 1).padStart(2, '0'));
-    setCountdownPickerYear(String(source.getFullYear()));
-    setCountdownPickerHour(String(source.getHours()).padStart(2, '0'));
-    setCountdownPickerMinute(String(source.getMinutes()).padStart(2, '0'));
-    setCountdownPickerOpen(true);
+  const toggleSection = (id: HomeSectionId) => {
+    setHomeUi((prev) => ({ ...prev, collapsed: { ...prev.collapsed, [id]: !prev.collapsed[id] } }));
   };
 
-  const countdownPickerDayOptions = useMemo(() => {
-    const year = Number(countdownPickerYear);
-    const month = Number(countdownPickerMonth);
-    if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return ['01'];
-    const dayCount = new Date(year, month, 0).getDate();
-    return Array.from({ length: dayCount }, (_, index) => String(index + 1).padStart(2, '0'));
-  }, [countdownPickerMonth, countdownPickerYear]);
-
-  useEffect(() => {
-    if (!countdownPickerDayOptions.includes(countdownPickerDay)) {
-      setCountdownPickerDay(countdownPickerDayOptions[countdownPickerDayOptions.length - 1] || '01');
-    }
-  }, [countdownPickerDay, countdownPickerDayOptions]);
-
-  const applyCountdownPicker = () => {
-    const normalized = `${countdownPickerYear}-${countdownPickerMonth}-${countdownPickerDay}T${countdownPickerHour}:${countdownPickerMinute}:00`;
-    const parsed = new Date(normalized);
-    if (Number.isNaN(parsed.getTime())) return;
-    const isSame =
-      parsed.getFullYear() === Number(countdownPickerYear) &&
-      parsed.getMonth() + 1 === Number(countdownPickerMonth) &&
-      parsed.getDate() === Number(countdownPickerDay) &&
-      parsed.getHours() === Number(countdownPickerHour) &&
-      parsed.getMinutes() === Number(countdownPickerMinute);
-    if (!isSame) return;
-    setCountdownDateTime(formatCountdownDateTime(parsed.toISOString()));
-    setCountdownPickerOpen(false);
-  };
-
-  const getCountdownRemaining = (targetDate: string) => {
-    const diff = new Date(targetDate).getTime() - Date.now();
-    if (diff <= 0) return 'Süre doldu';
-    const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-    const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-    const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-    return `${days}g ${hours}s ${minutes}d`;
+  const toggleWeatherSettings = () => {
+    setShowWeatherSettings((current) => !current);
+    if (!showWeatherSettings && homeUi.collapsed.weather) toggleSection('weather');
   };
 
   const todayMin = getTodayDateKey();
@@ -604,9 +899,29 @@ export function HomePage() {
         chipLabel: event.source,
         chipClassName: getSourceChipClassName(event.source),
       }));
-    const customMapped = customEvents.flatMap((event) => {
+    // On a recurring event endDate is the length of EVERY occurrence (same rule as the Takvim page):
+    // an ongoing multi-day occurrence counts, and each occurrence ends `span` days after it starts.
+    const shiftIsoDays = (isoDate: string, days: number) => {
+      const shifted = new Date(`${isoDate}T12:00:00`);
+      shifted.setDate(shifted.getDate() + days);
+      return `${shifted.getFullYear()}-${String(shifted.getMonth() + 1).padStart(2, '0')}-${String(shifted.getDate()).padStart(2, '0')}`;
+    };
+    const getOccurrenceSpanDays = (event: CustomEvent) => {
+      if (!event.recurrence?.json || !event.endDate || event.endDate <= event.date) return 0;
+      const toUtcDay = (isoDate: string) => {
+        const [year, month, day] = isoDate.split('-').map(Number);
+        return Date.UTC(year, (month || 1) - 1, day || 1) / 86400000;
+      };
+      const days = Math.round(toUtcDay(event.endDate) - toUtcDay(event.date));
+      return Number.isFinite(days) ? Math.min(366, Math.max(0, days)) : 0;
+    };
+    const customMapped = (Array.isArray(customEvents) ? customEvents : []).flatMap((rawEvent) => {
+      if (!rawEvent || typeof rawEvent !== 'object') return [];
+      // Canonical shape, read-only here (e.g. an old build's recurring endDate = series end -> UNTIL).
+      const event = normalizeCalendarEvent(rawEvent);
+      const spanDays = getOccurrenceSpanDays(event);
       const occurrenceDate = event.recurrence?.json
-        ? getNextHomeRecurringOccurrenceDate(event, todayMin)
+        ? getNextHomeRecurringOccurrenceDate(event, spanDays ? shiftIsoDays(todayMin, -spanDays) : todayMin)
         : event.date;
       if (!occurrenceDate) return [];
       if (!event.recurrence?.json && !isDateRangeWithin(event.date, event.endDate, todayMin, after30)) return [];
@@ -614,7 +929,7 @@ export function HomePage() {
       return [{
         id: event.id,
         date: occurrenceDate,
-        endDate: event.endDate,
+        endDate: event.recurrence?.json ? (spanDays ? shiftIsoDays(occurrenceDate, spanDays) : undefined) : event.endDate,
         title: event.title,
         source: 'Normal',
         collectionId: isHomeCalendarCollectionId(event.collectionId) ? event.collectionId : 'personal',
@@ -643,95 +958,111 @@ export function HomePage() {
   }, [googleEvents, todayMin, after30]);
   const todayFocusedChecklist = useMemo(
     () => weeklyChecklist.filter((item) => !item.done && item.focusToday && !isChecklistItemDeferred(item)),
-    [weeklyChecklist]
+    // clockTick: deferred items become "today" again after midnight without other state changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [weeklyChecklist, clockTick]
   );
-  const todaySpecialEvents = useMemo(() => {
+  // Today's calendar entries: timed events by start time first, then all-day / untimed ones.
+  const todayEvents = useMemo(() => {
     const todayDateKey = getTodayDateKey();
-    const checklistTodayItems = todayFocusedChecklist.map((item) => ({
-      id: `checklist-${item.id}`,
-      date: todayDateKey,
-      title: item.text,
-      time: item.durationMinutes ? formatChecklistDuration(item.durationMinutes) : 'Bugün odağı',
-      source: 'Checklist',
-      celebrationText: item.note ? `Not: ${item.note}` : 'Bugün odağı',
-    }));
-    const customEvents = loadJson<CustomEvent[]>(CUSTOM_EVENTS_KEY, [])
-      .filter((event) => isDateRangeActiveOn(event.date, event.endDate, todayDateKey))
-      .map((event) => ({
-        id: `normal-${event.id}`,
-        date: event.date,
-        endDate: event.endDate,
-        title: event.title,
-        time: formatHomeCustomEventTime(event),
-        source: 'Normal',
-        celebrationText: '',
-      }));
-    const recurringTodayEvents = upcomingMonthlyEvents
-      .filter((event) => event.date === todayDateKey && event.source === 'Normal' && event.recurring)
+    const storedCustomEvents = loadJson<CustomEvent[]>(CUSTOM_EVENTS_KEY, []);
+    const allCustomEvents = Array.isArray(storedCustomEvents) ? storedCustomEvents : [];
+    // Recurring events come from their occurrences below (date..endDate is only their first occurrence).
+    const customEvents: HomeTodayEvent[] = allCustomEvents
+      .filter((event) => event && typeof event === 'object' && !event.recurrence?.json && isDateRangeActiveOn(event.date, event.endDate, todayDateKey))
+      .map((event) => {
+        const meta = getHomeCalendarCollectionMeta(event.collectionId);
+        const sortMinutes = getCustomEventSortMinutes(event);
+        const timeLabel = formatHomeCustomEventTime(event);
+        return {
+          id: `normal-${event.id}`,
+          title: event.title,
+          timeLabel: sortMinutes === null ? 'Tüm gün' : timeLabel,
+          sortMinutes,
+          source: 'Normal',
+          chipLabel: meta.label,
+          chipClassName: meta.chipClassName,
+          celebrationText: '',
+          recurring: Boolean(event.recurrence?.json),
+        };
+      });
+    const recurringTodayEvents: HomeTodayEvent[] = upcomingMonthlyEvents
+      .filter((event) => isDateRangeActiveOn(event.date, event.endDate, todayDateKey) && event.source === 'Normal' && event.recurring)
       .filter((event) => !customEvents.some((customEvent) => customEvent.id === `normal-${event.id}`))
-      .map((event) => ({
-        id: `recurring-${event.id}`,
-        date: event.date,
-        title: event.title,
-        time: 'Yinelenen',
-        source: 'Normal',
-        celebrationText: '',
-      }));
-    const fixedEvents = loadJson<FixedAnnualEvent[]>(FIXED_ANNUAL_EVENTS_KEY, [])
+      .map((event) => {
+        const original = allCustomEvents.find((customEvent) => customEvent.id === event.id);
+        const sortMinutes = original ? getCustomEventSortMinutes(original) : null;
+        return {
+          id: `recurring-${event.id}`,
+          title: event.title,
+          timeLabel: sortMinutes !== null && original ? formatHomeCustomEventTime(original) : 'Tüm gün',
+          sortMinutes,
+          source: 'Normal',
+          chipLabel: event.chipLabel || 'Kişisel',
+          chipClassName: event.chipClassName || getSourceChipClassName('Normal'),
+          celebrationText: '',
+          recurring: true,
+        };
+      });
+    const storedFixedEvents = loadJson<FixedAnnualEvent[]>(FIXED_ANNUAL_EVENTS_KEY, []);
+    const fixedEvents: HomeTodayEvent[] = (Array.isArray(storedFixedEvents) ? storedFixedEvents : [])
       .filter((event) => event.month === todayDateKey.slice(5, 7) && event.day === todayDateKey.slice(8, 10))
       .map((event) => {
-        const fixedTitle = event.title.trim();
+        const fixedTitle = (event.title || '').trim();
+        const source = getFixedEventTypeLabel(event.type);
         return {
           id: `fixed-${event.id}`,
-          date: todayDateKey,
-          title: getFixedEventDisplayTitle(event.title, event.type),
-          time: '',
-          source: getFixedEventTypeLabel(event.type),
+          title: getFixedEventDisplayTitle(event.title || '', event.type),
+          timeLabel: 'Tüm gün',
+          sortMinutes: null,
+          source,
+          chipLabel: getSourceChipLabel(source),
+          chipClassName: getSourceChipClassName(source),
           celebrationText:
             event.type === 'myBirthday'
-              ? '🎉 İyi ki doğdunuz! Doğum Gününüz kutlu olsun!'
+              ? '🎉 İyi ki doğdunuz! Doğum gününüz kutlu olsun!'
               : event.type === 'birthday'
                 ? fixedTitle
-                  ? `🎂 Bugün ${getTurkishPossessiveName(fixedTitle)} Doğum Günü`
+                  ? `🎂 Bugün ${getTurkishPossessiveName(fixedTitle)} doğum günü`
                   : '🎂 Bugün doğum günü var!'
                 : '',
         };
       });
-    const googleTodayEvents = googleEvents
+    const googleTodayEvents: HomeTodayEvent[] = googleEvents
       .filter((event) => event.date === todayDateKey)
       .map((event) => ({
         id: `google-${event.id}`,
-        date: event.date,
         title: event.title,
-        time: '',
-        source: 'Google' as const,
+        timeLabel: 'Tüm gün',
+        sortMinutes: null,
+        source: 'Google',
+        chipLabel: 'Google',
+        chipClassName: getSourceChipClassName('Google'),
         celebrationText: '',
       }));
-    const builtInTodayEvents = getHomeEditableBuiltInSpecialEvents([new Date().getFullYear()])
+    const builtInTodayEvents: HomeTodayEvent[] = getHomeEditableBuiltInSpecialEvents([new Date().getFullYear()])
       .filter((event) => isDateRangeActiveOn(event.date, event.endDate, todayDateKey))
       .map((event) => ({
         id: event.id,
-        date: event.date,
-        endDate: event.endDate,
         title: event.title,
-        time: '',
+        timeLabel: 'Tüm gün',
+        sortMinutes: null,
         source: event.source,
+        chipLabel: getSourceChipLabel(event.source),
+        chipClassName: getSourceChipClassName(event.source),
         celebrationText: '',
       }));
-    return [...checklistTodayItems, ...customEvents, ...recurringTodayEvents, ...fixedEvents, ...builtInTodayEvents, ...googleTodayEvents]
-      .sort((a, b) => (a.time || '').localeCompare(b.time || '') || a.title.localeCompare(b.title, 'tr'));
-  }, [googleEvents, todayFocusedChecklist, upcomingMonthlyEvents]);
-
-  const updateHourlyScrollState = () => {
-    const node = hourlyScrollRef.current;
-    if (!node) return;
-    setCanScrollHourlyLeft(node.scrollLeft > 8);
-    setCanScrollHourlyRight(node.scrollLeft + node.clientWidth < node.scrollWidth - 8);
-  };
-
-  useEffect(() => {
-    updateHourlyScrollState();
-  }, [hourlyForecast]);
+    return [...customEvents, ...recurringTodayEvents, ...fixedEvents, ...builtInTodayEvents, ...googleTodayEvents]
+      .sort((a, b) => {
+        const leftRank = a.sortMinutes === null ? 1 : 0;
+        const rightRank = b.sortMinutes === null ? 1 : 0;
+        if (leftRank !== rightRank) return leftRank - rightRank;
+        if (a.sortMinutes !== null && b.sortMinutes !== null && a.sortMinutes !== b.sortMinutes) return a.sortMinutes - b.sortMinutes;
+        return a.title.localeCompare(b.title, 'tr');
+      });
+    // todayMin: recomputed when the day rolls over while the page stays open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [googleEvents, upcomingMonthlyEvents, todayMin]);
 
   useEffect(() => {
     if (!draggedChecklistId) {
@@ -783,25 +1114,22 @@ export function HomePage() {
     };
   }, [draggedChecklistId]);
 
-  const scrollHourlyForecast = (direction: 'left' | 'right') => {
-    const node = hourlyScrollRef.current;
-    if (!node) return;
-    node.scrollBy({ left: direction === 'right' ? 360 : -360, behavior: 'smooth' });
-    window.setTimeout(updateHourlyScrollState, 220);
-  };
   const locationLabel = buildLocationLabel(weather?.city || weatherInput, weatherDistrict, weatherNeighborhood);
   const completedChecklistCount = weeklyChecklist.filter((item) => item.done).length;
   const checklistCategories = Array.from(
     new Set(weeklyChecklist.map((item) => normalizeChecklistCategory(item.category)).filter(Boolean))
-  );
+  ).sort((left, right) => left.localeCompare(right, 'tr'));
   const completedChecklistHistory = [...weeklyChecklist]
     .filter((item) => item.done && item.completedAt)
     .sort((left, right) => (right.completedAt || 0) - (left.completedAt || 0))
     .slice(0, 5);
+  const overdueChecklistItems = weeklyChecklist
+    .filter((item) => isChecklistItemOverdue(item))
+    .sort((left, right) => getChecklistDueAt(left) - getChecklistDueAt(right));
   const checklistScopeFilters: Array<{ id: ChecklistScope; label: string; count: number }> = [
     { id: 'open', label: 'Açık', count: weeklyChecklist.filter((item) => !item.done).length },
     { id: 'today', label: 'Bugün', count: todayFocusedChecklist.length },
-    { id: 'overdue', label: 'Geciken', count: weeklyChecklist.filter((item) => isChecklistItemOverdue(item)).length },
+    { id: 'overdue', label: 'Geciken', count: overdueChecklistItems.length },
     { id: 'deferred', label: 'Yarın', count: weeklyChecklist.filter((item) => !item.done && isChecklistItemDeferred(item)).length },
     { id: 'done', label: 'Tamamlanan', count: completedChecklistCount },
     { id: 'all', label: 'Tümü', count: weeklyChecklist.length },
@@ -818,54 +1146,55 @@ export function HomePage() {
     ? scopeFilteredChecklist
     : scopeFilteredChecklist.filter((item) => normalizeChecklistCategory(item.category) === activeChecklistCategoryFilter);
   const emptyChecklistMessage = (() => {
-    if (!isChecklistExpanded) return 'Tamamlanmamış checklist maddesi yok.';
-    if (activeChecklistCategoryFilter !== 'all') return 'Bu kategoride checklist maddesi yok.';
-    if (activeChecklistScope === 'today') return 'Bugün odağına eklenmiş checklist maddesi yok.';
-    if (activeChecklistScope === 'overdue') return 'Geciken checklist maddesi yok.';
-    if (activeChecklistScope === 'deferred') return 'Yarına taşınmış checklist maddesi yok.';
-    if (activeChecklistScope === 'done') return 'Tamamlanan checklist maddesi yok.';
-    if (activeChecklistScope === 'open') return 'Açık checklist maddesi yok.';
-    return 'Henüz checklist maddesi yok.';
+    if (activeChecklistCategoryFilter !== 'all') return 'Bu kategoride bu görünüme uyan madde yok.';
+    if (activeChecklistScope === 'today') return 'Bugün odağına alınmış madde yok.';
+    if (activeChecklistScope === 'overdue') return 'Geciken madde yok.';
+    if (activeChecklistScope === 'deferred') return 'Yarına taşınmış madde yok.';
+    if (activeChecklistScope === 'done') return 'Tamamlanan madde yok.';
+    if (activeChecklistScope === 'open') return 'Açık madde kalmadı. Tebrikler!';
+    return 'Henüz madde yok.';
   })();
-  const collapsedChecklistSource = filteredChecklist;
-  const collapsedChecklistPreview = collapsedChecklistSource.slice(0, 4);
-  const visibleChecklist = isChecklistExpanded ? filteredChecklist : collapsedChecklistPreview;
-  const hiddenChecklistCount = Math.max(collapsedChecklistSource.length - visibleChecklist.length, 0);
-  const remainingChecklistCount = weeklyChecklist.length - completedChecklistCount;
-  const deferredChecklistCount = weeklyChecklist.filter((item) => isChecklistItemDeferred(item)).length;
-  const nextTimedChecklistItem = weeklyChecklist
-    .filter((item) => !item.done && item.durationMinutes && item.createdAt)
-    .sort((left, right) => ((left.createdAt || 0) + (left.durationMinutes || 0) * 60 * 1000) - ((right.createdAt || 0) + (right.durationMinutes || 0) * 60 * 1000))[0] || null;
-  const overdueChecklistItems = weeklyChecklist
-    .filter((item) => isChecklistItemOverdue(item))
-    .sort((left, right) => ((left.createdAt || 0) + (left.durationMinutes || 0) * 60 * 1000) - ((right.createdAt || 0) + (right.durationMinutes || 0) * 60 * 1000));
-  const nextOverdueChecklistItem = overdueChecklistItems[0] || null;
-  const nextUpcomingMonthlyEvent = upcomingMonthlyEvents[0] || null;
-  const nextPersonalEvent = upcomingMonthlyEvents.find((event) => event.source === 'Normal') || null;
-  const nextFixedAnnualEvent = useMemo(() => {
-    const fixedEvents = loadJson<FixedAnnualEvent[]>(FIXED_ANNUAL_EVENTS_KEY, []);
-    return fixedEvents
-      .map((event) => ({
-        id: `fixed-${event.id}`,
-        date: getNextFixedAnnualEventDate(event.month, event.day, todayMin),
-        title: getFixedEventQuickLookTitle(event.title, event.type),
-        source: getFixedEventTypeLabel(event.type),
-      }))
-      .sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title, 'tr'))[0] || null;
-  }, [todayMin]);
-  const nextTodayChecklistItem = todayFocusedChecklist[0] || null;
-  const nextGoogleEvent = upcomingMonthlyEvents.find((event) => event.source === 'Google' && isDateRangeWithin(event.date, event.endDate, todayMin, after30)) || null;
-  const nextBuiltInSpecialEvent = upcomingMonthlyEvents.find((event) => event.source === 'Özel Gün' || event.source === 'Hafta') || null;
+  const visibleChecklist = isChecklistExpanded ? filteredChecklist : filteredChecklist.slice(0, CHECKLIST_COLLAPSED_PREVIEW_COUNT);
+  const hiddenChecklistCount = Math.max(filteredChecklist.length - visibleChecklist.length, 0);
+  // Reordering only makes sense when the visible list is a contiguous slice of the full list.
+  const canReorderChecklist = activeChecklistCategoryFilter === 'all' && (activeChecklistScope === 'open' || activeChecklistScope === 'all');
+  const canDragChecklist = canReorderChecklist && !isCoarsePointer;
+  const nextDeadlineChecklistItem = weeklyChecklist
+    .filter((item) => !item.done && item.durationMinutes && item.createdAt && !isChecklistItemOverdue(item))
+    .sort((left, right) => getChecklistDueAt(left) - getChecklistDueAt(right))[0] || null;
+  const todayFocusIds = new Set(todayFocusedChecklist.map((item) => item.id));
+  const overdueOutsideFocus = overdueChecklistItems.filter((item) => !todayFocusIds.has(item.id));
+  const editingItem = editingChecklistId ? weeklyChecklist.find((item) => item.id === editingChecklistId) || null : null;
+  const editingHasCustomDuration = Boolean(editingItem?.durationMinutes) && getChecklistEditDurationPreset(editingItem?.durationMinutes) === CHECKLIST_DURATION_KEEP_PRESET;
+
+  const moveChecklistItem = (id: string, direction: 'up' | 'down') => {
+    const index = visibleChecklist.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    const neighbor = visibleChecklist[direction === 'up' ? index - 1 : index + 1];
+    if (!neighbor || neighbor.done !== visibleChecklist[index].done) return;
+    setWeeklyChecklist((prev) => reorderChecklistItems(prev, id, neighbor.id));
+  };
+
   const todaySeed = getTodayDateKey();
   const currentWeekSeed = getCurrentWeekDateKey();
-  const movieCandidates = loadJson<Partial<CinemaItem>[]>(SINEMA_LIST_KEY, [])
-    .filter((item): item is Partial<CinemaItem> & { id: string; title: string } => typeof item?.id === 'string' && typeof item?.title === 'string')
-    .filter((item) => item.status === 'İzleyeceğim' && item.category === 'Film')
-    .sort((left, right) => left.title.localeCompare(right.title, 'tr'));
-  const bookCandidates = loadJson<Partial<BookItem>[]>(KITAPLIK_BOOKS_KEY, [])
-    .filter((item): item is Partial<BookItem> & { id: string; title: string } => typeof item?.id === 'string' && typeof item?.title === 'string')
-    .filter((item) => item.status === 'Okuyacağım')
-    .sort((left, right) => left.title.localeCompare(right.title, 'tr'));
+  // Parsed once on mount (and again when the tab becomes visible), not on every render/keystroke.
+  const movieCandidates = useMemo(() => {
+    const raw = loadJson<Partial<CinemaItem>[]>(SINEMA_LIST_KEY, []);
+    return (Array.isArray(raw) ? raw : [])
+      .filter((item): item is Partial<CinemaItem> & { id: string; title: string } => typeof item?.id === 'string' && typeof item?.title === 'string')
+      .filter((item) => item.status === 'İzleyeceğim' && item.category === 'Film')
+      .sort(compareDailyPickCandidates);
+  }, [libraryReadKey]);
+  const bookCandidates = useMemo(() => {
+    const raw = loadJson<Partial<BookItem>[]>(KITAPLIK_BOOKS_KEY, []);
+    return (Array.isArray(raw) ? raw : [])
+      .filter((item): item is Partial<BookItem> & { id: string; title: string } => typeof item?.id === 'string' && typeof item?.title === 'string')
+      .filter((item) => item.status === 'Okuyacağım')
+      .sort(compareDailyPickCandidates);
+  }, [libraryReadKey]);
+  // Reroll offsets are remembered for the current day (film) / week (book) only.
+  const movieRefreshKey = homeUi.movieReroll?.seed === todaySeed ? homeUi.movieReroll.offset : 0;
+  const bookRefreshKey = homeUi.bookReroll?.seed === currentWeekSeed ? homeUi.bookReroll.offset : 0;
   const dailyMovieSuggestion = useMemo(
     () => pickDailyStableItem(movieCandidates, `${todaySeed}-movie-${movieRefreshKey}`),
     [movieCandidates, movieRefreshKey, todaySeed]
@@ -874,737 +1203,532 @@ export function HomePage() {
     () => pickDailyStableItem(bookCandidates, `${currentWeekSeed}-book-${bookRefreshKey}`),
     [bookCandidates, bookRefreshKey, currentWeekSeed]
   );
-  const isMyBirthdayToday = todaySpecialEvents.some((event) => event.source === 'Kendi Doğum Günüm');
+  const rerollMovie = () => setHomeUi((prev) => ({
+    ...prev,
+    movieReroll: { seed: todaySeed, offset: (prev.movieReroll?.seed === todaySeed ? prev.movieReroll.offset : 0) + 1 },
+  }));
+  const rerollBook = () => setHomeUi((prev) => ({
+    ...prev,
+    bookReroll: { seed: currentWeekSeed, offset: (prev.bookReroll?.seed === currentWeekSeed ? prev.bookReroll.offset : 0) + 1 },
+  }));
+
+  /** Updates one film/book through the same normalizer the Sinema/Kitaplık pages use (shape unchanged). */
+  const updateLibraryEntry = <T extends { id: string; title: string }>(
+    key: string,
+    id: string,
+    normalize: (entry: Record<string, unknown>) => T | null,
+    messageFor: (item: T) => string
+  ) => {
+    const stored = loadJson<unknown[]>(key, []);
+    if (!Array.isArray(stored)) return;
+    const index = stored.findIndex((entry) => (entry as { id?: unknown } | null)?.id === id);
+    if (index < 0) {
+      showToast({ message: 'Kayıt bulunamadı; liste başka bir cihazda değişmiş olabilir.', tone: 'error' });
+      setLibraryReadKey((current) => current + 1);
+      return;
+    }
+    const previous = stored[index] as Record<string, unknown>;
+    const nextEntry = normalize(previous);
+    if (!nextEntry) return;
+    const next = [...stored];
+    next[index] = nextEntry;
+    saveJson(key, next);
+    setLibraryReadKey((current) => current + 1);
+    showToast({
+      message: messageFor(nextEntry),
+      tone: 'success',
+      action: { label: 'Geri al', onAction: () => restoreLibraryEntry(key, previous) },
+    });
+  };
+
+  const markMovieWatched = (id: string) => updateLibraryEntry(
+    SINEMA_LIST_KEY,
+    id,
+    (entry) => {
+      // Same rule as the Sinema page: an explicit status change sets the watch date.
+      const base = normalizeCinemaItem(entry as Partial<CinemaItem>);
+      return base ? applyCinemaStatusChange(base, 'İzledim') : null;
+    },
+    (item) => `"${item.title}" izlendi olarak işaretlendi.`
+  );
+
+  const startBook = (id: string) => updateLibraryEntry(
+    KITAPLIK_BOOKS_KEY,
+    id,
+    (entry) => normalizeBook({ ...(entry as Partial<BookItem>), status: 'Okuyorum' }),
+    (item) => `"${item.title}" okunuyor olarak işaretlendi.`
+  );
+
+  const isMyBirthdayToday = todayEvents.some((event) => event.source === 'Kendi Doğum Günüm');
   const homeDateLabel = new Date().toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' });
-  const heroOutfitSuggestion = weather
-    ? getOutfitSuggestion(`${Math.round(weather.temp)}°C`, weather.description, weather.feelsLike, weather.windSpeed, weather.humidity, weather.rainProbability)
-    : 'Hava verisi gelince kıyafet önerisi burada görünecek.';
-  const heroGreeting = isMyBirthdayToday ? `İyi ki doğdun ${userName}, bugün senin günün!` : greeting;
-  const heroDescription = isMyBirthdayToday
-    ? 'Doğum günün boyunca burada özel kutlama mesajı görünecek. Günün keyfini çıkar.'
-    : 'Planlarını toparla, havayı kontrol et ve güne net başla.';
-  const spotlightItems: Array<{
-    id: string;
-    label: string;
-    title: string;
-    detail: string;
-    chip?: React.ReactNode;
-  }> = [];
-  if (nextTodayChecklistItem) {
-    spotlightItems.push({
-      id: `checklist-${nextTodayChecklistItem.id}`,
-      label: 'Bugünkü checklist odağı',
-      title: nextTodayChecklistItem.text,
-      detail: nextTodayChecklistItem.note || 'Checklist içinde bugün odağına alınmış madde.',
-      chip: <span className="chip checklist-chip today home-spotlight-chip">Bugün</span>,
-    });
-  }
-  if (nextPersonalEvent) {
-    spotlightItems.push({
-      id: nextPersonalEvent.id,
-      label: 'Sıradaki kişisel etkinlik',
-      title: nextPersonalEvent.title,
-      detail: formatDateRangeTurkish(nextPersonalEvent.date, nextPersonalEvent.endDate),
-      chip: (
-        <div className="row wrap">
-          <span className={`${nextPersonalEvent.chipClassName || getSourceChipClassName(nextPersonalEvent.source)} home-spotlight-chip`}>
-            {nextPersonalEvent.chipLabel || getSourceChipLabel(nextPersonalEvent.source)}
-          </span>
-          {nextPersonalEvent.recurring ? <span className="calendar-recurring-badge">Yinelenen</span> : null}
-        </div>
-      ),
-    });
-  }
-  if (nextFixedAnnualEvent) {
-    spotlightItems.push({
-      id: nextFixedAnnualEvent.id,
-      label: 'Sıradaki yıllık sabit etkinlik',
-      title: nextFixedAnnualEvent.title,
-      detail: formatDateTurkish(nextFixedAnnualEvent.date),
-      chip: <span className={`${getSourceChipClassName(nextFixedAnnualEvent.source)} home-spotlight-chip`}>{getSourceChipLabel(nextFixedAnnualEvent.source)}</span>,
-    });
-  }
-  if (nextGoogleEvent) {
-    spotlightItems.push({
-      id: nextGoogleEvent.id,
-      label: 'Sıradaki Google etkinliği',
-      title: nextGoogleEvent.title,
-      detail: formatDateRangeTurkish(nextGoogleEvent.date, nextGoogleEvent.endDate),
-      chip: <span className={`${getSourceChipClassName(nextGoogleEvent.source)} home-spotlight-chip`}>{getSourceChipLabel(nextGoogleEvent.source)}</span>,
-    });
-  }
-  if (nextBuiltInSpecialEvent) {
-    spotlightItems.push({
-      id: nextBuiltInSpecialEvent.id,
-      label: 'Sıradaki özel gün / hafta',
-      title: nextBuiltInSpecialEvent.title,
-      detail: formatDateRangeTurkish(nextBuiltInSpecialEvent.date, nextBuiltInSpecialEvent.endDate),
-      chip: <span className={`${getSourceChipClassName(nextBuiltInSpecialEvent.source)} home-spotlight-chip`}>{getSourceChipLabel(nextBuiltInSpecialEvent.source)}</span>,
-    });
-  }
+  // getGreetingByHour returns "Selam!\nAlt cümle"; the header shows only the first, short line.
+  const headerGreeting = isMyBirthdayToday ? `İyi ki doğdun ${userName}, bugün senin günün!` : greeting.split('\n')[0];
+  const nowForRender = Date.now();
+  const nearestCountdown = [...countdowns]
+    .filter((countdown) => new Date(countdown.targetDate).getTime() > nowForRender)
+    .sort((left, right) => new Date(left.targetDate).getTime() - new Date(right.targetDate).getTime())[0] || null;
 
-  const handleHourlyMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
-    const node = hourlyScrollRef.current;
-    if (!node) return;
-    hourlyDraggingRef.current = true;
-    hourlyDragStartXRef.current = event.clientX;
-    hourlyDragStartScrollRef.current = node.scrollLeft;
-    node.classList.add('grabbing');
+  const renderChecklistRow = (item: WeeklyChecklistItem, visibleIndex: number) => {
+    const isDeferred = isChecklistItemDeferred(item);
+    const previousVisible = visibleChecklist[visibleIndex - 1];
+    const nextVisible = visibleChecklist[visibleIndex + 1];
+    return (
+      <HomeChecklistRow
+        key={item.id}
+        item={item}
+        variant="full"
+        isEditing={editingChecklistId === item.id}
+        isOverdue={isChecklistItemOverdue(item)}
+        isDeferred={isDeferred}
+        isTodayActive={!item.done && Boolean(item.focusToday) && !isDeferred}
+        onToggleDone={() => toggleChecklistItem(item.id)}
+        onEdit={() => startEditingChecklistItem(item)}
+        onToggleToday={() => toggleChecklistTodayFocus(item.id)}
+        onToggleDefer={() => deferChecklistItemToTomorrow(item.id)}
+        onDelete={() => deleteChecklistItem(item)}
+        canReorder={canReorderChecklist}
+        canMoveUp={canReorderChecklist && Boolean(previousVisible) && previousVisible.done === item.done}
+        canMoveDown={canReorderChecklist && Boolean(nextVisible) && nextVisible.done === item.done}
+        onMoveUp={() => moveChecklistItem(item.id, 'up')}
+        onMoveDown={() => moveChecklistItem(item.id, 'down')}
+        menuOpen={openChecklistMenuId === item.id}
+        onToggleMenu={() => setOpenChecklistMenuId((current) => (current === item.id ? null : item.id))}
+        onCloseMenu={() => setOpenChecklistMenuId(null)}
+        draggable={canDragChecklist}
+        dragging={draggedChecklistId === item.id}
+        onDragStart={(event) => {
+          checklistDragClientYRef.current = event.clientY;
+          setDraggedChecklistId(item.id);
+        }}
+        onDragEnd={() => {
+          checklistDragClientYRef.current = null;
+          setDraggedChecklistId(null);
+        }}
+        onDragOver={(event) => {
+          checklistDragClientYRef.current = event.clientY;
+          if (draggedChecklistId) event.preventDefault();
+        }}
+        onDrop={() => {
+          if (canReorderChecklist) handleChecklistDrop(item.id);
+        }}
+      />
+    );
   };
 
-  const handleHourlyMouseMove = (event: React.MouseEvent<HTMLDivElement>) => {
-    const node = hourlyScrollRef.current;
-    if (!node || !hourlyDraggingRef.current) return;
-    const deltaX = event.clientX - hourlyDragStartXRef.current;
-    node.scrollLeft = hourlyDragStartScrollRef.current - deltaX;
+  const renderTodayRow = (item: WeeklyChecklistItem) => {
+    const isDeferred = isChecklistItemDeferred(item);
+    return (
+      <HomeChecklistRow
+        key={`today-${item.id}`}
+        item={item}
+        variant="today"
+        isEditing={editingChecklistId === item.id}
+        isOverdue={isChecklistItemOverdue(item)}
+        isDeferred={isDeferred}
+        isTodayActive={!item.done && Boolean(item.focusToday) && !isDeferred}
+        onToggleDone={() => toggleChecklistItem(item.id, { focusOpenAfterRestore: false })}
+        onEdit={() => startEditingChecklistItem(item)}
+      />
+    );
   };
 
-  const stopHourlyDragging = () => {
-    const node = hourlyScrollRef.current;
-    hourlyDraggingRef.current = false;
-    if (node) node.classList.remove('grabbing');
-    updateHourlyScrollState();
-  };
+  const todayHasContent = todayFocusedChecklist.length > 0 || overdueOutsideFocus.length > 0 || todayEvents.length > 0;
 
   return (
     <section className="home-page">
-      <div className="home-dashboard-grid">
-        <div className="hero-card home-hero-card">
-          <div className="home-hero-main">
-            <div className="logo-frame hero-logo-frame">
-              <span className="hero-logo" role="img" aria-label="Logo" />
-            </div>
-            <div className="home-hero-copy">
-              <h1>{heroGreeting}</h1>
-              <p className="muted">{heroDescription}</p>
-              <div className="chips-row home-hero-chips">
-                <span className="chip">{homeDateLabel}</span>
-                <span className="chip">{getSeasonInfo()}</span>
-                {weather ? <span className="chip">{Math.round(weather.temp)}°C • {weather.description}</span> : null}
-              </div>
-              <div className="home-hero-lifestyle-row">
-                <div className="home-hero-outfit">
-                  <span className="home-hero-outfit-label"><ToolIcon name="outfit" className="tool-icon" /> Kıyafet Önerisi</span>
-                  <strong>{heroOutfitSuggestion}</strong>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div className="home-hero-side">
-            <div className="home-hero-special">
-              <div className="home-hero-special-head">
-                <span className="home-hero-special-label"><ToolIcon name="spark" className="tool-icon" /> Bugüne Özel</span>
-              </div>
-              {todaySpecialEvents.length > 0 ? (
-                <div className="home-hero-special-list">
-                  {todaySpecialEvents.slice(0, 3).map((event) => (
-                    <div key={event.id} className="home-hero-special-item">
-                      <div>
-                        <strong>{event.title}</strong>
-                        <small>{`${formatDateTurkish(event.date)} • ${event.celebrationText || event.time || 'Saat belirtilmedi'}`}</small>
-                      </div>
-                      <span className={getSourceChipClassName(event.source)}>{getSourceChipLabel(event.source)}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="home-hero-special-empty">Bugün için checklist odağı veya etkinlik görünmüyor.</div>
-              )}
-            </div>
-            <div className="home-hero-metric">
-              <span>Checklist durumu</span>
-              <strong>{weeklyChecklist.length}</strong>
-              <small>{`${remainingChecklistCount} açık • ${completedChecklistCount} tamamlandı`}</small>
-            </div>
-            <div className="home-hero-metric">
-              <span>Tamamlanan</span>
-              <strong>{weeklyChecklist.length === 0 ? '0%' : `%${Math.round((completedChecklistCount / weeklyChecklist.length) * 100)}`}</strong>
-              <small>{completedChecklistCount} tamamlanan madde</small>
-            </div>
-            <div className="home-hero-metric">
-              <span>En Yakın Süre</span>
-              <strong>{nextTimedChecklistItem ? formatChecklistRemainingTime(nextTimedChecklistItem, 'tr') : '--'}</strong>
-              <small>{nextTimedChecklistItem ? `Checklist: ${nextTimedChecklistItem.text}` : 'Süre girilen açık madde yok'}</small>
-            </div>
-          </div>
-        </div>
-        <div className="card home-spotlight-card">
-          <div className="home-spotlight-head">
-            <div className="home-spotlight-title-block">
-              <span className="sidebar-section-label">Bugün</span>
-              <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="home" className="tool-icon" /></span><span>Hızlı bakış</span></h3>
-            </div>
-            <span className="chip">{locationLabel || 'Konum seçilmedi'}</span>
-          </div>
-          <div className="home-spotlight-list">
-            {spotlightItems.length > 0 ? spotlightItems.map((item) => (
-              <div key={item.id} className="home-spotlight-item">
-                <span className="home-spotlight-label">{item.label}</span>
-                <div className="home-spotlight-main">
-                  <strong>{item.title}</strong>
-                  {item.chip}
-                </div>
-                <small>{item.detail}</small>
-              </div>
-            )) : (
-              <div className="home-spotlight-empty">
-                <strong>Bugün sakin görünüyor.</strong>
-                <small>Checklistte bir maddeyi Bugün yapınca veya takvime yakın bir kayıt düşünce burası otomatik dolacak.</small>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-      <div className="card home-recommendations-card">
-        <div className="home-events-head home-recommendations-head">
-          <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="spark" className="tool-icon" /></span><span>Günün Önerileri</span></h3>
-          <span className="chip">Sinema + Kitaplık</span>
-        </div>
-        <div className="home-hero-picks home-recommendations-grid">
-          <div className="home-hero-pick-card">
-            <div className="home-hero-pick-head">
-              <span className="home-hero-pick-label"><ToolIcon name="movie" className="tool-icon" /> Bugünün Filmi</span>
-            </div>
-            <div className="home-hero-pick-body">
-              {dailyMovieSuggestion?.coverUrl ? (
-                <img className="home-hero-pick-cover" src={dailyMovieSuggestion.coverUrl} alt={dailyMovieSuggestion.title} loading="lazy" />
-              ) : (
-                <div className="home-hero-pick-cover placeholder"><ToolIcon name="movie" className="tool-icon" /></div>
-              )}
-              <div className="home-hero-pick-copy">
-                <strong>{dailyMovieSuggestion ? dailyMovieSuggestion.title : 'İzleyeceğin film bulunmuyor'}</strong>
-                <small>{dailyMovieSuggestion ? `${dailyMovieSuggestion.year || 'Yıl belirtilmedi'} • ${dailyMovieSuggestion.genre || 'Tür belirtilmedi'}` : 'Sinema aracındaki İzleyeceğim listesinden günlük öneriler burada görünür.'}</small>
-              </div>
-            </div>
-            <button
-              type="button"
-              className="home-hero-pick-refresh"
-              onClick={() => setMovieRefreshKey((prev) => prev + 1)}
-              disabled={movieCandidates.length < 2}
-              aria-label="Bugünün filmini yeniden oluştur"
-              title={movieCandidates.length < 2 ? 'Yeni öneri için en az iki film gerekli' : 'Bugünün filmini yeniden oluştur'}
-            >
-              <ToolIcon name="refresh" className="tool-icon" />
-            </button>
-          </div>
-          <div className="home-hero-pick-card">
-            <div className="home-hero-pick-head">
-              <span className="home-hero-pick-label"><ToolIcon name="books" className="tool-icon" /> Bu Haftanın Kitabı</span>
-            </div>
-            <div className="home-hero-pick-body">
-              {weeklyBookSuggestion?.coverUrl ? (
-                <img className="home-hero-pick-cover" src={weeklyBookSuggestion.coverUrl} alt={weeklyBookSuggestion.title} loading="lazy" />
-              ) : (
-                <div className="home-hero-pick-cover placeholder"><ToolIcon name="books" className="tool-icon" /></div>
-              )}
-              <div className="home-hero-pick-copy">
-                <strong>{weeklyBookSuggestion ? weeklyBookSuggestion.title : 'Bu hafta için kitap bulunmuyor'}</strong>
-                <small>{weeklyBookSuggestion ? `${weeklyBookSuggestion.author || 'Yazar belirtilmedi'} • ${weeklyBookSuggestion.category || 'Kategori belirtilmedi'}` : 'Kitaplık aracındaki Okuyacağım listesinden haftalık öneriler burada görünür.'}</small>
-              </div>
-            </div>
-            <button
-              type="button"
-              className="home-hero-pick-refresh"
-              onClick={() => setBookRefreshKey((prev) => prev + 1)}
-              disabled={bookCandidates.length < 2}
-              aria-label="Bu haftanın kitabını yeniden oluştur"
-              title={bookCandidates.length < 2 ? 'Yeni öneri için en az iki kitap gerekli' : 'Bu haftanın kitabını yeniden oluştur'}
-            >
-              <ToolIcon name="refresh" className="tool-icon" />
-            </button>
-          </div>
-        </div>
-      </div>
-      <div className="card home-events-card">
-        <div className="home-events-head">
-          <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="calendar" className="tool-icon" /></span><span>30 Gün İçindeki Etkinlikler</span></h3>
-          <div className="home-events-summary">
-            <span className="chip home-events-summary-chip">{`Yaklaşan etkinlik sayısı: ${upcomingMonthlyEvents.length}`}</span>
-            {nextUpcomingMonthlyEvent ? (
-              <span className="chip home-events-summary-chip accent">{`En yakın: ${formatDateTurkish(nextUpcomingMonthlyEvent.date)} • ${nextUpcomingMonthlyEvent.title}`}</span>
+      <div className="home-layout">
+        <div className="card home-header">
+          <h1 className="home-greeting">{headerGreeting}</h1>
+          <div className="home-header-chips">
+            <span className="chip home-header-chip">{homeDateLabel}</span>
+            <span className="chip home-header-chip">{getSeasonInfo()}</span>
+            {weather ? <span className="chip home-header-chip">{`${Math.round(weather.temp)}°C • ${weather.description}`}</span> : null}
+            {nearestCountdown ? (
+              <span className="chip home-header-chip accent" title={formatCountdownTarget(nearestCountdown.targetDate)}>
+                {`${nearestCountdown.title} • ${formatCountdownRemaining(nearestCountdown.targetDate, nowForRender)}`}
+              </span>
             ) : null}
           </div>
         </div>
-        <div className="list-wrap">
-          {upcomingMonthlyEvents.length === 0 ? <p className="muted">Yaklaşan etkinlik bulunamadı.</p> : upcomingMonthlyEvents.map((event) => (
-            <div key={event.id} className="list-item">
-              <div className="event-item-copy">
-                <span className="event-inline-icon"><ToolIcon name="calendar" className="tool-icon" /></span>
-                <div>
-                <strong>{formatDateRangeTurkish(event.date, event.endDate)}</strong>
-                <div className="muted">{event.title}</div>
-                </div>
-              </div>
-              <div className="row wrap">
-                {event.chipLabel && event.chipClassName ? <span className={event.chipClassName}>{event.chipLabel}</span> : <span className={getSourceChipClassName(event.source)}>{getSourceChipLabel(event.source)}</span>}
-                {event.recurring ? <span className="calendar-recurring-badge">Yinelenen</span> : null}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-      <div className="home-overview-grid">
-        <div className="home-overview-card">
-          <span>Bugün Odağı</span>
-          <strong>{todayFocusedChecklist.length}</strong>
-          <small>{nextTodayChecklistItem ? nextTodayChecklistItem.text : 'Bugüne alınmış checklist maddesi yok'}</small>
-        </div>
-        <div className="home-overview-card">
-          <span>En Yakın Checklist</span>
-          <strong>{nextTimedChecklistItem ? formatChecklistRemainingTime(nextTimedChecklistItem, 'tr') : '--'}</strong>
-          <small>{nextTimedChecklistItem ? nextTimedChecklistItem.text : 'Süreli açık checklist maddesi yok'}</small>
-        </div>
-        <div className="home-overview-card accent">
-          <span>Gecikenler</span>
-          <strong>{overdueChecklistItems.length}</strong>
-          <small>{nextOverdueChecklistItem ? `En yakın geciken: ${nextOverdueChecklistItem.text}` : 'Gecikmiş checklist maddesi yok'}</small>
-        </div>
-      </div>
-      <div style={{ display: 'none' }}>
-        <div className="card home-goals-card">
-          <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="target" className="tool-icon" /></span><span>Bugünün/Bu Haftanın Hedefi</span></h3>
-          <div className="row home-entry-row">
-            <input className="text-input" value={goalInput} onChange={(event) => setGoalInput(event.target.value)} placeholder="Yeni bir hedef yaz..." />
-            <button className="primary-btn" onClick={addGoal}>Ekle</button>
-          </div>
-          <div className="list-wrap">
-            {sortedGoals.map((goal) => (
-              <div key={goal.id} className="list-item">
-                <div>
-                  <div>{goal.text}</div>
-                  {goal.isPinned ? <div className="muted pinned-label">📌 Sabitlendi</div> : null}
-                </div>
-                <div className="row">
-                  <button className="secondary-btn" onClick={() => setGoals((prev) => prev.map((item) => item.id === goal.id ? { ...item, isPinned: !item.isPinned } : item))}>
-                    {goal.isPinned ? 'Sabiti Kaldır' : 'Sabitle'}
-                  </button>
-                  <button className="danger-btn" onClick={() => deleteGoal(goal)}>Sil</button>
-                </div>
-              </div>
-            ))}
-            {sortedGoals.length === 0 ? <p className="muted">Henüz hedef yok.</p> : null}
-          </div>
-        </div>
 
-        <div className="card home-checklist-card">
-          <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="check" className="tool-icon" /></span><span>Haftalık Checklist</span></h3>
-          <div className="row home-entry-row">
-            <input className="text-input" value={checklistInput} onChange={(event) => setChecklistInput(event.target.value)} placeholder="Yeni bir checklist maddesi ekle.." />
-            <button className="primary-btn" onClick={addChecklist}>Ekle</button>
-          </div>
-          <div className="list-wrap">
-            {weeklyChecklist.map((item) => (
-              <div key={item.id} className="list-item">
-                <label className="row grow">
-                  <input
-                    type="checkbox"
-                    checked={item.done}
-                    onChange={() => toggleChecklistItem(item.id)}
-                  />
-                  <span className={item.done ? 'done-text' : ''}>{item.text}</span>
-                </label>
-                <button className="danger-btn" onClick={() => deleteChecklistItem(item)}>Sil</button>
-              </div>
-            ))}
-            {weeklyChecklist.length === 0 ? <p className="muted">Henüz checklist maddesi yok.</p> : null}
-          </div>
-        </div>
-      </div>
-      <div className="card home-checklist-card">
-        <div className="home-section-head">
-          <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="check" className="tool-icon" /></span><span>Checklist</span></h3>
-          <button
-            type="button"
-            className="home-section-toggle-btn"
-            onClick={() => setIsChecklistExpanded((current) => !current)}
+        <div className="home-col home-col-main">
+          <HomeCard
+            title="Bugün"
+            icon="spark"
+            className="home-today-card"
+            actions={(
+              <span className={overdueChecklistItems.length > 0 ? 'chip home-chip home-chip-overdue' : 'chip home-chip'}>
+                {overdueChecklistItems.length > 0 ? `${overdueChecklistItems.length} geciken` : 'Geciken yok'}
+              </span>
+            )}
           >
-            {isChecklistExpanded ? 'Daralt' : 'Aç'}
-          </button>
-        </div>
-        {isChecklistExpanded ? (
-          <>
-            <form className={isChecklistDetailsOpen ? 'home-checklist-composer open' : 'home-checklist-composer'} onSubmit={submitChecklistForm}>
-              <div className="home-checklist-quick-row">
-                <input className="text-input home-checklist-input" value={checklistInput} onChange={(event) => setChecklistInput(event.target.value)} placeholder="Aklına geleni yaz..." />
-                <button type="submit" className="primary-btn home-checklist-add-btn">{editingChecklistId ? 'Kaydet' : 'Ekle'}</button>
-                <button
-                  type="button"
-                  className={isChecklistDetailsOpen ? 'secondary-btn home-checklist-detail-toggle active' : 'secondary-btn home-checklist-detail-toggle'}
-                  onClick={() => setIsChecklistDetailsOpen((current) => !current)}
-                >
-                  {isChecklistDetailsOpen ? 'Detayı gizle' : 'Detay ekle'}
-                </button>
+            <form
+              ref={composerRef}
+              className={editingChecklistId ? 'home-composer editing' : 'home-composer'}
+              onSubmit={submitChecklistForm}
+              onKeyDown={handleComposerKeyDown}
+            >
+              {editingChecklistId ? (
+                <div className="home-composer-editing" role="status">
+                  <span>{editingItem ? `Düzenleniyor: "${editingItem.text}"` : 'Madde düzenleniyor'}</span>
+                  <button type="button" className="home-text-btn" onClick={cancelEditingChecklistItem}>Vazgeç <kbd>Esc</kbd></button>
+                </div>
+              ) : null}
+              <div className="home-composer-row">
+                <input
+                  ref={quickAddInputRef}
+                  className="text-input home-input"
+                  value={checklistInput}
+                  onChange={(event) => setChecklistInput(event.target.value)}
+                  placeholder={editingChecklistId ? 'Maddeyi düzenle' : 'Yeni görev ekle…'}
+                  aria-label={editingChecklistId ? 'Checklist maddesini düzenle' : 'Yeni checklist maddesi'}
+                  aria-keyshortcuts="n"
+                  enterKeyHint="done"
+                />
+                <button type="submit" className="primary-btn home-btn">{editingChecklistId ? 'Kaydet' : 'Ekle'}</button>
               </div>
+              <button
+                type="button"
+                className="home-text-btn home-composer-detail-toggle"
+                onClick={() => setIsChecklistDetailsOpen((current) => !current)}
+                aria-expanded={isChecklistDetailsOpen}
+                aria-controls={composerDetailsId}
+              >
+                {isChecklistDetailsOpen ? 'Detayı gizle' : 'Detay ekle'}
+              </button>
               {isChecklistDetailsOpen ? (
-                <div className="home-checklist-detail-panel">
-                  <input className="text-input home-checklist-input small home-checklist-detail-category" value={checklistCategoryInput} onChange={(event) => setChecklistCategoryInput(event.target.value)} placeholder="Kategori" />
-                  <textarea className="text-input home-checklist-note-input home-checklist-detail-note" value={checklistNoteInput} onChange={(event) => setChecklistNoteInput(event.target.value)} placeholder="Not (opsiyonel)" rows={3} />
-                  <div className="home-checklist-duration-picker home-checklist-detail-duration">
-                    {CHECKLIST_DURATION_PRESETS.map((preset) => (
+                <div className="home-composer-details" id={composerDetailsId}>
+                  <label className="home-field">
+                    <span className="home-field-label">Kategori</span>
+                    <input
+                      className="text-input home-input"
+                      value={checklistCategoryInput}
+                      onChange={(event) => setChecklistCategoryInput(event.target.value)}
+                      placeholder="Örn. İş, Ev"
+                      list={categoryListId}
+                      autoComplete="off"
+                    />
+                    <datalist id={categoryListId}>
+                      {checklistCategories.map((category) => <option key={category} value={category} />)}
+                    </datalist>
+                  </label>
+                  <label className="home-field home-field-note">
+                    <span className="home-field-label">Not</span>
+                    <textarea
+                      className="text-input home-input home-textarea"
+                      value={checklistNoteInput}
+                      onChange={(event) => setChecklistNoteInput(event.target.value)}
+                      placeholder="İsteğe bağlı"
+                      rows={2}
+                    />
+                  </label>
+                  <div className="home-field home-field-wide">
+                    <span className="home-field-label" id={durationLabelId}>Süre</span>
+                    <div className="home-pill-row" role="group" aria-labelledby={durationLabelId}>
                       <button
-                        key={preset.id}
                         type="button"
-                        className={`home-checklist-duration-pill${checklistDurationPreset === preset.id ? ' active' : ''}`}
-                        onClick={() => setChecklistDurationPreset((current) => current === preset.id ? '' : preset.id)}
+                        className={checklistDurationPreset === '' ? 'home-pill active' : 'home-pill'}
+                        aria-pressed={checklistDurationPreset === ''}
+                        onClick={() => setChecklistDurationPreset('')}
                       >
-                        {preset.labelTr}
+                        Süre yok
                       </button>
-                    ))}
+                      {editingHasCustomDuration && editingItem ? (
+                        <button
+                          type="button"
+                          className={checklistDurationPreset === CHECKLIST_DURATION_KEEP_PRESET ? 'home-pill active' : 'home-pill'}
+                          aria-pressed={checklistDurationPreset === CHECKLIST_DURATION_KEEP_PRESET}
+                          onClick={() => setChecklistDurationPreset(CHECKLIST_DURATION_KEEP_PRESET)}
+                        >
+                          {`Mevcut (${formatExactDuration(editingItem.durationMinutes || 0) || formatChecklistDuration(editingItem.durationMinutes)})`}
+                        </button>
+                      ) : null}
+                      {CHECKLIST_DURATION_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className={checklistDurationPreset === preset.id ? 'home-pill active' : 'home-pill'}
+                          aria-pressed={checklistDurationPreset === preset.id}
+                          onClick={() => setChecklistDurationPreset(preset.id)}
+                        >
+                          {preset.labelTr}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    className={`home-checklist-option-pill home-checklist-detail-focus${checklistFocusToday ? ' active' : ''}`}
-                    onClick={() => setChecklistFocusToday((current) => !current)}
-                  >
-                    Bugün odağı
-                  </button>
+                  <div className="home-field home-field-wide">
+                    <button
+                      type="button"
+                      className={checklistFocusToday ? 'home-today-toggle active' : 'home-today-toggle'}
+                      aria-pressed={checklistFocusToday}
+                      onClick={() => setChecklistFocusToday((current) => !current)}
+                    >
+                      Bugün odağına al
+                    </button>
+                  </div>
                 </div>
               ) : null}
             </form>
-            {editingChecklistId ? (
-              <div className="home-checklist-actions">
-                <button type="button" className="secondary-btn" onClick={cancelEditingChecklistItem}>Düzenlemeyi İptal Et</button>
+
+            {nextDeadlineChecklistItem ? (
+              <p className="home-today-deadline">
+                <ToolIcon name="clock" className="tool-icon" />
+                <span>
+                  {'En yakın süre: '}
+                  <strong>{formatChecklistRemainingTime(nextDeadlineChecklistItem, 'tr')}</strong>
+                  {` · ${nextDeadlineChecklistItem.text}`}
+                </span>
+              </p>
+            ) : null}
+
+            {todayFocusedChecklist.length > 0 ? (
+              <div className="home-today-group">
+                <h3 className="home-group-title"><span className="home-dot today" aria-hidden="true" />Bugünün odağı <span className="home-count-badge">{todayFocusedChecklist.length}</span></h3>
+                <ul className="home-task-list">{todayFocusedChecklist.map(renderTodayRow)}</ul>
               </div>
             ) : null}
-          </>
-        ) : null}
-        <div className="home-checklist-filter-row" aria-label="Checklist filtreleri">
-            {checklistScopeFilters.map((filter) => (
+            {overdueOutsideFocus.length > 0 ? (
+              <div className="home-today-group">
+                <h3 className="home-group-title"><span className="home-dot overdue" aria-hidden="true" />Gecikenler <span className="home-count-badge">{overdueOutsideFocus.length}</span></h3>
+                <ul className="home-task-list">{overdueOutsideFocus.map(renderTodayRow)}</ul>
+              </div>
+            ) : null}
+            {todayEvents.length > 0 ? (
+              <div className="home-today-group">
+                <h3 className="home-group-title"><span className="home-dot event" aria-hidden="true" />Takvimde bugün <span className="home-count-badge">{todayEvents.length}</span></h3>
+                <ul className="home-today-events">
+                  {todayEvents.map((event) => (
+                    <li key={event.id} className="home-today-event">
+                      <span className="home-today-event-time">{event.timeLabel}</span>
+                      <div className="home-today-event-copy">
+                        <strong>{event.title}</strong>
+                        {event.celebrationText ? <span className="home-muted-line">{event.celebrationText}</span> : null}
+                      </div>
+                      <span className="home-today-event-chips">
+                        <span className={event.chipClassName}>{event.chipLabel}</span>
+                        {event.recurring ? <span className="calendar-recurring-badge">Yinelenen</span> : null}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {!todayHasContent ? (
+              weeklyChecklist.length === 0 ? (
+                <div className="home-empty-state">
+                  <strong>Hoş geldin! İlk görevini ekleyerek başla.</strong>
+                  <span>Yukarıdaki alana yaz ve Enter'a bas. İstersen “Detay ekle” ile kategori, not ve süre de verebilirsin. Kısayol: <kbd>N</kbd></span>
+                </div>
+              ) : (
+                <p className="home-empty-line"><span>Bugün için odak veya etkinlik yok. Listeden bir maddeyi “Bugün” yaparak buraya alabilirsin.</span></p>
+              )
+            ) : null}
+          </HomeCard>
+
+          <HomeCard
+            title="Checklist"
+            icon="check"
+            className="home-checklist-card"
+            actions={weeklyChecklist.length > 0 ? (
               <button
-                key={filter.id}
                 type="button"
-                className={`home-checklist-filter-chip${activeChecklistScope === filter.id ? ' active' : ''}`}
-                onClick={() => setActiveChecklistScope(filter.id)}
+                className="home-collapse-toggle always"
+                onClick={() => setIsChecklistExpanded((current) => !current)}
+                aria-expanded={isChecklistExpanded}
+                aria-label={isChecklistExpanded ? 'Checklisti daralt' : 'Checklisti aç'}
               >
-                <span>{filter.label}</span>
-                <span className="home-checklist-filter-count">{filter.count}</span>
-              </button>
-            ))}
-            {checklistCategories.length > 0 ? (
-              <button
-                type="button"
-                className={`home-checklist-filter-chip category-reset${activeChecklistCategoryFilter === 'all' ? ' active' : ''}`}
-                onClick={() => setActiveChecklistCategoryFilter('all')}
-              >
-                Kategoriler
+                {isChecklistExpanded ? 'Daralt' : 'Aç'}
               </button>
             ) : null}
-            {checklistCategories.map((category) => (
-              <div
-                key={`filter-${category}`}
-                className={`home-checklist-category-pill${activeChecklistCategoryFilter === category ? ' active' : ''}`}
-                style={{
-                  background: activeChecklistCategoryFilter === category ? getChecklistCategoryTone(category).activeBackgroundColor : getChecklistCategoryTone(category).backgroundColor,
-                  borderColor: activeChecklistCategoryFilter === category ? getChecklistCategoryTone(category).activeBorderColor : getChecklistCategoryTone(category).borderColor,
-                }}
-              >
-                <button
-                  type="button"
-                  className="home-checklist-category-label"
-                  onClick={() => setActiveChecklistCategoryFilter((current) => current === category ? 'all' : category)}
-                  style={{ color: getChecklistCategoryTone(category).textColor }}
-                >
-                  {category}
-                </button>
-                <button
-                  type="button"
-                  className="home-checklist-category-delete"
-                  onClick={() => deleteChecklistCategory(category)}
-                  aria-label={`${category} kategorisini sil`}
-                  style={{ color: getChecklistCategoryTone(category).textColor }}
-                >
-                  ×
-                </button>
+          >
+            {weeklyChecklist.length === 0 ? (
+              <div className="home-empty-line">
+                <span>Checklist boş.</span>
+                <button type="button" className="secondary-btn home-btn slim" onClick={requestComposerFocus}>İlk görevi ekle</button>
               </div>
-            ))}
-        </div>
-        {todayFocusedChecklist.length > 0 ? (
-          <div className="home-checklist-today-panel">
-            <div className="home-checklist-today-head" data-count={`${todayFocusedChecklist.length} odak`}>
-              <strong>Bugün Modu</strong>
-              <span>{todayFocusedChecklist.length} odak</span>
-            </div>
-            <div className="home-checklist-today-list">
-              {todayFocusedChecklist.slice(0, 5).map((item) => <span key={`today-${item.id}`}>• {item.text}</span>)}
-            </div>
-          </div>
-        ) : null}
-        <div className="list-wrap">
-          {visibleChecklist.map((item) => (
-            (() => {
-              const isOverdue = isChecklistItemOverdue(item);
-              const categoryTone = item.category ? getChecklistCategoryTone(item.category) : null;
-              return (
-            <div
-              key={item.id}
-              className={`list-item checklist-list-item${draggedChecklistId === item.id ? ' dragging' : ''}${isOverdue ? ' overdue' : ''}`}
-              draggable
-              onDragStart={(event) => {
-                checklistDragClientYRef.current = event.clientY;
-                setDraggedChecklistId(item.id);
-              }}
-              onDragEnd={() => {
-                checklistDragClientYRef.current = null;
-                setDraggedChecklistId(null);
-              }}
-              onDragOver={(event) => {
-                checklistDragClientYRef.current = event.clientY;
-                event.preventDefault();
-              }}
-              onDrop={() => handleChecklistDrop(item.id)}
-            >
-              <button type="button" className="home-checklist-drag-handle" aria-label="Maddenin yerini taşı">
-                ⋮⋮
-              </button>
-              <label className="row grow checklist-item-main">
-                <input
-                  type="checkbox"
-                  checked={item.done}
-                  onChange={() => toggleChecklistItem(item.id)}
-                />
-                <div className="checklist-item-copy">
-                  <span className={item.done ? 'done-text' : ''}>{item.text}</span>
-                  {item.note ? <small className="checklist-item-note">{item.note}</small> : null}
-                </div>
-              </label>
-              <div className="row wrap checklist-item-meta">
-                {item.category ? <span className="chip checklist-chip" style={categoryTone ? { background: categoryTone.backgroundColor, borderColor: categoryTone.borderColor, color: categoryTone.textColor } : undefined}>{item.category}</span> : null}
-                {item.durationMinutes ? <span className="chip checklist-chip subtle">{formatChecklistDuration(item.durationMinutes)}</span> : null}
-                {item.durationMinutes ? <span className="chip checklist-chip remaining">{formatChecklistRemainingTime(item, 'tr')}</span> : null}
-                {item.focusToday && !item.done ? <span className="chip checklist-chip today">Bugün</span> : null}
-                {isChecklistItemDeferred(item) ? <span className="chip checklist-chip deferred">Yarına taşındı</span> : null}
-                {isOverdue ? <span className="chip checklist-chip overdue">Süre aşıldı</span> : null}
-              </div>
-              <div className="home-checklist-inline-actions">
-                {item.done ? (
-                  <button type="button" className="secondary-btn slim active" onClick={() => toggleChecklistItem(item.id)}>Geri al</button>
-                ) : (
-                  <>
-                    <button type="button" className={`secondary-btn slim${item.focusToday ? ' active' : ''}`} onClick={() => toggleChecklistTodayFocus(item.id)}>{item.durationMinutes && item.dateOverrideMode === 'today' ? 'Geri al' : 'Bugün'}</button>
-                    <button type="button" className={`secondary-btn slim${isChecklistItemDeferred(item) ? ' active' : ''}`} onClick={() => deferChecklistItemToTomorrow(item.id)}>{isChecklistItemDeferred(item) ? 'Geri al' : 'Yarına taşı'}</button>
-                  </>
-                )}
-              </div>
-              <button className="secondary-btn" onClick={() => startEditingChecklistItem(item)}>Düzenle</button>
-              <button className="danger-btn" onClick={() => deleteChecklistItem(item)}>Sil</button>
-            </div>
-              );
-            })()
-          ))}
-          {visibleChecklist.length === 0 ? (
-            <p className="muted home-checklist-empty">{emptyChecklistMessage}</p>
-          ) : null}
-        </div>
-        {hiddenChecklistCount > 0 ? <p className="muted home-checklist-collapsed-note">+{hiddenChecklistCount} madde daha gizli</p> : null}
-        {completedChecklistHistory.length > 0 ? (
-          <div className="home-checklist-history">
-            <div className="home-checklist-history-head" data-count={String(completedChecklistHistory.length)}>
-              <strong>Checklist Geçmişi</strong>
-              <button type="button" className="secondary-btn slim" onClick={() => setShowChecklistHistory((prev) => !prev)}>
-                <span>{showChecklistHistory ? 'Gizle' : 'Göster'}</span>
-                <span className="home-checklist-history-count">{completedChecklistHistory.length}</span>
-              </button>
-            </div>
-            {showChecklistHistory ? (
-              <div className="home-checklist-history-list">
-                {completedChecklistHistory.map((item) => (
-                  <div key={`history-${item.id}`} className="home-checklist-history-item">
-                    <div>
-                      <strong>{item.text}</strong>
-                      <small>{formatChecklistHistoryTime(item.completedAt || item.createdAt || Date.now(), 'tr')}</small>
-                    </div>
-                    {item.category ? <span className="chip checklist-chip" style={{ background: getChecklistCategoryTone(item.category).backgroundColor, borderColor: getChecklistCategoryTone(item.category).borderColor, color: getChecklistCategoryTone(item.category).textColor }}>{item.category}</span> : null}
-                    <button type="button" className="secondary-btn slim" onClick={() => toggleChecklistItem(item.id)}>Geri al</button>
-                  </div>
-                ))}
-                </div>
             ) : (
-              <p className="muted home-checklist-history-note">Tamamlanan maddeler saklanıyor. Gerekirse Göster ile açıp geri alabilirsin.</p>
-            )}
-          </div>
-        ) : null}
-        {isChecklistExpanded ? <p className="muted home-checklist-help">Bugün odağı, not, kategori ve yarına taşıma ile checklisti daha rahat yönetebilirsin.</p> : null}
-      </div>
-      <div className="card home-weather-card">
-        <div className="weather-head">
-          <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="weather" className="tool-icon" /></span><span>Hava Durumu</span></h3>
-          <button className="icon-btn" onClick={() => setShowWeatherSettings((prev) => !prev)} aria-label="Hava durumu ayarları">⚙</button>
-        </div>
-        {showWeatherSettings ? (
-          <div className="settings-panel">
-            <div className="row wrap">
-              <input className="text-input slim" value={weatherInput} onChange={(event) => setWeatherInput(event.target.value)} placeholder="İl girin" />
-              <input className="text-input slim" value={districtInput} onChange={(event) => setDistrictInput(event.target.value)} placeholder="İlçe girin (opsiyonel)" />
-              <input className="text-input slim" value={neighborhoodInput} onChange={(event) => setNeighborhoodInput(event.target.value)} placeholder="Mahalle girin (opsiyonel)" />
-              <button className="primary-btn" onClick={() => void fetchWeather(weatherInput, districtInput, neighborhoodInput)}>{weatherLoading ? 'Yükleniyor...' : 'Kaydet ve Güncelle'}</button>
-            </div>
-          </div>
-        ) : null}
-        {weather ? (
-          <div className="weather-grid expanded">
-            <div className="weather-item full location-item">
-              <span className="location-chip">Konum</span>
-              <strong className="location-text">{locationLabel}</strong>
-              <span className="muted">{weather.description}</span>
-            </div>
-            <div className="weather-item"><span className="weather-item-label"><ToolIcon name="thermo" className="tool-icon" /> Hissedilen</span><strong>{Math.round(weather.temp)}°C</strong><span>{Math.round(weather.feelsLike)}°C gibi</span></div>
-            <div className="weather-item"><span className="weather-item-label"><ToolIcon name="drop" className="tool-icon" /> Nem</span><strong>%{weather.humidity}</strong><span>Havadaki yoğunluk</span></div>
-            <div className="weather-item"><span className="weather-item-label"><ToolIcon name="wind" className="tool-icon" /> Rüzgar</span><strong>{weather.windSpeed.toFixed(1)} m/s</strong><span>Esinti seviyesi</span></div>
-            <div className="weather-item"><span className="weather-item-label"><ToolIcon name="rain" className="tool-icon" /> Yağış</span><strong>%{Math.round(weather.rainProbability * 100)}</strong><span>Yağış olasılığı</span></div>
-            <div className="weather-item weather-season"><span className="weather-item-label"><ToolIcon name="leaf" className="tool-icon" /> Mevsim</span><strong>{getSeasonInfo()}</strong><span>Mevsim özeti</span></div>
-            <div className="weather-item full"><span className="weather-item-label"><ToolIcon name="outfit" className="tool-icon" /> Kıyafet Önerisi</span><strong>Hazır kombin</strong><span>{getOutfitSuggestion(`${Math.round(weather.temp)}°C`, weather.description, weather.feelsLike, weather.windSpeed, weather.humidity, weather.rainProbability)}</span></div>
-            <div className="weather-item full">
-              <span className="weather-item-label"><ToolIcon name="route" className="tool-icon" /> Dışarı Çıkış Planı</span>
-              <strong>Saat aralığı analizi</strong>
-              <div className="row wrap">
-                <input className="text-input tiny" value={outingStartTime} onChange={(event) => setOutingStartTime(formatHourMinuteInput(event.target.value))} placeholder="16:00" />
-                <input className="text-input tiny" value={outingEndTime} onChange={(event) => setOutingEndTime(formatHourMinuteInput(event.target.value))} placeholder="21:00" />
-              </div>
-              <span>{outingPlanSuggestion}</span>
-            </div>
-          </div>
-        ) : null}
-        {hourlyForecast.length > 0 ? (
-          <div className="hourly-shell">
-            {canScrollHourlyLeft ? <button className="hourly-nav-btn hourly-prev-btn" onClick={() => scrollHourlyForecast('left')} aria-label="Önceki saatleri göster">‹</button> : null}
-            <div
-              className="hourly-scroll"
-              ref={hourlyScrollRef}
-              onScroll={updateHourlyScrollState}
-              onMouseDown={handleHourlyMouseDown}
-              onMouseMove={handleHourlyMouseMove}
-              onMouseUp={stopHourlyDragging}
-              onMouseLeave={stopHourlyDragging}
-            >
-              <div className="hourly-grid full-day">
-                {hourlyForecast.map((item) => (
-                  <div key={item.dt} className="hourly-item">
-                    <strong>{item.time}</strong>
-                    <span>{item.temp}</span>
-                    <span className="muted">{item.description}</span>
-                    <span className="muted hourly-outfit"><ToolIcon name="outfit" className="tool-icon" /> {item.outfitSuggestion}</span>
+              <>
+                <div className="home-chip-row" role="group" aria-label="Checklist görünümü">
+                  {checklistScopeFilters.map((filter) => (
+                    <button
+                      key={filter.id}
+                      type="button"
+                      className={activeChecklistScope === filter.id ? 'home-filter-chip active' : 'home-filter-chip'}
+                      aria-pressed={activeChecklistScope === filter.id}
+                      onClick={() => setActiveChecklistScope(filter.id)}
+                    >
+                      <span>{filter.label}</span>
+                      <span className="home-filter-count">{filter.count}</span>
+                    </button>
+                  ))}
+                </div>
+                {checklistCategories.length > 0 ? (
+                  <div className="home-chip-row" role="group" aria-label="Kategori filtresi">
+                    <button
+                      type="button"
+                      className={activeChecklistCategoryFilter === 'all' ? 'home-filter-chip active' : 'home-filter-chip'}
+                      aria-pressed={activeChecklistCategoryFilter === 'all'}
+                      onClick={() => setActiveChecklistCategoryFilter('all')}
+                    >
+                      Tüm kategoriler
+                    </button>
+                    {checklistCategories.map((category) => {
+                      const tone = getChecklistCategoryTone(category);
+                      const isActive = activeChecklistCategoryFilter === category;
+                      return (
+                        <button
+                          key={`filter-${category}`}
+                          type="button"
+                          className={isActive ? 'home-filter-chip category active' : 'home-filter-chip category'}
+                          aria-pressed={isActive}
+                          onClick={() => setActiveChecklistCategoryFilter((current) => (current === category ? 'all' : category))}
+                          style={{
+                            background: isActive ? tone.activeBackgroundColor : tone.backgroundColor,
+                            borderColor: isActive ? tone.activeBorderColor : tone.borderColor,
+                            color: tone.textColor,
+                          }}
+                        >
+                          {category}
+                        </button>
+                      );
+                    })}
+                    <button type="button" className="home-text-btn" onClick={() => setCategoryManagerOpen(true)}>Kategorileri yönet</button>
                   </div>
-                ))}
-              </div>
-            </div>
-            {canScrollHourlyRight ? <button className="hourly-nav-btn hourly-next-btn" onClick={() => scrollHourlyForecast('right')} aria-label="Sonraki saatleri göster">›</button> : null}
-          </div>
-        ) : null}
-        {weatherError ? <div className="error">{weatherError}</div> : null}
+                ) : null}
+                {!canReorderChecklist && visibleChecklist.length > 1 ? (
+                  <p className="home-help-text">Sıralama yalnızca “Açık” veya “Tümü” görünümünde, kategori filtresi kapalıyken değiştirilebilir.</p>
+                ) : null}
+                {visibleChecklist.length > 0 ? (
+                  <ul className="home-task-list">{visibleChecklist.map(renderChecklistRow)}</ul>
+                ) : (
+                  <p className="home-empty-line"><span>{emptyChecklistMessage}</span></p>
+                )}
+                {hiddenChecklistCount > 0 ? (
+                  <button type="button" className="home-text-btn" onClick={() => setIsChecklistExpanded(true)}>
+                    {`+${hiddenChecklistCount} madde daha · Tümünü göster`}
+                  </button>
+                ) : null}
+                {completedChecklistCount > 0 || completedChecklistHistory.length > 0 ? (
+                  <div className="home-checklist-footer">
+                    {completedChecklistHistory.length > 0 ? (
+                      <button type="button" className="home-text-btn" onClick={() => setShowChecklistHistory((current) => !current)} aria-expanded={showChecklistHistory}>
+                        {showChecklistHistory ? 'Geçmişi gizle' : `Geçmişi göster (${completedChecklistHistory.length})`}
+                      </button>
+                    ) : null}
+                    {completedChecklistCount > 0 ? (
+                      <button type="button" className="secondary-btn home-btn slim" onClick={archiveCompletedChecklistItems}>
+                        {`Tamamlananları arşivle (${completedChecklistCount})`}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {showChecklistHistory && completedChecklistHistory.length > 0 ? (
+                  <ul className="home-history-list" aria-label="Son tamamlananlar">
+                    {completedChecklistHistory.map((item) => (
+                      <li key={`history-${item.id}`} className="home-history-row">
+                        <div className="home-history-copy">
+                          <strong>{item.text}</strong>
+                          <span className="home-muted-line">{formatChecklistHistoryTime(item.completedAt || item.createdAt || Date.now(), 'tr')}</span>
+                        </div>
+                        {item.category ? (
+                          <span className="chip home-chip" style={{ background: getChecklistCategoryTone(item.category).backgroundColor, borderColor: getChecklistCategoryTone(item.category).borderColor, color: getChecklistCategoryTone(item.category).textColor }}>{item.category}</span>
+                        ) : null}
+                        <button type="button" className="home-today-toggle neutral" onClick={() => toggleChecklistItem(item.id)}>Tamamlanmadı</button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </>
+            )}
+          </HomeCard>
+        </div>
+
+        <div className="home-col home-col-side">
+          <HomeWeatherCard
+            weather={weather}
+            hourlyForecast={hourlyForecast}
+            loading={weatherLoading}
+            error={weatherError}
+            canRetry={Boolean(WEATHER_API_URL)}
+            updatedAt={weatherUpdatedAt}
+            locationLabel={locationLabel}
+            clockTick={clockTick}
+            showSettings={showWeatherSettings}
+            onToggleSettings={toggleWeatherSettings}
+            cityInput={weatherInput}
+            districtInput={districtInput}
+            neighborhoodInput={neighborhoodInput}
+            onCityInputChange={setWeatherInput}
+            onDistrictInputChange={setDistrictInput}
+            onNeighborhoodInputChange={setNeighborhoodInput}
+            onSubmitLocation={() => void fetchWeather(weatherInput, districtInput, neighborhoodInput)}
+            onRefresh={refreshWeatherNow}
+            onRetry={retryWeather}
+            outingOpen={homeUi.outingOpen}
+            onToggleOuting={() => setHomeUi((prev) => ({ ...prev, outingOpen: !prev.outingOpen }))}
+            outingStart={homeUi.outingStart}
+            outingEnd={homeUi.outingEnd}
+            onOutingStartChange={(value) => setHomeUi((prev) => ({ ...prev, outingStart: value }))}
+            onOutingEndChange={(value) => setHomeUi((prev) => ({ ...prev, outingEnd: value }))}
+            collapsed={Boolean(homeUi.collapsed.weather)}
+            onToggleCollapsed={() => toggleSection('weather')}
+          />
+          <HomeCountdownsCard
+            countdowns={countdowns}
+            title={countdownTitle}
+            onTitleChange={setCountdownTitle}
+            dateTime={countdownDateTime}
+            onDateTimeChange={setCountdownDateTime}
+            onCreate={addCountdown}
+            onDelete={(countdown) => removeCountdownWithUndo(countdown, 'deleted')}
+            onArchive={(countdown) => removeCountdownWithUndo(countdown, 'expired')}
+            collapsed={Boolean(homeUi.collapsed.countdowns)}
+            onToggleCollapsed={() => toggleSection('countdowns')}
+          />
+          <HomeUpcomingEventsCard
+            events={upcomingMonthlyEvents}
+            todayKey={todayMin}
+            collapsed={Boolean(homeUi.collapsed.events)}
+            onToggleCollapsed={() => toggleSection('events')}
+          />
+        </div>
+
+        <div className="home-col home-col-bottom">
+          <HomeRecommendationsCard
+            movie={dailyMovieSuggestion}
+            book={weeklyBookSuggestion}
+            movieCount={movieCandidates.length}
+            bookCount={bookCandidates.length}
+            onRerollMovie={rerollMovie}
+            onRerollBook={rerollBook}
+            onMarkMovieWatched={markMovieWatched}
+            onStartBook={startBook}
+            collapsed={Boolean(homeUi.collapsed.recommendations)}
+            onToggleCollapsed={() => toggleSection('recommendations')}
+          />
+        </div>
       </div>
 
-      <div className="card home-countdowns-card">
-        <h3 className="card-title-row"><span className="card-title-icon"><ToolIcon name="clock" className="tool-icon" /></span><span>Geri Sayımlar</span></h3>
-        <div className="row wrap">
-          <input className="text-input slim" value={countdownTitle} onChange={(event) => setCountdownTitle(event.target.value)} placeholder="Başlık" />
-          <div className="countdown-picker-group">
-            <input
-              className="text-input slim countdown-picker-input"
-              type="text"
-              inputMode="numeric"
-              maxLength={16}
-              value={countdownDateTime}
-              onChange={(event) => setCountdownDateTime(event.target.value)}
-              aria-label="Geri sayım tarih ve saati"
-              placeholder="gg.aa.yyyy ss:dd"
-            />
-            <button className="icon-btn countdown-picker-btn" type="button" onClick={openCountdownDatePicker} aria-label="Takvimden tarih ve saat seç">
-              <ToolIcon name="calendar" className="tool-icon" />
-            </button>
-          </div>
-          <button className="primary-btn" onClick={addCountdown}>Geri Sayım Ekle</button>
-        </div>
-        <div className="calendar-time-help">
-          {countdownDateTime && !parseCountdownDateTimeInput(countdownDateTime) ? 'Geçerli format: gg.aa.yyyy ss:dd' : 'Format: gg.aa.yyyy ss:dd (24 saat)'}
-        </div>
-        <div className="list-wrap">
-          {countdowns.map((countdown) => (
-            <div key={countdown.id} className="list-item">
-              <div>
-                <strong>{countdown.title}</strong>
-                <div className="muted">{getCountdownRemaining(countdown.targetDate)}</div>
-                <div className="muted">{formatCountdownDateTime(countdown.targetDate)}</div>
-              </div>
-              <button className="danger-btn" onClick={() => deleteCountdown(countdown)}>Sil</button>
-            </div>
-          ))}
-          {countdowns.length === 0 ? <p className="muted">Henüz geri sayım yok.</p> : null}
-        </div>
-      </div>
-      {countdownPickerOpen ? (
-        <div className="inline-modal-overlay" onClick={() => setCountdownPickerOpen(false)}>
-          <div className="inline-modal-card countdown-custom-modal" onClick={(event) => event.stopPropagation()}>
-            <div className="row between wrap">
-              <h3>Geri Sayım Tarihi Seç</h3>
-              <button className="secondary-btn" onClick={() => setCountdownPickerOpen(false)}>Kapat</button>
-            </div>
-            <div className="calendar-time-help">Sıralama gün, ay, yıl ve 24 saat biçimindedir.</div>
-            <div className="countdown-custom-picker-grid">
-              <label className="countdown-custom-field">
-                <span>Gün</span>
-                <select className="text-input slim" value={countdownPickerDay} onChange={(event) => setCountdownPickerDay(event.target.value)}>
-                  {countdownPickerDayOptions.map((day) => (
-                    <option key={day} value={day}>{day}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="countdown-custom-field">
-                <span>Ay</span>
-                <select className="text-input slim" value={countdownPickerMonth} onChange={(event) => setCountdownPickerMonth(event.target.value)}>
-                  {[
-                    ['01', 'Ocak'],
-                    ['02', 'Şubat'],
-                    ['03', 'Mart'],
-                    ['04', 'Nisan'],
-                    ['05', 'Mayıs'],
-                    ['06', 'Haziran'],
-                    ['07', 'Temmuz'],
-                    ['08', 'Ağustos'],
-                    ['09', 'Eylül'],
-                    ['10', 'Ekim'],
-                    ['11', 'Kasım'],
-                    ['12', 'Aralık'],
-                  ].map(([value, label]) => (
-                    <option key={value} value={value}>{label}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="countdown-custom-field">
-                <span>Yıl</span>
-                <select className="text-input slim" value={countdownPickerYear} onChange={(event) => setCountdownPickerYear(event.target.value)}>
-                  {Array.from({ length: 8 }, (_, index) => String(new Date().getFullYear() + index)).map((year) => (
-                    <option key={year} value={year}>{year}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="countdown-custom-field">
-                <span>Saat</span>
-                <select className="text-input slim" value={countdownPickerHour} onChange={(event) => setCountdownPickerHour(event.target.value)}>
-                  {Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0')).map((hour) => (
-                    <option key={hour} value={hour}>{hour}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="countdown-custom-field">
-                <span>Dakika</span>
-                <select className="text-input slim" value={countdownPickerMinute} onChange={(event) => setCountdownPickerMinute(event.target.value)}>
-                  {Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0')).map((minute) => (
-                    <option key={minute} value={minute}>{minute}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="countdown-custom-preview">
-              <div>{`${countdownPickerDay}.${countdownPickerMonth}.${countdownPickerYear} ${countdownPickerHour}:${countdownPickerMinute}`}</div>
-              <small>{getWeekdayLabelFromParts(countdownPickerYear, countdownPickerMonth, countdownPickerDay)}</small>
-            </div>
-            <div className="row wrap">
-              <button className="primary-btn" onClick={applyCountdownPicker}>Uygula</button>
-              <button className="secondary-btn" onClick={() => setCountdownPickerOpen(false)}>Vazgeç</button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <Modal open={categoryManagerOpen} title="Kategorileri yönet" onClose={() => setCategoryManagerOpen(false)}>
+        {checklistCategories.length === 0 ? (
+          <p className="muted">Henüz kategori yok.</p>
+        ) : (
+          <ul className="home-category-list">
+            {checklistCategories.map((category) => {
+              const tone = getChecklistCategoryTone(category);
+              const count = weeklyChecklist.filter((item) => normalizeChecklistCategory(item.category) === category).length;
+              return (
+                <li key={`manage-${category}`} className="home-category-row">
+                  <span className="chip home-chip" style={{ background: tone.backgroundColor, borderColor: tone.borderColor, color: tone.textColor }}>{category}</span>
+                  <span className="home-muted-line">{`${count} madde`}</span>
+                  <button type="button" className="secondary-btn home-btn slim danger-text" onClick={() => deleteChecklistCategory(category)} aria-label={`${category} kategorisini sil`}>Sil</button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <p className="home-help-text">Bir kategoriyi silmek yalnızca etiketi kaldırır; maddeler silinmez. İşlem bildirimden geri alınabilir.</p>
+      </Modal>
     </section>
   );
 }

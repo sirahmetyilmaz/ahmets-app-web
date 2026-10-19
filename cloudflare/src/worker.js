@@ -1,6 +1,8 @@
 const json = (data, init = {}) => {
   const headers = new Headers(init.headers || {});
   headers.set('Content-Type', 'application/json; charset=utf-8');
+  // Live data (weather, rates, AI replies): never serve a cached copy.
+  if (!headers.has('Cache-Control')) headers.set('Cache-Control', 'no-store');
   return new Response(JSON.stringify(data), { ...init, headers });
 };
 
@@ -21,6 +23,9 @@ const MAX_AI_MESSAGES = 20;
 const MAX_AI_MESSAGE_CHARS = 8000;
 const MAX_AI_TOTAL_CHARS = 30000;
 const MAX_AI_BODY_BYTES = 65536;
+const MAX_DEEPL_BODY_BYTES = 65536;
+// Only the public Turkish holidays calendar is used by the apps; the key is not a generic proxy.
+const ALLOWED_CALENDAR_IDS = new Set(['tr.turkish#holiday@group.v.calendar.google.com']);
 
 const getAllowedOrigins = (env) => {
   const values = [
@@ -225,7 +230,14 @@ const handleDeepL = async (request, env) => {
     return withCors(json({ message: 'DeepL API key eksik.' }, { status: 500 }), request, env);
   }
 
+  const contentLength = Number(request.headers.get('Content-Length') || 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_DEEPL_BODY_BYTES) {
+    return withCors(json({ message: 'Çevrilecek metin çok uzun.' }, { status: 413 }), request, env);
+  }
   const bodyText = await request.text();
+  if (new TextEncoder().encode(bodyText).length > MAX_DEEPL_BODY_BYTES) {
+    return withCors(json({ message: 'Çevrilecek metin çok uzun.' }, { status: 413 }), request, env);
+  }
   const deeplUrls = deeplApiKey.endsWith(':fx')
     ? ['https://api-free.deepl.com/v2/translate', 'https://api.deepl.com/v2/translate']
     : ['https://api.deepl.com/v2/translate', 'https://api-free.deepl.com/v2/translate'];
@@ -298,12 +310,30 @@ const handleAiChat = async (request, env) => {
     .filter(Boolean);
   const model = allowedModels.includes(fallbackModel) ? fallbackModel : allowedModels[0];
   const rawMessages = Array.isArray(body?.messages) ? body.messages : [];
-  const messages = rawMessages.slice(-MAX_AI_MESSAGES).flatMap((message) => {
+  const normalizedMessages = rawMessages.flatMap((message) => {
     const role = ['system', 'user', 'assistant'].includes(message?.role) ? message.role : null;
     const content = typeof message?.content === 'string' ? message.content.trim().slice(0, MAX_AI_MESSAGE_CHARS) : '';
     return role && content ? [{ role, content }] : [];
   });
-  const totalMessageChars = messages.reduce((total, message) => total + message.content.length, 0);
+  // The persona (system) message is always kept; the oldest conversation turns are dropped
+  // until the request fits the message-count and character budgets (instead of rejecting it).
+  const systemMessages = normalizedMessages.filter((message) => message.role === 'system').slice(0, 1);
+  const systemChars = systemMessages.reduce((total, message) => total + message.content.length, 0);
+  const conversation = normalizedMessages
+    .filter((message) => message.role !== 'system')
+    .slice(-Math.max(1, MAX_AI_MESSAGES - systemMessages.length));
+  let conversationChars = conversation.reduce((total, message) => total + message.content.length, 0);
+  while (conversation.length > 1 && systemChars + conversationChars > MAX_AI_TOTAL_CHARS) {
+    const dropped = conversation.shift();
+    conversationChars -= dropped.content.length;
+  }
+  // Start the conversation with a user turn when possible (some models require it).
+  while (conversation.length > 1 && conversation[0].role === 'assistant') {
+    const dropped = conversation.shift();
+    conversationChars -= dropped.content.length;
+  }
+  const messages = conversation.length > 0 ? [...systemMessages, ...conversation] : [];
+  const totalMessageChars = systemChars + conversationChars;
   const requestedTemperature = typeof body?.temperature === 'number' ? body.temperature : 0.7;
   const temperature = Math.min(1, Math.max(0, requestedTemperature));
   const requestedMaxTokens = typeof body?.max_tokens === 'number' ? body.max_tokens : 1024;
@@ -312,8 +342,11 @@ const handleAiChat = async (request, env) => {
   if (!model) {
     return withCors(json({ message: 'İzin verilen bir yapay zekâ modeli yapılandırılmamış.' }, { status: 500 }), request, env);
   }
-  if (messages.length === 0 || totalMessageChars > MAX_AI_TOTAL_CHARS) {
-    return withCors(json({ message: 'Mesaj listesi boş veya çok büyük.' }, { status: 400 }), request, env);
+  if (messages.length === 0) {
+    return withCors(json({ message: 'Mesaj listesi boş.' }, { status: 400 }), request, env);
+  }
+  if (totalMessageChars > MAX_AI_TOTAL_CHARS) {
+    return withCors(json({ message: 'Mesaj çok uzun. Lütfen daha kısa bir mesaj yazın.' }, { status: 413 }), request, env);
   }
 
   try {
@@ -365,9 +398,13 @@ const handleWeather = async (request, env) => {
   const city = String(url.searchParams.get('city') || '').trim();
   const district = String(url.searchParams.get('district') || '').trim();
   const neighborhood = String(url.searchParams.get('neighborhood') || '').trim();
-  const requestedLat = Number(url.searchParams.get('lat'));
-  const requestedLon = Number(url.searchParams.get('lon'));
-  const hasCoordinates = Number.isFinite(requestedLat) && Number.isFinite(requestedLon);
+  const rawLat = String(url.searchParams.get('lat') || '').trim();
+  const rawLon = String(url.searchParams.get('lon') || '').trim();
+  const requestedLat = Number(rawLat);
+  const requestedLon = Number(rawLon);
+  // Number(null) is 0: without the emptiness check a city-only request was treated as
+  // coordinates 0,0 (Atlantic Ocean), so the city was never looked up and the reading never changed.
+  const hasCoordinates = rawLat !== '' && rawLon !== '' && Number.isFinite(requestedLat) && Number.isFinite(requestedLon);
   if (!city && !hasCoordinates) {
     return withCors(json({ message: 'city veya lat/lon parametresi gerekli.' }, { status: 400 }), request, env);
   }
@@ -393,7 +430,8 @@ const handleWeather = async (request, env) => {
       return withCors(json({ message: weatherPayload?.message || 'Hava durumu alinamadi.' }, { status: weatherResponse.status }), request, env);
     }
 
-    const openMeteoResponse = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,weather_code,wind_speed_10m&forecast_days=2&timezone=auto`);
+    // `current` is refreshed every 15 minutes by Open-Meteo, more often than OpenWeather's station data.
+    const openMeteoResponse = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,weather_code,wind_speed_10m&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,weather_code,wind_speed_10m&forecast_days=2&timezone=auto`);
     const openMeteoPayload = await openMeteoResponse.json().catch(() => null);
     if (!openMeteoResponse.ok || !openMeteoPayload) {
       return withCors(json({ message: 'Saatlik tahmin alinamadi.' }, { status: 502 }), request, env);
@@ -432,6 +470,9 @@ const handleCalendarEvents = async (request, env) => {
   const timeMax = String(url.searchParams.get('timeMax') || '').trim();
   if (!calendarId || !timeMin || !timeMax) {
     return withCors(json({ message: 'calendarId, timeMin ve timeMax gerekli.' }, { status: 400 }), request, env);
+  }
+  if (!ALLOWED_CALENDAR_IDS.has(calendarId)) {
+    return withCors(json({ message: 'Bu takvim desteklenmiyor.' }, { status: 403 }), request, env);
   }
 
   try {
@@ -548,22 +589,316 @@ const handleTmdbDiscover = async (request, env) => {
   }
 };
 
-const parseCreditCardRates = (html) => {
-  const rows = html.match(/<tr[\s\S]*?<\/tr>/gi) || [];
-  for (const row of rows) {
-    if (!/\d{1,2}\/\d{1,2}\/\d{4}/.test(row)) continue;
-    const cleaned = row.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
-    const values = cleaned.match(/\d+,\d+/g) || [];
-    if (values.length < 8) continue;
-    const parsed = values.map((item) => Number(item.replace(',', '.')));
-    if (parsed.some((item) => !Number.isFinite(item))) continue;
-    return {
-      monthlyContractRate: parsed[1],
-      monthlyDelayRate: parsed[2],
-      monthlyCashAdvanceRate: parsed[7],
-    };
+// --- TMDb details / search (Sinema detail sheet) ---
+const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p';
+const TMDB_ID_PATTERN = /^\d{1,10}$/;
+const IMDB_ID_PATTERN = /^tt\d{5,12}$/;
+
+const tmdbImageUrl = (path, size) => (typeof path === 'string' && /^\/[A-Za-z0-9._-]+$/.test(path) ? `${TMDB_IMAGE_BASE}/${size}${path}` : undefined);
+
+const tmdbGetJson = async (env, path, params = {}) => {
+  const tmdbApiKey = String(env.TMDB_API_KEY || '').trim();
+  const tmdbReadToken = String(env.TMDB_READ_TOKEN || '').trim();
+  const tmdbUrl = new URL(`https://api.themoviedb.org/3${path}`);
+  if (tmdbApiKey) tmdbUrl.searchParams.set('api_key', tmdbApiKey);
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') tmdbUrl.searchParams.set(key, String(value));
+  });
+  const headers = tmdbReadToken ? { Authorization: `Bearer ${tmdbReadToken}` } : undefined;
+  const response = await fetch(tmdbUrl.toString(), { headers });
+  const payload = await response.json().catch(() => null);
+  return { ok: response.ok, status: response.status, payload };
+};
+
+/**
+ * Status for a failed TMDb upstream call. TMDb 401/403 means OUR TMDb key/token is rejected, not the
+ * user's session: passing it through would make clients show "Oturum doğrulanamadı".
+ */
+const tmdbUpstreamStatus = (status) => (status === 401 || status === 403 ? 502 : status);
+
+const tmdbUpstreamError = (result, request, env) => withCors(json({
+  message: result.status === 401 || result.status === 403
+    ? 'TMDb servisi isteği reddetti (sunucu anahtarı). Daha sonra tekrar deneyin.'
+    : result.payload?.status_message || `TMDb isteği başarısız (${result.status})`,
+}, { status: tmdbUpstreamStatus(result.status) }), request, env);
+
+const pickTmdbProviderList = (list) => (Array.isArray(list) ? list : [])
+  .slice(0, 12)
+  .map((entry) => ({
+    name: String(entry?.provider_name || '').slice(0, 80),
+    logoUrl: tmdbImageUrl(entry?.logo_path, 'w92'),
+  }))
+  .filter((entry) => entry.name);
+
+const handleTmdbDetails = async (request, env) => {
+  const authError = await ensureAuthorized(request, env);
+  if (authError) return authError;
+  if (request.method !== 'GET') {
+    return withCors(json({ message: 'Method not allowed' }, { status: 405 }), request, env);
   }
-  return null;
+  if (!String(env.TMDB_API_KEY || '').trim() && !String(env.TMDB_READ_TOKEN || '').trim()) {
+    return withCors(json({ message: 'TMDb API key eksik.' }, { status: 500 }), request, env);
+  }
+
+  const url = new URL(request.url);
+  const rawId = String(url.searchParams.get('id') || '').trim();
+  const rawType = String(url.searchParams.get('type') || '').trim();
+  const rawImdbId = String(url.searchParams.get('imdbId') || '').trim();
+  if (rawType && rawType !== 'movie' && rawType !== 'tv') {
+    return withCors(json({ message: 'type parametresi movie veya tv olmalı.' }, { status: 400 }), request, env);
+  }
+  if (rawId && !TMDB_ID_PATTERN.test(rawId)) {
+    return withCors(json({ message: 'id parametresi geçersiz.' }, { status: 400 }), request, env);
+  }
+  if (rawImdbId && !IMDB_ID_PATTERN.test(rawImdbId)) {
+    return withCors(json({ message: 'imdbId parametresi geçersiz.' }, { status: 400 }), request, env);
+  }
+  if (!(rawId && rawType) && !rawImdbId) {
+    return withCors(json({ message: 'id+type veya imdbId parametresi gerekli.' }, { status: 400 }), request, env);
+  }
+
+  try {
+    let tmdbId = rawId;
+    let mediaType = rawType;
+    if (!(tmdbId && mediaType)) {
+      const found = await tmdbGetJson(env, `/find/${rawImdbId}`, { external_source: 'imdb_id', language: 'en-US' });
+      if (!found.ok) {
+        return tmdbUpstreamError(found, request, env);
+      }
+      const movieHit = Array.isArray(found.payload?.movie_results) ? found.payload.movie_results[0] : undefined;
+      const tvHit = Array.isArray(found.payload?.tv_results) ? found.payload.tv_results[0] : undefined;
+      const hit = rawType === 'tv' ? (tvHit || movieHit) : (movieHit || tvHit);
+      if (!hit?.id) {
+        return withCors(json({ message: 'TMDb eşleşmesi bulunamadı.', notFound: true }, { status: 404 }), request, env);
+      }
+      tmdbId = String(hit.id);
+      mediaType = hit === tvHit ? 'tv' : 'movie';
+    }
+
+    const detail = await tmdbGetJson(env, `/${mediaType}/${tmdbId}`, {
+      language: 'tr-TR',
+      append_to_response: 'credits,watch/providers,external_ids',
+    });
+    if (!detail.ok) {
+      if (detail.status === 404) {
+        return withCors(json({ message: 'TMDb kaydı bulunamadı.', notFound: true }, { status: 404 }), request, env);
+      }
+      return tmdbUpstreamError(detail, request, env);
+    }
+    const data = detail.payload || {};
+    let overview = String(data.overview || '').trim();
+    let overviewLanguage = overview ? 'tr' : undefined;
+    if (!overview) {
+      const english = await tmdbGetJson(env, `/${mediaType}/${tmdbId}`, { language: 'en-US' }).catch(() => null);
+      const englishOverview = String(english?.payload?.overview || '').trim();
+      if (englishOverview) {
+        overview = englishOverview;
+        overviewLanguage = 'en';
+      }
+    }
+    const providersTr = data['watch/providers']?.results?.TR || {};
+    const castSource = Array.isArray(data.credits?.cast) ? data.credits.cast : [];
+    const releaseDate = String((mediaType === 'tv' ? data.first_air_date : data.release_date) || '');
+    const episodeRuntime = Array.isArray(data.episode_run_time) && data.episode_run_time.length ? Number(data.episode_run_time[0]) : undefined;
+    const imdbId = String(data.imdb_id || data.external_ids?.imdb_id || '').trim();
+
+    return withCors(json({
+      tmdbId: Number(tmdbId),
+      tmdbType: mediaType,
+      imdbId: IMDB_ID_PATTERN.test(imdbId) ? imdbId : undefined,
+      title: String((mediaType === 'tv' ? data.name : data.title) || ''),
+      originalTitle: String((mediaType === 'tv' ? data.original_name : data.original_title) || '') || undefined,
+      year: /^\d{4}/.test(releaseDate) ? releaseDate.slice(0, 4) : undefined,
+      tagline: String(data.tagline || '').trim() || undefined,
+      overview: overview || undefined,
+      overviewLanguage,
+      runtime: mediaType === 'movie' && Number(data.runtime) > 0 ? Number(data.runtime) : undefined,
+      seasons: mediaType === 'tv' && Number(data.number_of_seasons) > 0 ? Number(data.number_of_seasons) : undefined,
+      episodes: mediaType === 'tv' && Number(data.number_of_episodes) > 0 ? Number(data.number_of_episodes) : undefined,
+      episodeRuntime: Number.isFinite(episodeRuntime) && episodeRuntime > 0 ? episodeRuntime : undefined,
+      genres: (Array.isArray(data.genres) ? data.genres : []).map((genre) => String(genre?.name || '')).filter(Boolean),
+      cast: castSource.slice(0, 5).map((person) => ({
+        name: String(person?.name || ''),
+        character: String(person?.character || '').trim() || undefined,
+        profileUrl: tmdbImageUrl(person?.profile_path, 'w185'),
+      })).filter((person) => person.name),
+      posterUrl: tmdbImageUrl(data.poster_path, 'w342'),
+      backdropUrl: tmdbImageUrl(data.backdrop_path, 'w780'),
+      voteAverage: typeof data.vote_average === 'number' ? data.vote_average : undefined,
+      voteCount: typeof data.vote_count === 'number' ? data.vote_count : undefined,
+      providers: {
+        region: 'TR',
+        link: typeof providersTr.link === 'string' && /^https:\/\//.test(providersTr.link) ? providersTr.link : undefined,
+        flatrate: pickTmdbProviderList(providersTr.flatrate),
+        rent: pickTmdbProviderList(providersTr.rent),
+        buy: pickTmdbProviderList(providersTr.buy),
+      },
+    }), request, env);
+  } catch {
+    return withCors(json({ message: 'TMDb servisine bağlanılamadı.' }, { status: 502 }), request, env);
+  }
+};
+
+const handleTmdbSearch = async (request, env) => {
+  const authError = await ensureAuthorized(request, env);
+  if (authError) return authError;
+  if (request.method !== 'GET') {
+    return withCors(json({ message: 'Method not allowed' }, { status: 405 }), request, env);
+  }
+  if (!String(env.TMDB_API_KEY || '').trim() && !String(env.TMDB_READ_TOKEN || '').trim()) {
+    return withCors(json({ message: 'TMDb API key eksik.' }, { status: 500 }), request, env);
+  }
+  const url = new URL(request.url);
+  const query = String(url.searchParams.get('q') || '').trim();
+  const rawType = String(url.searchParams.get('type') || 'multi').trim();
+  if (query.length < 2 || query.length > 100) {
+    return withCors(json({ message: 'q parametresi 2-100 karakter olmalı.' }, { status: 400 }), request, env);
+  }
+  if (rawType !== 'movie' && rawType !== 'tv' && rawType !== 'multi') {
+    return withCors(json({ message: 'type parametresi movie, tv veya multi olmalı.' }, { status: 400 }), request, env);
+  }
+  try {
+    const result = await tmdbGetJson(env, `/search/${rawType}`, { query, language: 'tr-TR', include_adult: 'false', page: '1' });
+    if (!result.ok) {
+      return tmdbUpstreamError(result, request, env);
+    }
+    const rows = Array.isArray(result.payload?.results) ? result.payload.results : [];
+    const results = rows
+      .map((row) => {
+        const mediaType = rawType === 'multi' ? row?.media_type : rawType;
+        if (mediaType !== 'movie' && mediaType !== 'tv') return null;
+        const date = String((mediaType === 'tv' ? row.first_air_date : row.release_date) || '');
+        return {
+          tmdbId: Number(row.id),
+          tmdbType: mediaType,
+          title: String((mediaType === 'tv' ? row.name : row.title) || ''),
+          originalTitle: String((mediaType === 'tv' ? row.original_name : row.original_title) || '') || undefined,
+          year: /^\d{4}/.test(date) ? date.slice(0, 4) : undefined,
+          posterUrl: tmdbImageUrl(row.poster_path, 'w185'),
+          voteAverage: typeof row.vote_average === 'number' ? row.vote_average : undefined,
+        };
+      })
+      .filter((row) => row && row.tmdbId > 0 && row.title)
+      .slice(0, 12);
+    return withCors(json({ results }), request, env);
+  } catch {
+    return withCors(json({ message: 'TMDb servisine bağlanılamadı.' }, { status: 502 }), request, env);
+  }
+};
+
+// --- /card-rates -------------------------------------------------------------------------------
+// TCMB statement-debt tiers (TL). Row values: [0] reference; [1]/[2] contract/delay < 30k;
+// [3]/[4] 30k–180k; [5]/[6] > 180k; [7]/[8] cash advance contract/delay; [9]/[10] FX.
+const CARD_RATE_TIER_LIMITS = [30000, 180000];
+const MAX_MONTHLY_CARD_RATE = 20;
+const TCMB_FETCH_TIMEOUT_MS = 8000;
+
+const isValidMonthlyCardRate = (value) => Number.isFinite(value) && value > 0 && value <= MAX_MONTHLY_CARD_RATE;
+
+const isValidIsoDateText = (value) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1900 || year > 2200 || month < 1 || month > 12 || day < 1) return false;
+  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+};
+
+const buildCardRateTiers = (contractRates, delayRates) => contractRates.map((rate, index) => ({
+  maxDebt: index < CARD_RATE_TIER_LIMITS.length && index < contractRates.length - 1 ? CARD_RATE_TIER_LIMITS[index] : null,
+  monthlyContractRate: rate,
+  monthlyDelayRate: delayRates[index],
+}));
+
+/** Newest TCMB row that is already in effect (or the nearest upcoming one when none is). */
+const parseCreditCardRates = (html, todayIso) => {
+  const rows = String(html || '').match(/<tr[\s\S]*?<\/tr>/gi) || [];
+  let current = null;
+  let upcoming = null;
+  for (const row of rows) {
+    const cleaned = row.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim();
+    const dateMatch = cleaned.match(/(\d{1,2})[./](\d{1,2})[./](\d{4})/);
+    if (!dateMatch) continue;
+    const isoDate = `${dateMatch[3]}-${dateMatch[2].padStart(2, '0')}-${dateMatch[1].padStart(2, '0')}`;
+    if (!isValidIsoDateText(isoDate)) continue;
+    const values = (cleaned.replace(dateMatch[0], ' ').match(/\d+,\d+/g) || []).map((item) => Number(item.replace(',', '.')));
+    if (values.length < 8) continue;
+    if ([1, 2, 3, 4, 5, 6, 7].some((index) => !isValidMonthlyCardRate(values[index]))) continue;
+    const candidate = { isoDate, values };
+    if (isoDate <= todayIso) {
+      if (!current || isoDate > current.isoDate) current = candidate;
+    } else if (!upcoming || isoDate < upcoming.isoDate) {
+      upcoming = candidate;
+    }
+  }
+  const chosen = current || upcoming;
+  if (!chosen) return null;
+  const v = chosen.values;
+  return {
+    monthlyContractRate: v[1],
+    monthlyDelayRate: v[2],
+    monthlyCashAdvanceRate: v[7],
+    monthlyCashAdvanceDelayRate: isValidMonthlyCardRate(v[8]) ? v[8] : null,
+    tiers: buildCardRateTiers([v[1], v[3], v[5]], [v[2], v[4], v[6]]),
+    effectiveDate: chosen.isoDate,
+  };
+};
+
+const readClampedEnvNumber = (raw, fallback, min, max) => {
+  const text = String(raw ?? '').trim().replace(',', '.');
+  if (!text) return fallback;
+  const value = Number(text);
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+};
+
+/** Env text is shown to users: strip tags/control/quote characters and cap the length. */
+const readSafeEnvText = (raw, fallback, maxLength) => {
+  let text = '';
+  for (const char of String(raw ?? '')) {
+    const code = char.charCodeAt(0);
+    text += code < 32 || code === 127 ? ' ' : char;
+  }
+  text = text.replace(/<[^>]*>/g, ' ').replace(/[<>"'`{}]/g, '').replace(/\s+/g, ' ').trim().slice(0, maxLength).trim();
+  return text || fallback;
+};
+
+/** BDDK minimum payment rule; editable with worker env vars, no app release needed. */
+const getMinPaymentRule = (env) => {
+  const dateText = String(env.MIN_PAYMENT_RULE_DATE ?? '').trim();
+  return {
+    limitThreshold: readClampedEnvNumber(env.MIN_PAYMENT_LIMIT_THRESHOLD, 100000, 1, 10000000),
+    lowRatePercent: readClampedEnvNumber(env.MIN_PAYMENT_LOW_RATE, 20, 1, 100),
+    highRatePercent: readClampedEnvNumber(env.MIN_PAYMENT_HIGH_RATE, 40, 1, 100),
+    effectiveDate: isValidIsoDateText(dateText) ? dateText : '2026-10-01',
+    source: readSafeEnvText(env.MIN_PAYMENT_RULE_SOURCE, 'BDDK', 40),
+  };
+};
+
+// Old clients read only the three flat fields (lowest tier), so they stay at the top level.
+const buildCardRatesPayload = (parsed, env) => {
+  const rates = parsed || {
+    ...DEFAULT_CREDIT_CARD_RATES,
+    monthlyCashAdvanceDelayRate: null,
+    tiers: buildCardRateTiers(
+      [DEFAULT_CREDIT_CARD_RATES.monthlyContractRate, DEFAULT_CREDIT_CARD_RATES.monthlyContractRate, DEFAULT_CREDIT_CARD_RATES.monthlyContractRate],
+      [DEFAULT_CREDIT_CARD_RATES.monthlyDelayRate, DEFAULT_CREDIT_CARD_RATES.monthlyDelayRate, DEFAULT_CREDIT_CARD_RATES.monthlyDelayRate],
+    ),
+    effectiveDate: null,
+  };
+  return {
+    monthlyContractRate: rates.monthlyContractRate,
+    monthlyDelayRate: rates.monthlyDelayRate,
+    monthlyCashAdvanceRate: rates.monthlyCashAdvanceRate,
+    monthlyCashAdvanceDelayRate: rates.monthlyCashAdvanceDelayRate,
+    tiers: rates.tiers,
+    effectiveDate: rates.effectiveDate,
+    // Honest source: 'default' means TCMB could not be read and these are built-in numbers.
+    source: parsed ? 'tcmb' : 'default',
+    minPaymentRule: getMinPaymentRule(env),
+    fetchedAt: new Date().toISOString(),
+  };
 };
 
 const handleCardRates = async (request, env) => {
@@ -573,18 +908,127 @@ const handleCardRates = async (request, env) => {
     return withCors(json({ message: 'Method not allowed' }, { status: 405 }), request, env);
   }
 
+  let parsed = null;
   try {
-    const response = await fetch(TCMB_CARD_RATES_URL);
-    if (!response.ok) {
-      return withCors(json(DEFAULT_CREDIT_CARD_RATES, { status: 200 }), request, env);
+    const fetchInit = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? { signal: AbortSignal.timeout(TCMB_FETCH_TIMEOUT_MS) }
+      : undefined;
+    const response = await fetch(TCMB_CARD_RATES_URL, fetchInit);
+    if (response.ok) {
+      // Turkey has no DST: UTC+3 all year.
+      const todayIso = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      parsed = parseCreditCardRates(await response.text(), todayIso);
     }
-
-    const html = await response.text();
-    const parsed = parseCreditCardRates(html);
-    return withCors(json(parsed || DEFAULT_CREDIT_CARD_RATES, { status: 200 }), request, env);
   } catch {
-    return withCors(json(DEFAULT_CREDIT_CARD_RATES, { status: 200 }), request, env);
+    parsed = null;
   }
+  // Always 200 (old clients treat non-OK as an error); `source` tells new clients what they got.
+  return withCors(json(buildCardRatesPayload(parsed, env), { status: 200 }), request, env);
+};
+
+/* ---------------- Gold & currency rates (Altın & Döviz cüzdanı) ---------------- */
+
+// Free public feeds, no key: Truncgil (gold + currencies, TL prices); TCMB (currencies only) as fallback.
+const MARKET_RATES_URL = 'https://finans.truncgil.com/v4/today.json';
+const TCMB_TODAY_XML_URL = 'https://www.tcmb.gov.tr/kurlar/today.xml';
+const MARKET_FETCH_TIMEOUT_MS = 8000;
+// Per-isolate memory cache: repeated page opens do not hit the upstream feed every time.
+const MARKET_RATES_CACHE_MS = 2 * 60 * 1000;
+// JPY is left out on purpose: the Truncgil feed quotes it 100× off.
+const MARKET_CURRENCY_CODES = ['USD', 'EUR', 'GBP', 'CHF', 'CAD', 'AUD', 'SAR', 'AED', 'RUB'];
+const MARKET_GOLD_CODES = [
+  'GRA', 'HAS', 'CEYREKALTIN', 'YARIMALTIN', 'TAMALTIN', 'CUMHURIYETALTINI', 'ATAALTIN', 'RESATALTIN',
+  'IKIBUCUKALTIN', 'BESLIALTIN', 'GREMSEALTIN', 'YIA', '18AYARALTIN', '14AYARALTIN', 'GUMUS',
+];
+let marketRatesCache = { expiresAt: 0, payload: null };
+
+const readMarketNumber = (value) => {
+  const number = typeof value === 'number' ? value : Number(String(value ?? '').trim().replace(',', '.'));
+  return Number.isFinite(number) && number > 0 && number < 1e9 ? number : null;
+};
+
+const marketFetchInit = () => (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+  ? { signal: AbortSignal.timeout(MARKET_FETCH_TIMEOUT_MS) }
+  : undefined);
+
+/** Whitelisted assets only; a price is { buying, selling, change } in TL (change: daily %). */
+const parseTruncgilRates = (data) => {
+  if (!data || typeof data !== 'object') return null;
+  const rates = {};
+  for (const code of [...MARKET_CURRENCY_CODES, ...MARKET_GOLD_CODES]) {
+    const entry = data[code];
+    if (!entry || typeof entry !== 'object') continue;
+    const buying = readMarketNumber(entry.Buying);
+    const selling = readMarketNumber(entry.Selling);
+    if (!buying && !selling) continue;
+    const change = Number(entry.Change);
+    rates[code] = { buying: buying ?? selling, selling: selling ?? buying, change: Number.isFinite(change) && Math.abs(change) < 100 ? change : null };
+  }
+  if (!rates.USD && !rates.GRA) return null;
+  const updated = typeof data.Update_Date === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(data.Update_Date) ? data.Update_Date.slice(0, 19) : null;
+  return { rates, updatedAt: updated, source: 'truncgil' };
+};
+
+/** TCMB indicative rates (no gold); JPY etc. are quoted per 100 units. */
+const parseTcmbTodayXml = (xml) => {
+  if (typeof xml !== 'string' || !xml.includes('<Currency')) return null;
+  const rates = {};
+  const blocks = xml.match(/<Currency\b[^>]*>[\s\S]*?<\/Currency>/g) || [];
+  for (const block of blocks) {
+    const code = (block.match(/CurrencyCode="([A-Z]{3})"/) || [])[1];
+    if (!code || !MARKET_CURRENCY_CODES.includes(code)) continue;
+    const read = (tag) => readMarketNumber((block.match(new RegExp(`<${tag}>([^<]*)</${tag}>`)) || [])[1]);
+    const unit = read('Unit') || 1;
+    const buying = read('BanknoteBuying') || read('ForexBuying');
+    const selling = read('BanknoteSelling') || read('ForexSelling');
+    if (!buying && !selling) continue;
+    rates[code] = { buying: (buying ?? selling) / unit, selling: (selling ?? buying) / unit, change: null };
+  }
+  if (!rates.USD) return null;
+  const dateMatch = xml.match(/Date="(\d{1,2})\/(\d{1,2})\/(\d{4})"/);
+  const updated = dateMatch ? `${dateMatch[3]}-${dateMatch[1].padStart(2, '0')}-${dateMatch[2].padStart(2, '0')} 15:30:00` : null;
+  return { rates, updatedAt: updated, source: 'tcmb' };
+};
+
+const loadMarketRates = async () => {
+  try {
+    const response = await fetch(MARKET_RATES_URL, { ...marketFetchInit(), headers: { Accept: 'application/json' } });
+    if (response.ok) {
+      const parsed = parseTruncgilRates(await response.json());
+      if (parsed) return parsed;
+    }
+  } catch {
+    // Fall back to TCMB below.
+  }
+  try {
+    const response = await fetch(TCMB_TODAY_XML_URL, marketFetchInit());
+    if (response.ok) return parseTcmbTodayXml(await response.text());
+  } catch {
+    // Both sources failed.
+  }
+  return null;
+};
+
+const handleMarketRates = async (request, env) => {
+  const authError = await ensureAuthorized(request, env);
+  if (authError) return authError;
+  if (request.method !== 'GET') {
+    return withCors(json({ message: 'Method not allowed' }, { status: 405 }), request, env);
+  }
+  const now = Date.now();
+  const force = new URL(request.url).searchParams.get('force') === '1';
+  if (!force && marketRatesCache.payload && marketRatesCache.expiresAt > now) {
+    return withCors(json(marketRatesCache.payload, { status: 200 }), request, env);
+  }
+  const parsed = await loadMarketRates();
+  if (!parsed) {
+    // Upstream down: a recent cached copy is still better than nothing.
+    if (marketRatesCache.payload) return withCors(json({ ...marketRatesCache.payload, stale: true }, { status: 200 }), request, env);
+    return withCors(json({ message: 'Kur verisi şu an alınamadı. Biraz sonra tekrar dene.' }, { status: 502 }), request, env);
+  }
+  const payload = { ...parsed, fetchedAt: new Date(now).toISOString() };
+  marketRatesCache = { expiresAt: now + MARKET_RATES_CACHE_MS, payload };
+  return withCors(json(payload, { status: 200 }), request, env);
 };
 
 export default {
@@ -619,8 +1063,20 @@ export default {
       return handleTmdbDiscover(request, env);
     }
 
+    if (url.pathname === '/tmdb/details') {
+      return handleTmdbDetails(request, env);
+    }
+
+    if (url.pathname === '/tmdb/search') {
+      return handleTmdbSearch(request, env);
+    }
+
     if (url.pathname === '/card-rates') {
       return handleCardRates(request, env);
+    }
+
+    if (url.pathname === '/market-rates') {
+      return handleMarketRates(request, env);
     }
 
     return withCors(json({ message: 'Not found' }, { status: 404 }), request, env);

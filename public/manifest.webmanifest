@@ -1,0 +1,27 @@
+{
+  "name": "Ahmet's Web",
+  "short_name": "Ahmet's Web",
+  "description": "Takvim, notlar, sinema, kitaplık, çeviri ve hesaplama araçlarını tek yerde toplayan kişisel web uygulaması.",
+  "lang": "tr",
+  "dir": "ltr",
+  "id": "/app/",
+  "start_url": "/app/",
+  "scope": "/app/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "/app/recto-logo.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/app/recto-logo.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

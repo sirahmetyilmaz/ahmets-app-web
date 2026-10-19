@@ -27,6 +27,8 @@ import type {
   UpcomingMonthlyEvent, CreditCardRates, EventNotification
 } from '../app/shared';
 import { appendArchiveItems, createArchiveItem } from '../archive';
+import type { TakvimLayerKey } from './takvim/uiPrefs';
+import { buildCanonicalRecurrence, canonicalizeRecurrenceJson, normalizeCalendarEvent } from './takvim/normalize';
 
 export const formatCalendarDateInput = (isoDate: string) => {
   const [year, month, day] = isoDate.split('-');
@@ -206,17 +208,19 @@ export const getCalendarCollectionChipClassName = (collectionId?: CalendarCollec
 export const getCalendarChipClassNameByLabel = (label: string) =>
   CALENDAR_COLLECTIONS.find((collection) => collection.label === label)?.chipClassName || getSourceChipClassName(label);
 
-export const normalizeCustomEventForWeb = (event: CustomEvent): CustomEvent => {
-  const parsedRange = event.time ? parseEventTimeRange(event.time) : null;
-  const allDay = isAllDayEventValue(event.time, event.allDay);
-  return {
-    ...event,
-    title: String(event.title || '').trim() || UNTITLED_EVENT_LABEL,
-    allDay,
-    time: allDay ? ALL_DAY_EVENT_LABEL : (parsedRange?.start || event.time),
-    endTime: allDay ? undefined : (event.endTime || parsedRange?.end),
-  };
+/** A stored custom event plus the optional fields the shared type does not list yet. */
+export type CalendarEventRecord = CustomEvent & {
+  /** true: on a recurring event endDate is the per-occurrence span (see takvim/normalize.ts). */
+  endDateIsSpan?: boolean;
 };
+
+/**
+ * Canonical stored shape of a custom event. The rules live in ./takvim/normalize.ts, which is kept
+ * byte-identical with the mobile app (utils/calendar/normalize.ts) so both apps write the same JSON
+ * (no "Tüm gün" time for all-day events, no legacy reminders mirror, Monday-first weekdays, ...).
+ * Readers keep accepting old values such as time "Tüm gün".
+ */
+export const normalizeCustomEventForWeb = (event: CustomEvent): CustomEvent => normalizeCalendarEvent(event);
 
 export type NotificationCustomTimedUnit = 'minute' | 'hour' | 'day' | 'week';
 export type NotificationCustomAllDayUnit = 'day' | 'week';
@@ -235,11 +239,15 @@ export const buildTimedNotificationFromUnit = (amount: number, unit: Notificatio
   return { type: 'notification', offsetMinutes: -Math.max(0, amount) * multiplier };
 };
 
-export const buildAllDayNotificationFromUnit = (amount: number, unit: NotificationCustomAllDayUnit, atTime: string): EventNotification => ({
-  type: 'notification',
-  daysBefore: Math.max(0, amount) * (unit === 'week' ? 7 : 1),
-  atTime: formatHourMinuteInput(atTime) || '09:00',
-});
+export const buildAllDayNotificationFromUnit = (amount: number, unit: NotificationCustomAllDayUnit, atTime: string): EventNotification => {
+  // "9" or "25:00" must never be stored (the mobile app could not schedule it): fall back to 09:00.
+  const formattedTime = formatHourMinuteInput(atTime);
+  return {
+    type: 'notification',
+    daysBefore: Math.max(0, amount) * (unit === 'week' ? 7 : 1),
+    atTime: isValidHourMinute(formattedTime) ? formattedTime : '09:00',
+  };
+};
 
 export const getTimedNotificationPresetValue = (notification: EventNotification) => {
   if (!isTimedNotification(notification)) return '10m';
@@ -407,6 +415,47 @@ export type VisibleCalendarEvent = CustomEvent & {
   sourceEventId: string;
   occurrenceDate: string;
   isRecurringInstance: boolean;
+};
+
+/** One entry of a calendar day (grid cell, week/day view, side panel), with the layer it belongs to. */
+export type TakvimDayItem = {
+  key: string;
+  kind: 'custom' | 'google' | 'fixed' | 'builtIn';
+  layer: TakvimLayerKey;
+  title: string;
+  description?: string;
+  /** Short label shown on grid lines (collection / source). */
+  sourceLabel: string;
+  chipClassName: string;
+  /** Color class for the dot (chip-* without the leading "chip "). */
+  dotClassName: string;
+  timeLabel: string;
+  allDay: boolean;
+  sortKey: string;
+  recurring?: boolean;
+  recurrenceLabel?: string;
+  event?: VisibleCalendarEvent;
+  fixed?: FixedAnnualEvent;
+  builtIn?: EditableBuiltInSpecialEvent;
+};
+
+/** Flat "Yaklaşanlar" row: next (or ongoing) occurrence of every source. */
+export type TakvimAgendaItem = {
+  key: string;
+  kind: 'custom' | 'google' | 'fixed' | 'builtIn';
+  layer: TakvimLayerKey;
+  title: string;
+  description?: string;
+  start: string;
+  end: string;
+  timeLabel: string;
+  chipLabel: string;
+  chipClassName: string;
+  recurring: boolean;
+  recurrenceLabel?: string;
+  eventId?: string;
+  occurrenceDate?: string;
+  fixed?: FixedAnnualEvent;
 };
 
 export type RecurringSeriesActionMode = 'edit' | 'delete';
@@ -624,69 +673,72 @@ export const formatUtcDateAsIso = (date: Date) =>
 export const uniqSortedIsoDates = (dates: string[]) => Array.from(new Set(dates)).sort((a, b) => a.localeCompare(b));
 export type EventRecurrenceJson = NonNullable<NonNullable<CustomEvent['recurrence']>['json']>;
 
+/**
+ * Recurrence object (label, rrule, mirrors) in the canonical stored shape shared with the mobile app
+ * (takvim/normalize.ts), so a freshly built recurrence is never rewritten by either normalizer.
+ */
 export const buildRecurrenceSummaryFromJson = (
   isoDate: string,
   json: EventRecurrenceJson,
   exdates?: string[]
 ): NonNullable<CustomEvent['recurrence']> => {
-  const weekdayCode = getRRuleWeekdayCode(isoDate);
-  const weekdayLabel = new Date(`${isoDate}T00:00:00`).toLocaleDateString('tr-TR', { weekday: 'long' });
-  const monthlyWeekOrder = getNthWeekdayOfMonth(isoDate);
-  const monthlyWeekOrderLabel = getMonthlyWeekOrderLabel(monthlyWeekOrder);
-  const interval = Math.max(1, json.interval || 1);
-  const byDay = sortRecurrenceWeekdays(json.byDay || []);
-  const eventDateObject = new Date(`${isoDate}T00:00:00`);
-  const eventDayOfMonth = eventDateObject.getDate();
-  let labelBase = '';
+  const canonicalJson = canonicalizeRecurrenceJson(json);
+  if (!canonicalJson) return withRecurrenceMirrors({ exdates, json });
+  return buildCanonicalRecurrence(isoDate, canonicalJson, exdates);
+};
 
-  if (json.freq === 'DAILY') {
-    labelBase = interval === 1 ? 'Her gün' : `${interval} günde bir`;
-  }
+const RECURRENCE_FREQ_MIRROR = {
+  DAILY: 'daily',
+  WEEKLY: 'weekly',
+  MONTHLY: 'monthly',
+  YEARLY: 'yearly',
+} as const;
 
-  if (json.freq === 'WEEKLY') {
-    const weekdays = byDay.length ? byDay : [weekdayCode];
-    labelBase = interval === 1 ? 'Her hafta' : `${interval} haftada bir`;
-    labelBase = `${labelBase} ${weekdays.map(getRecurrenceWeekdayLabel).join(', ')}`;
-  }
-
-  if (json.freq === 'MONTHLY') {
-    if (typeof json.byMonthDay === 'number') {
-      labelBase = interval === 1
-        ? `Her ayın ${json.byMonthDay}. günü`
-        : `${interval} ayda bir, ayın ${json.byMonthDay}. günü`;
-    } else {
-      const selectedWeekday = byDay[0] || weekdayCode;
-      labelBase = interval === 1
-        ? `Her ayın ${getMonthlyWeekOrderLabel(json.bySetPos || monthlyWeekOrder)} ${getRecurrenceWeekdayLabel(selectedWeekday)} günü`
-        : `${interval} ayda bir, ayın ${getMonthlyWeekOrderLabel(json.bySetPos || monthlyWeekOrder)} ${getRecurrenceWeekdayLabel(selectedWeekday)} günü`;
-    }
-  }
-
-  if (json.freq === 'YEARLY') {
-    const month = json.byMonth || eventDateObject.getMonth() + 1;
-    const day = json.byMonthDay || eventDayOfMonth;
-    const yearlyIso = `${eventDateObject.getFullYear()}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    labelBase = interval === 1 ? `Her yıl ${formatDateTurkish(yearlyIso)}` : `${interval} yılda bir`;
-  }
-
-  if (json.until) {
-    const untilIso = getRecurrenceUntilIsoDate(json.until);
-    if (untilIso) labelBase = `${labelBase} • ${formatDateTurkish(untilIso)} tarihine kadar`;
-  }
-
-  if (typeof json.count === 'number') {
-    labelBase = `${labelBase} • ${json.count} tekrar`;
-  }
-
+/**
+ * Builds a FRESH recurrence object (never spread an old one over it): recurrence.json is the source of
+ * truth; rrule is rebuilt from it and the mobile mirror fields (freq/interval/byWeekDays/byDay/bySetPos/
+ * byMonth/byMonthDay/until/count/exceptions) are always written together with exdates, so a stale
+ * `exceptions` array can never resurrect deleted exdates on mobile. Every recurrence write goes through here.
+ */
+export const withRecurrenceMirrors = (input: {
+  label?: string;
+  exdates?: string[];
+  json: EventRecurrenceJson;
+}): NonNullable<CustomEvent['recurrence']> => {
+  const source = input.json;
+  const json: EventRecurrenceJson = { freq: source.freq };
+  if (typeof source.interval === 'number' && source.interval > 1) json.interval = Math.floor(source.interval);
+  if (source.byDay?.length) json.byDay = [...source.byDay];
+  if (typeof source.bySetPos === 'number') json.bySetPos = source.bySetPos;
+  if (typeof source.byMonth === 'number') json.byMonth = source.byMonth;
+  if (typeof source.byMonthDay === 'number') json.byMonthDay = source.byMonthDay;
+  if (source.until) json.until = source.until;
+  if (typeof source.count === 'number') json.count = source.count;
+  const exdates = input.exdates?.length ? uniqSortedIsoDates(input.exdates) : undefined;
+  const byWeekDays = json.byDay
+    ? json.byDay
+      .map((code) => (RRULE_WEEKDAY_CODES as readonly string[]).indexOf(code))
+      .filter((day) => day >= 0)
+    : undefined;
   return {
-    label: labelBase,
+    label: input.label,
     rrule: buildRRuleString(json),
-    exdates: exdates?.length ? uniqSortedIsoDates(exdates) : undefined,
+    exdates,
     json,
+    freq: RECURRENCE_FREQ_MIRROR[json.freq],
+    interval: Math.max(1, json.interval || 1),
+    byWeekDays: byWeekDays?.length ? byWeekDays : undefined,
+    byDay: json.byDay ? [...json.byDay] : undefined,
+    bySetPos: json.bySetPos,
+    byMonth: json.byMonth,
+    byMonthDay: json.byMonthDay,
+    until: getRecurrenceUntilIsoDate(json.until) || undefined,
+    count: json.count,
+    exceptions: exdates ? [...exdates] : undefined,
   };
 };
 
-export const buildEventRRuleSet = (event: CustomEvent) => {
+export const buildEventRRuleSet = (event: CustomEvent, settings?: { includeExdates?: boolean }) => {
   const recurrence = event.recurrence;
   if (!recurrence?.json) return null;
   const json = recurrence.json as EventRecurrenceJson;
@@ -718,7 +770,9 @@ export const buildEventRRuleSet = (event: CustomEvent) => {
 
   const set = new RRuleSet();
   set.rrule(new RRule(options as RRuleOptions));
-  recurrence.exdates?.forEach((isoDate) => set.exdate(getUtcNoonDateFromIso(isoDate)));
+  if (settings?.includeExdates !== false) {
+    recurrence.exdates?.forEach((isoDate) => set.exdate(getUtcNoonDateFromIso(isoDate)));
+  }
   return set;
 };
 
@@ -751,5 +805,168 @@ export const getFiniteRecurringOccurrenceDates = (event: CustomEvent) => {
   const set = buildEventRRuleSet(event);
   if (!set) return null;
   return set.all().map(formatUtcDateAsIso);
+};
+
+/**
+ * All dates the RRULE itself produces for a COUNT-limited series, BEFORE exdates are removed.
+ * RFC 5545: COUNT counts generated occurrences, exdates are subtracted afterwards, so series splits
+ * must count from this raw list (counting after exdate removal loses one occurrence per exdate).
+ */
+export const getRawCountRuleOccurrenceDates = (event: CustomEvent) => {
+  if (!event.recurrence?.json || typeof event.recurrence.json.count !== 'number') return null;
+  const set = buildEventRRuleSet(event, { includeExdates: false });
+  if (!set) return null;
+  return set.all().map(formatUtcDateAsIso);
+};
+
+/** Whole calendar days from `fromIso` to `toIso` (DST-safe). */
+export const getCalendarDayDiff = (fromIso: string, toIso: string) =>
+  Math.round((getUtcNoonDateFromIso(toIso).getTime() - getUtcNoonDateFromIso(fromIso).getTime()) / 86400000);
+
+const MAX_OCCURRENCE_SPAN_DAYS = 366;
+
+/**
+ * On a RECURRING event, endDate is a per-occurrence span: every occurrence lasts (endDate - date) days.
+ * The series end only comes from until/count. Non-recurring events return 0 here.
+ */
+export const getRecurringOccurrenceSpanDays = (event: CustomEvent) => {
+  if (!event.recurrence?.json || !event.endDate || event.endDate <= event.date) return 0;
+  return Math.min(MAX_OCCURRENCE_SPAN_DAYS, Math.max(0, getCalendarDayDiff(event.date, event.endDate)));
+};
+
+export type EventDateHit = {
+  /** The visible calendar day. */
+  date: string;
+  /** Start date of the occurrence this day belongs to (the series occurrence for recurring events). */
+  occurrenceDate: string;
+  occurrenceEndDate: string;
+};
+
+/** Every visible day of an event between startIso and endIso (inclusive), applying the per-occurrence span. */
+export const getEventDateHitsBetween = (event: CustomEvent, startIso: string, endIso: string): EventDateHit[] => {
+  if (!event.recurrence?.json) {
+    const occurrenceEndDate = event.endDate && event.endDate >= event.date ? event.endDate : event.date;
+    if (occurrenceEndDate < startIso || event.date > endIso) return [];
+    return getNonRecurringDateRangeBetween(event, startIso, endIso)
+      .map((date) => ({ date, occurrenceDate: event.date, occurrenceEndDate }));
+  }
+  const span = getRecurringOccurrenceSpanDays(event);
+  const hits: EventDateHit[] = [];
+  getRecurringOccurrenceDatesBetween(event, span ? addCalendarDays(startIso, -span) : startIso, endIso).forEach((occurrenceDate) => {
+    const occurrenceEndDate = span ? addCalendarDays(occurrenceDate, span) : occurrenceDate;
+    for (let offset = 0; offset <= span; offset += 1) {
+      const date = offset ? addCalendarDays(occurrenceDate, offset) : occurrenceDate;
+      if (date >= startIso && date <= endIso) hits.push({ date, occurrenceDate, occurrenceEndDate });
+    }
+  });
+  return hits;
+};
+
+/** The occurrence that is ongoing today or the next one after it (null when the event is over). */
+export const getNextOrOngoingOccurrence = (event: CustomEvent, todayIso: string) => {
+  if (!event.recurrence?.json) {
+    const end = event.endDate && event.endDate >= event.date ? event.endDate : event.date;
+    return end >= todayIso ? { start: event.date, end } : null;
+  }
+  const span = getRecurringOccurrenceSpanDays(event);
+  const start = getNextRecurringOccurrenceDate(event, span ? addCalendarDays(todayIso, -span) : todayIso);
+  if (!start) return null;
+  return { start, end: span ? addCalendarDays(start, span) : start };
+};
+
+const isValidEventNotification = (notification: unknown): notification is EventNotification => {
+  if (!notification || typeof notification !== 'object') return false;
+  const candidate = notification as EventNotification;
+  return isTimedNotification(candidate) || isAllDayNotification(candidate);
+};
+
+/**
+ * A present `notifications` array (even []) is authoritative. Only events that have no notifications
+ * array at all fall back to the legacy `reminders` field (old mobile builds).
+ */
+export const getEffectiveEventNotifications = (event: CustomEvent): EventNotification[] => {
+  if (Array.isArray(event.notifications)) return event.notifications.filter(isValidEventNotification);
+  if (!Array.isArray(event.reminders) || !event.reminders.length) return [];
+  const allDay = isAllDayEventValue(event.time, event.allDay);
+  return event.reminders.flatMap((reminder): EventNotification[] => {
+    const amount = Number(reminder?.amount);
+    if (!Number.isFinite(amount) || amount < 0) return [];
+    const minutes = amount * (reminder.unit === 'day' ? 1440 : reminder.unit === 'hour' ? 60 : 1);
+    if (allDay) return [{ type: 'notification', daysBefore: Math.ceil(minutes / 1440), atTime: '09:00' } satisfies EventNotification];
+    return [{ type: 'notification', offsetMinutes: -Math.round(minutes) } satisfies EventNotification];
+  });
+};
+
+export const isLeapYear = (year: number) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+
+/** Feb 29 in a non-leap year becomes Feb 28; every other value is returned unchanged. */
+export const clampIsoToValidDate = (isoDate: string) => {
+  const [year, month, day] = isoDate.split('-');
+  if (month === '02' && day === '29' && !isLeapYear(Number(year))) return `${year}-02-28`;
+  return isoDate;
+};
+
+/**
+ * Date parser for fixed (annual) dates: the year is irrelevant there, so 29.02 is accepted in any
+ * year (validated against a leap year). Everything else is validated like parseCalendarDateInput.
+ */
+export const parseFixedCalendarDateInput = (value: string) => {
+  const strict = parseCalendarDateInput(value);
+  if (strict) return strict;
+  const match = value.trim().match(/^(\d{2})[./-](\d{2})[./-](\d{4})$/);
+  if (!match) return null;
+  const [, day, month, year] = match;
+  return day === '29' && month === '02' ? `${year}-02-29` : null;
+};
+
+/** Fixed annual dates on Feb 29 are shown on Feb 28 in non-leap years. */
+export const fixedEventMatchesDate = (event: Pick<FixedAnnualEvent, 'month' | 'day'>, isoDate: string) => {
+  const month = String(event.month || '').padStart(2, '0');
+  const day = String(event.day || '').padStart(2, '0');
+  if (isoDate.slice(5, 7) === month && isoDate.slice(8, 10) === day) return true;
+  return month === '02' && day === '29' && isoDate.slice(5, 10) === '02-28' && !isLeapYear(Number(isoDate.slice(0, 4)));
+};
+
+/** ISO-8601 week number (weeks start on Monday, week 1 contains the first Thursday). */
+export const getIsoWeekNumber = (isoDate: string) => {
+  const date = getUtcNoonDateFromIso(isoDate);
+  const weekday = (date.getUTCDay() + 6) % 7;
+  date.setUTCDate(date.getUTCDate() - weekday + 3);
+  const firstThursday = new Date(Date.UTC(date.getUTCFullYear(), 0, 4, 12));
+  const firstWeekday = (firstThursday.getUTCDay() + 6) % 7;
+  firstThursday.setUTCDate(firstThursday.getUTCDate() - firstWeekday + 3);
+  return 1 + Math.round((date.getTime() - firstThursday.getTime()) / (7 * 86400000));
+};
+
+/** Monday of the week containing isoDate. */
+export const getWeekStartIso = (isoDate: string) => {
+  const weekday = (getCalendarDateObject(isoDate).getDay() + 6) % 7;
+  return addCalendarDays(isoDate, -weekday);
+};
+
+/** Start time (HH:MM) of a timed event, '' for all-day events; used for duplicate detection. */
+export const getEventStartTimeKey = (event: CustomEvent) => {
+  if (isAllDayEventValue(event.time, event.allDay)) return '';
+  const range = parseEventTimeRange(event.time || '');
+  if (range) return range.start;
+  return event.time && isValidHourMinute(event.time) ? event.time : '';
+};
+
+export const CALENDAR_PICKER_PAST_YEARS = 50;
+export const CALENDAR_PICKER_FUTURE_YEARS = 10;
+
+/**
+ * Year options for the date pickers: the past 50 years (birthdays, old dates) up to 10 years ahead.
+ * The currently selected year is always included so an out-of-range value never shows a wrong option.
+ */
+export const getCalendarPickerYearOptions = (selectedYear?: string) => {
+  const currentYear = new Date().getFullYear();
+  const years = new Set<number>();
+  for (let year = currentYear - CALENDAR_PICKER_PAST_YEARS; year <= currentYear + CALENDAR_PICKER_FUTURE_YEARS; year += 1) {
+    years.add(year);
+  }
+  const selected = Number(selectedYear);
+  if (Number.isInteger(selected) && selected > 0) years.add(selected);
+  return Array.from(years).sort((a, b) => a - b).map(String);
 };
 

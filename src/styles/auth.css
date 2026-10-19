@@ -87,6 +87,19 @@
   align-content: center;
 }
 
+/* Login fields live in a <form> so Enter submits from any field; keep the card's spacing. */
+.auth-card .auth-form {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+}
+
+.auth-card .auth-form .primary-btn:disabled,
+.auth-card .auth-form .link-btn:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
 .auth-mode-tabs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

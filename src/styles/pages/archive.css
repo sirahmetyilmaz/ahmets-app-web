@@ -1,0 +1,206 @@
+﻿/* Page styles: archive (loaded after the shared styles). */
+
+.archive-page {
+  display: grid;
+  gap: 16px;
+}
+
+.archive-summary-total {
+  font-size: 0.55em;
+  color: var(--text-dim);
+  font-weight: 600;
+}
+
+.archive-chip-row {
+  flex-wrap: wrap;
+}
+
+.archive-chip-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 18px;
+}
+
+.filter-chip.active .archive-chip-count {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.archive-tools-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.archive-cleanup-setting {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: var(--text-soft);
+}
+
+.archive-cleanup-setting select {
+  width: auto;
+  min-width: 190px;
+}
+
+.archive-list-card {
+  display: grid;
+  gap: 14px;
+}
+
+.archive-list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.archive-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.archive-small-btn {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: var(--fs-sm);
+}
+
+.archive-group {
+  display: grid;
+  gap: 10px;
+}
+
+.archive-group-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px;
+  background: linear-gradient(180deg, rgba(5, 5, 5, 0.96), rgba(5, 5, 5, 0.82));
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.archive-group-count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+.archive-item {
+  gap: 6px;
+}
+
+.archive-item.selected {
+  border-color: rgba(99, 169, 255, 0.4);
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.archive-item-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+}
+
+.archive-item-check {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--accent-strong);
+}
+
+.archive-item-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.archive-item-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.archive-badge-live {
+  border-color: rgba(34, 197, 94, 0.26);
+  color: #bbf7d0;
+}
+
+.archive-item-description {
+  width: 100%;
+  color: var(--text-soft);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.archive-item-description.clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+.archive-expand-btn {
+  justify-self: start;
+  font-size: 13px;
+}
+
+.archive-item-meta {
+  font-size: 12px;
+}
+
+.archive-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+@media (max-width: 720px) {
+  /* Fixed, short filter sets: wrap so every filter is reachable without sideways scrolling. */
+  .archive-chip-row {
+    flex-wrap: wrap;
+  }
+
+  .archive-cleanup-setting {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .archive-item-head {
+    flex-wrap: wrap;
+  }
+
+  .archive-item-badges {
+    justify-content: flex-start;
+  }
+}

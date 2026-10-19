@@ -1,0 +1,231 @@
+/* Page styles: Altın & Döviz cüzdanı (builds on finance.css). */
+
+.wallet-page {
+  --wallet-gold: #f5c451;
+  --wallet-gold-bg: rgba(245, 196, 81, 0.14);
+  --wallet-gold-border: rgba(245, 196, 81, 0.4);
+  --wallet-currency: #7dd3a8;
+  --wallet-currency-bg: rgba(52, 211, 153, 0.12);
+  --wallet-currency-border: rgba(52, 211, 153, 0.36);
+  --wallet-silver: #cbd5e1;
+  --wallet-silver-bg: rgba(203, 213, 225, 0.12);
+  --wallet-silver-border: rgba(203, 213, 225, 0.34);
+}
+
+.wallet-share-bar {
+  display: flex;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg-soft);
+}
+
+.wallet-share-bar span { min-width: 3px; }
+.wallet-share-bar span.gold { background: var(--wallet-gold); }
+.wallet-share-bar span.currency { background: var(--wallet-currency); }
+.wallet-share-bar span.other { background: var(--wallet-silver); }
+
+.wallet-holdings {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wallet-holding {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+}
+
+.wallet-holding-main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.wallet-badge {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--wallet-silver-border);
+  background: var(--wallet-silver-bg);
+  color: var(--wallet-silver);
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+}
+
+.wallet-badge.gold {
+  border-color: var(--wallet-gold-border);
+  background: radial-gradient(circle at 35% 30%, rgba(253, 230, 138, 0.32), var(--wallet-gold-bg));
+  color: var(--wallet-gold);
+}
+
+.wallet-badge.currency {
+  border-color: var(--wallet-currency-border);
+  background: var(--wallet-currency-bg);
+  color: var(--wallet-currency);
+}
+
+.wallet-holding-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wallet-holding-info strong {
+  overflow: hidden;
+  color: var(--text-main);
+  font-size: var(--fs-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wallet-holding-info .finance-muted {
+  overflow-wrap: anywhere;
+}
+
+.wallet-holding-value {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  text-align: right;
+}
+
+.wallet-holding-value strong {
+  color: var(--text-main);
+  font-size: var(--fs-lg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wallet-change {
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.wallet-change.good {
+  border-color: var(--finance-good-border);
+  background: var(--finance-good-bg);
+  color: var(--finance-good);
+}
+
+.wallet-change.bad {
+  border-color: var(--finance-bad-border);
+  background: var(--finance-bad-bg);
+  color: var(--finance-bad);
+}
+
+.wallet-pl {
+  color: var(--text-soft);
+  font-size: var(--fs-sm);
+}
+
+.wallet-pl.good strong { color: var(--finance-good); }
+.wallet-pl.bad strong { color: var(--finance-bad); }
+
+.wallet-holding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.wallet-holding .finance-table tbody th small {
+  display: block;
+  font-weight: 500;
+}
+
+.wallet-market-table td,
+.wallet-market-table th {
+  white-space: nowrap;
+}
+
+.wallet-market-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.wallet-page .finance-table td.finance-tone-good { color: var(--finance-good); }
+.wallet-page .finance-table td.finance-tone-bad { color: var(--finance-bad); }
+
+.wallet-price-cell span,
+.wallet-price-cell small {
+  display: block;
+}
+
+.wallet-price-cell span {
+  color: var(--text-main);
+  font-weight: 700;
+}
+
+.wallet-price-cell small {
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+}
+
+.wallet-convert-result {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--home-active-border);
+  border-radius: var(--radius-md);
+  background: var(--home-active-bg);
+}
+
+.wallet-convert-result strong {
+  color: var(--text-main);
+  font-size: var(--fs-xl);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 560px) {
+  .wallet-holding {
+    padding: 10px 12px;
+  }
+
+  .wallet-holding-main {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .wallet-holding-value {
+    grid-column: 1 / -1;
+    grid-auto-flow: column;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .wallet-badge {
+    width: 34px;
+    height: 34px;
+    font-size: 12px;
+  }
+
+  /* Phone: no side-scrolling price table; adding goes through the "+ Ekle" button above. */
+  .wallet-market-table th:last-child,
+  .wallet-market-table td:last-child {
+    display: none;
+  }
+
+  .wallet-market-table th,
+  .wallet-market-table td {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  .wallet-market-table tbody th {
+    white-space: normal;
+  }
+}

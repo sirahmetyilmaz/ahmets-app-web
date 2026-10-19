@@ -4,6 +4,19 @@
   user-select: none;
 }
 
+.section-toggle-btn {
+  background: transparent;
+  border: 0;
+  padding: 2px 0;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
 .translation-direction-switch {
   margin: 6px 0 12px;
   display: inline-flex;
@@ -51,7 +64,22 @@
 }
 
 .chat-shell.sidebar-closed {
-  grid-template-columns: 260px 1fr;
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+
+.chat-sidebar.collapsed .chat-sidebar-head {
+  justify-content: center;
+}
+
+@media (max-width: 1100px) {
+  /* Stacked layout on narrow screens: the collapsed sidebar is just a slim bar above the chat. */
+  .chat-shell.sidebar-closed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chat-sidebar.collapsed .chat-sidebar-head {
+    justify-content: flex-start;
+  }
 }
 
 .chat-sidebar {
@@ -97,7 +125,7 @@
 
 .chat-row {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 6px;
 }
@@ -147,6 +175,24 @@
 .chat-delete-btn:hover {
   background: #401818;
   color: #ffb4b4;
+}
+
+.chat-rename-btn {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #d7deeb;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.chat-rename-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
 }
 
 .chat-main {
@@ -211,6 +257,39 @@
   border-radius: 12px;
   padding: 10px 12px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.bubble-meta {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  white-space: normal;
+}
+
+.bubble-copy-btn {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #d7deeb;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.bubble-copy-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+
+.chat-error-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .bubble.user {

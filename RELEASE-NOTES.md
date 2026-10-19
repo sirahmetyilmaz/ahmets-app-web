@@ -1,5 +1,15 @@
 # Release Notes
 
+## Ekim 2026
+
+- Senkron veri kaybi duzeltildi: cihaz artik sadece kendisinde degisen bolumleri buluta yazar. Onceden eski kopyasi olan bir cihaz, baska cihazda yapilan degisiklikleri (ornegin sinema listesi) ezebiliyordu.
+- Iki cihaz ayni listeyi ayni anda degistirirse listeler birlestirilir; ustune yazilan bulut degeri her zaman surum gecmisine kaydedilir. Silme ve kuculme islemlerinde de onceki surum saklanir.
+- Buluttan yeni veri gelince acik sayfa kendini yeniler, eski kopya ile duzenleme yapilmaz.
+- Firestore kullanimi azaltildi: kayit sirasinda sadece degisen bolum okunur, gereksiz yedek durumu yazimi kaldirildi, otomatik senkron dakikada en fazla bir kez tam okuma yapar.
+- Worker: DeepL istek boyutu sinirlandi, Google Calendar proxy'si sadece Turkiye tatil takvimine izin verir.
+- AhmetGPT Worker hata mesajlarini gosterir; Ortalama bos alanlari dogrular (yuzde toplaminin 100'u gecmesine bilerek izin verilir).
+- Not: Site `https://ahmetyilmaz.me/app/` altinda yayinlandigi icin Vite base ayari `/app/` olarak kalir (asagidaki Mart notu eski yayin yapisina aittir).
+
 ## March 2026
 
 - Production deployment root domain icin netlestirildi.

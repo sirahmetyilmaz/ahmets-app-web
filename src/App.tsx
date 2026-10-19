@@ -1,9 +1,17 @@
-import { Route, Routes } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Route, Routes, useLocation } from 'react-router-dom';
 
 import { ProtectedLayout } from './components/ProtectedLayout';
 import { LoginPage } from './pages/LoginPage';
 
 export default function App() {
+  const { pathname } = useLocation();
+
+  // Protected pages set their own titles in ProtectedLayout.
+  useEffect(() => {
+    if (pathname === '/login') document.title = "Giriş · Ahmet's Web";
+  }, [pathname]);
+
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />

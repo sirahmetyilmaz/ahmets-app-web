@@ -7,6 +7,8 @@ export type ToolDefinition = {
   description: string;
   keys: SyncStorageKey[];
   icon: IconName;
+  /** Navigation group label (sidebar sections). */
+  group?: 'Günlük' | 'Medya' | 'Dil' | 'Hesap' | 'Veri';
 };
 
 export type IconName =
@@ -37,25 +39,35 @@ export type IconName =
   | 'outfit'
   | 'route'
   | 'pin'
-  | 'refresh';
+  | 'refresh'
+  | 'archive'
+  | 'cloud'
+  | 'cash'
+  | 'coins'
+  | 'dice'
+  | 'menu'
+  | 'search'
+  | 'close';
 
 export const tools: ToolDefinition[] = [
-  { path: '/home', title: 'Anasayfa', description: 'Hedefler, checklist ve sayaçlar', keys: ['@HomeScreen:goal', '@HomeScreen:weeklyChecklist', '@HomeScreen:countdownsArray'], icon: 'home' },
-  { path: '/takvim', title: 'Takvim', description: 'Takvim olayları ve sabit tarih yönetimi', keys: ['@TakvimScreen:customEvents', '@TakvimScreen:fixedAnnualEvents'], icon: 'calendar' },
-  { path: '/ceviri', title: 'Çeviri', description: 'Çeviri geçmişi ve öğrenilen kelimeler', keys: ['@CeviriScreen:learnedWords', '@CeviriScreen:recentSearches'], icon: 'translate' },
-  { path: '/ahmetgpt', title: 'AhmetGPT', description: 'Sohbet oturumları ve aktif sohbet bilgisi', keys: ['@AhmetGPT:chats', '@AhmetGPT:currentChatId'], icon: 'chat' },
-  { path: '/notdefteri', title: 'Not Defteri', description: 'Notlar ve çöp kutusu kayıtları', keys: ['@AhmetApp:notesArray', '@AhmetApp:notesTrash'], icon: 'notes' },
-  { path: '/sinema', title: 'Sinema', description: 'Film listesi yönetimi', keys: ['@Sinema:list'], icon: 'movie' },
-  { path: '/kitaplik', title: 'Kitaplık', description: 'Kitaplık verileri', keys: ['@Kitaplik:books'], icon: 'books' },
-  { path: '/cekilis', title: 'Çekiliş', description: 'Çekiliş araç durumu', keys: ['@Cekilis:state'], icon: 'draw' },
-  { path: '/tts', title: 'Metin Okuma', description: 'TTS metni ve ses ayarları', keys: ['@TtsScreen:text', '@TtsScreen:settings'], icon: 'volume' },
-  { path: '/metinanaliz', title: 'Metin Analizi', description: 'Analiz metni', keys: ['@MetinAnaliz:text'], icon: 'text' },
-  { path: '/ortalama', title: 'Ortalama', description: 'Vize final ve geçme notu ayarları', keys: ['@OrtalamaApp:vizeYuzde', '@OrtalamaApp:finalYuzde', '@OrtalamaApp:passingAverage', '@OrtalamaApp:minFinalGrade'], icon: 'calculator' },
-  { path: '/kredi-karti-asgari', title: 'Kredi Kartı Asgari', description: 'Asgari ödeme aracı verileri', keys: [], icon: 'card' },
-  { path: '/kredi-karti-gecikme', title: 'Kredi Kartı Gecikme', description: 'Gecikme faizi aracı verileri', keys: [], icon: 'clock' },
-  { path: '/taksitli-nakit-avans', title: 'Taksitli Nakit Avans', description: 'Nakit avans hesap aracı verileri', keys: [], icon: 'card' },
-  { path: '/arsiv', title: 'Arşiv', description: 'Silinenler, tamamlananlar ve geçmiş kayıtlar', keys: ['@Archive:items'], icon: 'refresh' },
-  { path: '/yedekler', title: 'Yedekler', description: 'Firestore yedekleri ve geri yukleme', keys: [], icon: 'refresh' },
+  { path: '/home', title: 'Anasayfa', description: 'Günün özeti, yapılacaklar ve sayaçlar', keys: ['@HomeScreen:goal', '@HomeScreen:weeklyChecklist', '@HomeScreen:countdownsArray'], icon: 'home', group: 'Günlük' },
+  { path: '/takvim', title: 'Takvim', description: 'Etkinlikler ve yıllık özel günler', keys: ['@TakvimScreen:customEvents', '@TakvimScreen:fixedAnnualEvents'], icon: 'calendar', group: 'Günlük' },
+  { path: '/notdefteri', title: 'Not Defteri', description: 'Notlarını yaz, sabitle ve sakla', keys: ['@AhmetApp:notesArray', '@AhmetApp:notesTrash'], icon: 'notes', group: 'Günlük' },
+  { path: '/sinema', title: 'Sinema', description: 'İzlediğin ve izleyeceğin film ve diziler', keys: ['@Sinema:list'], icon: 'movie', group: 'Medya' },
+  { path: '/kitaplik', title: 'Kitaplık', description: 'Okuduğun ve okuyacağın kitaplar', keys: ['@Kitaplik:books'], icon: 'books', group: 'Medya' },
+  { path: '/cekilis', title: 'Çekiliş', description: 'Listeden ya da çarkla rastgele seçim', keys: ['@Cekilis:state'], icon: 'draw', group: 'Medya' },
+  { path: '/ceviri', title: 'Çeviri', description: 'İngilizce–Türkçe çeviri ve kelime listesi', keys: ['@CeviriScreen:learnedWords', '@CeviriScreen:recentSearches'], icon: 'translate', group: 'Dil' },
+  { path: '/ahmetgpt', title: 'AhmetGPT', description: 'Yapay zekâ ile sohbet et', keys: ['@AhmetGPT:chats', '@AhmetGPT:currentChatId'], icon: 'chat', group: 'Dil' },
+  { path: '/tts', title: 'Metin Okuma', description: 'Yazdığın metni sesli dinle', keys: ['@TtsScreen:text', '@TtsScreen:settings'], icon: 'volume', group: 'Dil' },
+  { path: '/metinanaliz', title: 'Metin Analizi', description: 'Kelime, karakter ve okuma süresi', keys: ['@MetinAnaliz:text'], icon: 'text', group: 'Dil' },
+  { path: '/ortalama', title: 'Ortalama', description: 'Vize ve final notuyla ortalama hesapla', keys: ['@OrtalamaApp:vizeYuzde', '@OrtalamaApp:finalYuzde', '@OrtalamaApp:passingAverage', '@OrtalamaApp:minFinalGrade'], icon: 'calculator', group: 'Hesap' },
+  { path: '/kredi-karti-asgari', title: 'Kredi Kartı Asgari', description: 'Asgari ödeme tutarını hesapla', keys: [], icon: 'card', group: 'Hesap' },
+  { path: '/kredi-karti-gecikme', title: 'Kredi Kartı Gecikme', description: 'Gecikme faizini hesapla', keys: [], icon: 'clock', group: 'Hesap' },
+  { path: '/taksitli-nakit-avans', title: 'Taksitli Nakit Avans', description: 'Nakit avans taksitlerini hesapla', keys: [], icon: 'cash', group: 'Hesap' },
+  { path: '/borc-hesaplayici', title: 'Borç Hesaplayıcı', description: 'Kart borçlarını, asgari ödemeyi ve borç kapanma planını gör', keys: ['@Finance:debtPlanner'], icon: 'target', group: 'Hesap' },
+  { path: '/altin-doviz', title: 'Altın & Döviz', description: 'Altınların ve dövizlerin güncel kurla kaç TL ediyor', keys: ['@Wallet:holdings'], icon: 'coins', group: 'Hesap' },
+  { path: '/arsiv', title: 'Arşiv', description: 'Silinen, tamamlanan ve geçmiş kayıtlar', keys: ['@Archive:items'], icon: 'archive', group: 'Veri' },
+  { path: '/yedekler', title: 'Yedekler', description: 'Yedek al ve geri yükle', keys: [], icon: 'cloud', group: 'Veri' },
 ];
 
 export function ToolIcon({ name, className }: { name: IconName; className?: string }) {
@@ -133,6 +145,22 @@ export function ToolIcon({ name, className }: { name: IconName; className?: stri
       return <svg {...commonProps}><path d="m8 6.5 8 0" /><path d="m9 6.5 1.2 4.6" /><path d="m15 6.5-1.2 4.6" /><path d="M12 11.1v8.4" /><path d="m9.8 11.1 2.2 1.8 2.2-1.8" /></svg>;
     case 'refresh':
       return <svg {...commonProps}><path d="M20 11a8 8 0 1 0 1.2 4.2" /><path d="M20 4v7h-7" /></svg>;
+    case 'archive':
+      return <svg {...commonProps}><rect x="3.5" y="4.5" width="17" height="4.5" rx="1.5" /><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9" /><path d="M10 13h4" /></svg>;
+    case 'cloud':
+      return <svg {...commonProps}><path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6 10.2a4.2 4.2 0 0 0 1 8.3" /><path d="M12 16v-5" /><path d="m9.8 13 2.2-2.2 2.2 2.2" /></svg>;
+    case 'cash':
+      return <svg {...commonProps}><rect x="3" y="6.5" width="18" height="11" rx="2" /><circle cx="12" cy="12" r="2.5" /><path d="M6.5 10v4M17.5 10v4" /></svg>;
+    case 'coins':
+      return <svg {...commonProps}><circle cx="9" cy="9" r="5.5" /><path d="M15.4 9.6a5.5 5.5 0 1 1-5.8 5.8" /><path d="M9 6.8v4.4" /></svg>;
+    case 'dice':
+      return <svg {...commonProps}><rect x="4" y="4" width="16" height="16" rx="3.5" /><path d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01" strokeWidth={2.6} /></svg>;
+    case 'menu':
+      return <svg {...commonProps}><path d="M4 7h16M4 12h16M4 17h16" /></svg>;
+    case 'search':
+      return <svg {...commonProps}><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg>;
+    case 'close':
+      return <svg {...commonProps}><path d="M6 6l12 12M18 6 6 18" /></svg>;
   }
 }
 
@@ -352,6 +380,11 @@ export interface CinemaItem {
   createdAt: number;
   startedAt?: number;
   finishedAt?: number;
+  /** Optional TMDb match (set when added from TMDb or matched in the detail sheet). */
+  tmdbId?: number;
+  tmdbType?: 'movie' | 'tv';
+  /** Optional IMDb id (tt…), set when added from OMDb search. */
+  imdbId?: string;
 }
 
 export interface BookItem {
@@ -366,6 +399,8 @@ export interface BookItem {
   isFavorite?: boolean;
   wouldRevisit?: boolean;
   note?: string;
+  /** Optional, filled from Google Books / Open Library when available. */
+  pageCount?: number;
   createdAt: number;
   startedAt?: number;
   finishedAt?: number;
@@ -433,6 +468,7 @@ export const TURKISH_HOLIDAYS_CALENDAR_ID = 'tr.turkish#holiday@group.v.calendar
 export const OMDB_API_URL = String(import.meta.env.VITE_OMDB_API_URL || (WORKER_BASE_URL ? `${WORKER_BASE_URL}/omdb` : '')).trim();
 export const TMDB_DISCOVER_API_URL = String(import.meta.env.VITE_TMDB_DISCOVER_API_URL || (WORKER_BASE_URL ? `${WORKER_BASE_URL}/tmdb/discover` : '')).trim();
 export const CARD_RATES_API_URL = String(import.meta.env.VITE_CARD_RATES_API_URL || (WORKER_BASE_URL ? `${WORKER_BASE_URL}/card-rates` : '')).trim();
+export const MARKET_RATES_API_URL = String(import.meta.env.VITE_MARKET_RATES_API_URL || (WORKER_BASE_URL ? `${WORKER_BASE_URL}/market-rates` : '')).trim();
 
 export const CHATS_STORAGE_KEY = '@AhmetGPT:chats';
 export const CURRENT_CHAT_ID_KEY = '@AhmetGPT:currentChatId';
@@ -449,7 +485,8 @@ export const CREDIT_CARD_MIN_DRAFT_KEY = '@Finance:krediKartiAsgariDraft';
 export const CREDIT_CARD_DELAY_DRAFT_KEY = '@Finance:krediKartiGecikmeDraft';
 export const CASH_ADVANCE_DRAFT_KEY = '@Finance:taksitliNakitAvansDraft';
 export const NOTES_TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
-export const HIDDEN_ROLE_PROMPT = "Sana bir rol vereceğim. Sen benim en kankamsın. Adın AhmetGPT. Benimle konuşurken samimi, biraz argolu ve esprili bir dil kullanabilirsin.";
+// Same persona text as the mobile app (recto/app/(tabs)/ahmetgpt.tsx); keep both identical.
+export const HIDDEN_ROLE_PROMPT = "Sana bir rol vereceğim. Sen benim en kankamsın. Adın AhmetGPT. Benimle konuşurken samimi, biraz argolu ve esprili bir dil kullanabilirsin. Ben de seninle bu şekilde konuşacağım. Ciddi veya resmi olmana gerek yok. Sana şu hitaplarla seslenebilirim sen de bana onlarla seslenebilirsin: Ahmet, Kanka, Knk, Babinyo, Bro, Kanks, Babuş, Hocam, Gardaşım, Reis, Patron, Kuzen";
 export const GOAL_KEY = '@HomeScreen:goal';
 export const WEEKLY_CHECKLIST_KEY = '@HomeScreen:weeklyChecklist';
 export const COUNTDOWNS_ARRAY_KEY = '@HomeScreen:countdownsArray';
@@ -514,12 +551,18 @@ export const getFixedEventQuickLookTitle = (title: string, type?: FixedAnnualEve
   return getFixedEventDisplayTitle(title, type);
 };
 
+// Next date (today counts) of a fixed annual date; Feb 29 falls on Feb 28 in non-leap years.
 export const getNextFixedAnnualEventDate = (month: string, day: string, todayDateKey: string) => {
   const normalizedMonth = month.padStart(2, '0');
   const normalizedDay = day.padStart(2, '0');
   const currentYear = Number(todayDateKey.slice(0, 4));
-  const currentYearDate = `${currentYear}-${normalizedMonth}-${normalizedDay}`;
-  return currentYearDate > todayDateKey ? currentYearDate : `${currentYear + 1}-${normalizedMonth}-${normalizedDay}`;
+  const dateForYear = (year: number) => {
+    const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+    const safeDay = normalizedMonth === '02' && normalizedDay === '29' && !isLeap ? '28' : normalizedDay;
+    return `${year}-${normalizedMonth}-${safeDay}`;
+  };
+  const currentYearDate = dateForYear(currentYear);
+  return currentYearDate >= todayDateKey ? currentYearDate : dateForYear(currentYear + 1);
 };
 
 export const getSourceChipClassName = (source: string) => {
@@ -569,19 +612,26 @@ export const getTurkishPossessiveName = (value: string) => {
   return `${normalized}'${suffix}`;
 };
 
+/**
+ * Normalizes the core note fields and keeps every other field (updatedAt, color, fields added by
+ * newer app versions) untouched, so a round-trip through this function never drops data.
+ */
 export const normalizeNote = (note: Partial<NoteItem>): NoteItem => {
   const parsedFromId = Number(note.id);
   const createdAt =
     typeof note.createdAt === 'number' && !Number.isNaN(note.createdAt)
       ? note.createdAt
       : (!Number.isNaN(parsedFromId) && parsedFromId > 0 ? parsedFromId : Date.now());
-  return {
+  const normalized: NoteItem = {
+    ...(note && typeof note === 'object' ? note : {}),
     id: String(note.id || Date.now()),
     title: typeof note.title === 'string' && note.title.trim() ? note.title : undefined,
     content: typeof note.content === 'string' ? note.content : '',
     createdAt,
     isPinned: Boolean(note.isPinned),
   };
+  if (normalized.title === undefined) delete normalized.title;
+  return normalized;
 };
 
 export const loadNoteDraft = () => {
@@ -713,7 +763,8 @@ export const fetchWithWorkerAuth = async (input: string, init?: RequestInit) => 
     const token = await auth.currentUser.getIdToken();
     headers.set('Authorization', `Bearer ${token}`);
   }
-  return fetch(input, { ...init, headers });
+  // Live data (weather, rates, AI): always go to the network, never the HTTP cache.
+  return fetch(input, { cache: 'no-store', ...init, headers });
 };
 
 const parseKnownCinemaStatus = (status?: string): CinemaItem['status'] | null => {
@@ -803,43 +854,120 @@ export const normalizePersonalRating = (value: unknown) => {
   return undefined;
 };
 
-export const normalizeCinemaItem = (item: Partial<CinemaItem>): CinemaItem | null => {
-  const title = typeof item.title === 'string' ? item.title.trim() : '';
+/*
+ * Cinema data rules — keep IDENTICAL to the mobile app (recto components/screens/sinema/cinemaModel.ts):
+ * - The normalizer never deletes data: unknown fields are preserved ({...item}), dates / rating /
+ *   note are kept on every status, and no date is invented (an "İzledim" item may have no dates).
+ * - Personal rating: any number 0–10 (decimals allowed, never rounded); anything else is "no rating".
+ * - Only an explicit user status change (applyCinemaStatusChange) clears dates, and the UI offers undo.
+ */
+const toCinemaTimestamp = (value: unknown): number | undefined => {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : undefined;
+  if (typeof value === 'string' && value.trim()) {
+    const trimmed = value.trim();
+    const numeric = Number(trimmed);
+    if (Number.isFinite(numeric)) return numeric > 0 ? numeric : undefined;
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }
+  return undefined;
+};
+
+const toCinemaText = (value: unknown): string | undefined => {
+  if (typeof value === 'string') return value.trim() || undefined;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return undefined;
+};
+
+/** Personal rating for cinema items: 0–10, decimals kept as entered (no rounding). */
+export const normalizeCinemaRating = (value: unknown): number | undefined => {
+  let numeric: number;
+  if (typeof value === 'number') {
+    numeric = value;
+  } else if (typeof value === 'string') {
+    const trimmed = value.trim().replace(',', '.');
+    if (!trimmed) return undefined;
+    numeric = Number(trimmed);
+  } else {
+    return undefined;
+  }
+  if (!Number.isFinite(numeric) || numeric < 0 || numeric > 10) return undefined;
+  return numeric;
+};
+
+/**
+ * Fallback id for a stored record (book / cinema item) that has no usable id. `index` is the
+ * record's position in the stored (raw, unfiltered) list and `title` its trimmed title, so every
+ * reader — this app and the mobile app — derives the same id for the same record instead of a
+ * random one per load. KEEP IDENTICAL to the mobile app: `legacy-${index}-${title}`.
+ */
+export const legacyFallbackId = (index: number, title: string) => `legacy-${index}-${title}`;
+
+/** Usable stored id: non-empty string, or a finite number as string; otherwise ''. */
+const readStoredRecordId = (value: unknown) =>
+  typeof value === 'string' && value ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
+
+/** `index`: position in the stored list (see legacyFallbackId); without it a missing id stays random. */
+export const normalizeCinemaItem = (input: Partial<CinemaItem> | null | undefined, index?: number): CinemaItem | null => {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const item = input as Partial<CinemaItem> & Record<string, unknown>;
+  const title = toCinemaText(item.title) || '';
   if (!title) return null;
-  const now = Date.now();
-  const category = normalizeCinemaCategory(item.category);
-  const startedAt = typeof item.startedAt === 'number' ? item.startedAt : undefined;
-  const finishedAt = typeof item.finishedAt === 'number' ? item.finishedAt : undefined;
-  const personalRating = normalizePersonalRating(item.personalRating);
-  const knownStatus = parseKnownCinemaStatus(item.status);
-  const status = knownStatus || (
+  const category = normalizeCinemaCategory(typeof item.category === 'string' ? item.category : undefined);
+  const startedAt = toCinemaTimestamp(item.startedAt);
+  const finishedAt = toCinemaTimestamp(item.finishedAt);
+  const personalRating = normalizeCinemaRating(item.personalRating);
+  const status = parseKnownCinemaStatus(typeof item.status === 'string' ? item.status : undefined) || (
     finishedAt
       ? 'İzledim'
       : startedAt
         ? 'İzliyorum'
-        : personalRating || item.wouldRevisit
+        : personalRating !== undefined || item.wouldRevisit
           ? 'İzledim'
           : 'İzleyeceğim'
   );
+  const rawCover = typeof item.coverUrl === 'string' ? item.coverUrl.trim() : '';
+  const tmdbId = Number(item.tmdbId);
+  const rawId = readStoredRecordId(item.id);
   return {
-    id: typeof item.id === 'string' ? item.id : `${Date.now()}-${Math.random()}`,
+    ...item,
+    id: rawId || (typeof index === 'number' ? legacyFallbackId(index, title) : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`),
     title,
     category,
-    year: typeof item.year === 'string' ? item.year.trim() || undefined : undefined,
-    duration: normalizeDurationByCategory(item.duration, category),
-    genre: typeof item.genre === 'string' ? item.genre.trim() || undefined : undefined,
-    imdbRating: typeof item.imdbRating === 'string' ? item.imdbRating.trim() || undefined : undefined,
-    coverUrl: normalizeUrl(item.coverUrl),
+    year: toCinemaText(item.year),
+    duration: normalizeDurationByCategory(toCinemaText(item.duration), category),
+    genre: toCinemaText(item.genre),
+    imdbRating: toCinemaText(item.imdbRating),
+    coverUrl: normalizeUrl(rawCover) || (rawCover && rawCover !== 'N/A' ? rawCover : undefined),
     status,
-    personalRating: status === 'İzleyeceğim' ? undefined : personalRating,
+    personalRating,
     isFavorite: Boolean(item.isFavorite),
-    wouldRevisit: status === 'İzleyeceğim' ? false : Boolean(item.wouldRevisit),
-    note: typeof item.note === 'string' ? item.note.trim() || undefined : undefined,
-    createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
-    startedAt: status === 'İzleyeceğim' ? undefined : startedAt || now,
-    finishedAt: status === 'İzledim' ? (startedAt && finishedAt && finishedAt < startedAt ? startedAt : finishedAt || now) : undefined,
+    wouldRevisit: Boolean(item.wouldRevisit),
+    note: toCinemaText(item.note),
+    createdAt: toCinemaTimestamp(item.createdAt) ?? Date.now(),
+    startedAt,
+    finishedAt,
+    tmdbId: Number.isInteger(tmdbId) && tmdbId > 0 ? tmdbId : undefined,
+    tmdbType: item.tmdbType === 'movie' || item.tmdbType === 'tv' ? item.tmdbType : undefined,
+    imdbId: toCinemaText(item.imdbId),
   };
 };
+
+/**
+ * Explicit status change by the user. "İzleyeceğim" clears both dates, "İzliyorum" clears the
+ * finish date (and starts today when no start date exists), "İzledim" finishes today when no
+ * finish date exists. Rating, note and every other field are kept. Callers offer undo when
+ * dates were cleared (see cinemaDatesDropped).
+ */
+export const applyCinemaStatusChange = (item: CinemaItem, status: CinemaItem['status'], now = Date.now()): CinemaItem => {
+  if (status === item.status) return item;
+  if (status === 'İzleyeceğim') return { ...item, status, startedAt: undefined, finishedAt: undefined };
+  if (status === 'İzliyorum') return { ...item, status, startedAt: item.startedAt ?? now, finishedAt: undefined };
+  return { ...item, status, finishedAt: item.finishedAt ?? now };
+};
+
+export const cinemaDatesDropped = (previous: CinemaItem, next: CinemaItem) =>
+  Boolean((previous.startedAt && !next.startedAt) || (previous.finishedAt && !next.finishedAt));
 
 export const nextCinemaStatus = (status: CinemaItem['status']): CinemaItem['status'] => {
   if (status === 'İzleyeceğim') return 'İzliyorum';
@@ -847,51 +975,97 @@ export const nextCinemaStatus = (status: CinemaItem['status']): CinemaItem['stat
   return 'İzleyeceğim';
 };
 
-export const normalizeBookStatus = (status?: string): BookItem['status'] => {
-  if (status === 'Okuyorum' || status === 'Okudum') return status;
-  return 'Okuyacağım';
+/*
+ * Kitaplık data rules — keep IDENTICAL to the mobile app (recto: components/screens/kitaplik/KitaplikScreenModel.ts).
+ * - The normalizer never deletes user data: unknown fields are kept, dates are kept for every status.
+ * - Only an explicit status change (inferDatesByBookStatus) clears dates; the UI offers "Geri al".
+ * - The single legacy inference both apps share: an "Okuyorum" book without a start date gets "now".
+ *   "Okudum" books never get invented dates (imports keep whatever dates they had).
+ */
+
+/** Fixes text that was stored with a broken UTF-8 → Latin-1 round trip by an old build. */
+export const repairBookMojibake = (value: string) =>
+  value
+    .replace(/ÄŸ/g, 'ğ')
+    .replace(/Ä±/g, 'ı')
+    .replace(/Ä°/g, 'İ')
+    .replace(/ÅŸ/g, 'ş')
+    .replace(/ÅŽ/g, 'Ş')
+    .replace(/Ã¼/g, 'ü')
+    .replace(/Ãœ/g, 'Ü')
+    .replace(/Ã¶/g, 'ö')
+    .replace(/Ã–/g, 'Ö')
+    .replace(/Ã§/g, 'ç')
+    .replace(/Ã‡/g, 'Ç');
+
+/** Recognizes a status word (TR/EN, with or without Turkish characters); null when it is not one. */
+export const parseKnownBookStatus = (value?: unknown): BookItem['status'] | null => {
+  if (typeof value !== 'string') return null;
+  const normalized = repairBookMojibake(value).trim().toLocaleLowerCase('tr-TR');
+  if (!normalized) return null;
+  if (['okuyacağım', 'okuyacagim', 'okunacak', 'to read', 'to-read', 'want to read'].includes(normalized)) return 'Okuyacağım';
+  if (['okuyorum', 'okunuyor', 'reading', 'currently reading'].includes(normalized)) return 'Okuyorum';
+  if (['okudum', 'okundu', 'read', 'finished'].includes(normalized)) return 'Okudum';
+  return null;
 };
 
-export const inferDatesByBookStatus = (status: BookItem['status'], startedAt?: number, finishedAt?: number) => {
-  const now = Date.now();
-  if (status === 'Okudum') {
-    return {
-      startedAt: startedAt || now,
-      finishedAt: startedAt && finishedAt && finishedAt < startedAt ? startedAt : finishedAt || now,
-    };
-  }
-  if (status === 'Okuyorum') {
-    return {
-      startedAt: startedAt || now,
-      finishedAt: undefined,
-    };
-  }
-  return {
-    startedAt: undefined,
-    finishedAt: undefined,
-  };
+export const normalizeBookStatus = (status?: string): BookItem['status'] => parseKnownBookStatus(status) || 'Okuyacağım';
+
+/**
+ * Dates after an EXPLICIT status change (status chip, form, Anasayfa "Okumaya başla").
+ * Never called while loading data. To-read clears both dates, reading keeps/sets the start and
+ * clears the finish, read keeps the start and keeps/sets the finish.
+ */
+export const inferDatesByBookStatus = (status: BookItem['status'], startedAt?: number, finishedAt?: number, now = Date.now()) => {
+  if (status === 'Okudum') return { startedAt, finishedAt: finishedAt || now };
+  if (status === 'Okuyorum') return { startedAt: startedAt || now, finishedAt: undefined };
+  return { startedAt: undefined, finishedAt: undefined };
 };
 
-export const normalizeBook = (book: Partial<BookItem>): BookItem | null => {
+const normalizeBookTimestamp = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined);
+
+const normalizeBookCoverUrl = (value: unknown) => {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim().replace(/^[`"']+|[`"']+$/g, '').trim();
+  if (!trimmed || trimmed === 'N/A' || !/^https?:\/\//i.test(trimmed)) return undefined;
+  return trimmed.replace(/^http:\/\//i, 'https://');
+};
+
+export const normalizeBookPageCount = (value: unknown) => {
+  const numeric = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value.trim()) : NaN;
+  if (!Number.isFinite(numeric)) return undefined;
+  const rounded = Math.round(numeric);
+  return rounded > 0 && rounded <= 100000 ? rounded : undefined;
+};
+
+/** `index`: position in the stored list (see legacyFallbackId); without it a missing id stays random. */
+export const normalizeBook = (book: Partial<BookItem>, index?: number): BookItem | null => {
+  if (!book || typeof book !== 'object') return null;
   const title = typeof book.title === 'string' ? book.title.trim() : '';
   if (!title) return null;
   const status = normalizeBookStatus(book.status);
-  const inferredDates = inferDatesByBookStatus(status, typeof book.startedAt === 'number' ? book.startedAt : undefined, typeof book.finishedAt === 'number' ? book.finishedAt : undefined);
+  const startedAt = normalizeBookTimestamp(book.startedAt);
+  const finishedAt = normalizeBookTimestamp(book.finishedAt);
+  const rawId = readStoredRecordId((book as { id?: unknown }).id);
   return {
-    id: typeof book.id === 'string' ? book.id : `${Date.now()}-${Math.random()}`,
+    // Unknown / newer fields (from the mobile app or a later version) are always kept.
+    ...book,
+    id: rawId || (typeof index === 'number' ? legacyFallbackId(index, title) : `${Date.now()}-${Math.random()}`),
     title,
     author: typeof book.author === 'string' ? book.author.trim() || undefined : undefined,
-    category: typeof book.category === 'string' && book.category.trim() ? book.category.trim() : 'Genel',
+    category: typeof book.category === 'string' && book.category.trim() ? repairBookMojibake(book.category.trim()) : 'Genel',
     publisher: typeof book.publisher === 'string' ? book.publisher.trim() || undefined : undefined,
     status,
-    coverUrl: normalizeUrl(book.coverUrl),
-    personalRating: status === 'Okuyacağım' ? undefined : normalizePersonalRating(book.personalRating),
+    coverUrl: normalizeBookCoverUrl(book.coverUrl),
+    // Kept regardless of status so a status change never destroys the user's rating (one decimal).
+    personalRating: normalizePersonalRating(book.personalRating),
     isFavorite: Boolean(book.isFavorite),
-    wouldRevisit: status === 'Okuyacağım' ? false : Boolean(book.wouldRevisit),
+    wouldRevisit: Boolean(book.wouldRevisit),
     note: typeof book.note === 'string' ? book.note.trim() || undefined : undefined,
-    createdAt: typeof book.createdAt === 'number' ? book.createdAt : Date.now(),
-    startedAt: inferredDates.startedAt,
-    finishedAt: inferredDates.finishedAt,
+    pageCount: normalizeBookPageCount(book.pageCount),
+    createdAt: normalizeBookTimestamp(book.createdAt) || Date.now(),
+    startedAt: status === 'Okuyorum' && !startedAt ? Date.now() : startedAt,
+    finishedAt,
   };
 };
 
@@ -1061,42 +1235,77 @@ export const mapFirebaseAuthError = (error: unknown) => {
   return 'İşlem sırasında bir hata oluştu.';
 };
 
-export const fetchCreditCardRates = async (): Promise<CreditCardRates> => {
+export type CreditCardRatesSource = 'online' | 'default';
+
+export interface CreditCardRatesResult {
+  rates: CreditCardRates;
+  /** 'online' when rates came from the worker or TCMB; 'default' when every source failed. */
+  source: CreditCardRatesSource;
+}
+
+const toPositiveRate = (value: unknown, fallback: number) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+/** Like fetchCreditCardRates but also reports whether the rates are online or the built-in defaults. */
+export const fetchCreditCardRatesWithSource = async (): Promise<CreditCardRatesResult> => {
+  const fallback: CreditCardRatesResult = { rates: { ...DEFAULT_CREDIT_CARD_RATES }, source: 'default' };
   if (CARD_RATES_API_URL) {
     try {
       const response = await fetchWithWorkerAuth(CARD_RATES_API_URL);
       if (response.ok) {
         const data = await response.json();
-        return {
-          monthlyContractRate: Number(data?.monthlyContractRate || DEFAULT_CREDIT_CARD_RATES.monthlyContractRate),
-          monthlyDelayRate: Number(data?.monthlyDelayRate || DEFAULT_CREDIT_CARD_RATES.monthlyDelayRate),
-          monthlyCashAdvanceRate: Number(data?.monthlyCashAdvanceRate || DEFAULT_CREDIT_CARD_RATES.monthlyCashAdvanceRate),
-        };
+        const hasAnyRate = ['monthlyContractRate', 'monthlyDelayRate', 'monthlyCashAdvanceRate'].some((field) => {
+          const parsed = Number(data?.[field]);
+          return Number.isFinite(parsed) && parsed > 0;
+        });
+        if (hasAnyRate) {
+          const rates = {
+            monthlyContractRate: toPositiveRate(data?.monthlyContractRate, DEFAULT_CREDIT_CARD_RATES.monthlyContractRate),
+            monthlyDelayRate: toPositiveRate(data?.monthlyDelayRate, DEFAULT_CREDIT_CARD_RATES.monthlyDelayRate),
+            monthlyCashAdvanceRate: toPositiveRate(data?.monthlyCashAdvanceRate, DEFAULT_CREDIT_CARD_RATES.monthlyCashAdvanceRate),
+          };
+          // New workers say where the numbers came from; older ones return the defaults with 200,
+          // so identical-to-default values must not be reported as "online".
+          const isDefaultSet = data?.source === 'default' || (data?.source !== 'tcmb'
+            && rates.monthlyContractRate === DEFAULT_CREDIT_CARD_RATES.monthlyContractRate
+            && rates.monthlyDelayRate === DEFAULT_CREDIT_CARD_RATES.monthlyDelayRate
+            && rates.monthlyCashAdvanceRate === DEFAULT_CREDIT_CARD_RATES.monthlyCashAdvanceRate);
+          return { rates, source: isDefaultSet ? 'default' : 'online' };
+        }
       }
     } catch {
-      // Worker gecici olarak ulasilamazsa son care fallback'i koru.
+      // Worker geçici olarak ulaşılamazsa TCMB ve ardından varsayılan oranlara düş.
     }
   }
   try {
     const tcmbResponse = await fetch('https://www.tcmb.gov.tr/wps/wcm/connect/TR/TCMB+TR/Main+Menu/Istatistikler/Bankacilik+Verileri/Kredi_Karti_Islemlerinde_Uygulanacak_Azami_Faiz_Oranlari');
-    if (!tcmbResponse.ok) return DEFAULT_CREDIT_CARD_RATES;
+    if (!tcmbResponse.ok) return fallback;
     const html = await tcmbResponse.text();
     const rows = html.match(/<tr[\s\S]*?<\/tr>/gi) || [];
     for (const row of rows) {
-      if (!/\d{1,2}\/\d{1,2}\/\d{4}/.test(row)) continue;
+      if (!/\d{1,2}[./]\d{1,2}[./]\d{4}/.test(row)) continue;
       const cleaned = row.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
       const values = cleaned.match(/\d+,\d+/g) || [];
       if (values.length < 8) continue;
       const parsed = values.map((item) => Number(item.replace(',', '.')));
       if (parsed.some((item) => !Number.isFinite(item))) continue;
+      if ([parsed[1], parsed[2], parsed[7]].some((item) => !(item > 0 && item <= 20))) continue;
       return {
-        monthlyContractRate: parsed[1],
-        monthlyDelayRate: parsed[2],
-        monthlyCashAdvanceRate: parsed[7],
+        rates: {
+          monthlyContractRate: parsed[1],
+          monthlyDelayRate: parsed[2],
+          monthlyCashAdvanceRate: parsed[7],
+        },
+        source: 'online',
       };
     }
   } catch {
-    return DEFAULT_CREDIT_CARD_RATES;
+    return fallback;
   }
-  return DEFAULT_CREDIT_CARD_RATES;
+  return fallback;
 };
+
+/** Backward-compatible wrapper: returns only the rates (defaults when offline). */
+export const fetchCreditCardRates = async (): Promise<CreditCardRates> => (await fetchCreditCardRatesWithSource()).rates;

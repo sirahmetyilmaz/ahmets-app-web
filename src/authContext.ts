@@ -7,6 +7,8 @@ export interface AuthContextValue {
   user: User | null;
   loading: boolean;
   syncing: boolean;
+  /** Changes whenever synced keys in localStorage were replaced by newer cloud data. */
+  dataChange: { version: number; keys: string[] };
   lastSyncAt: number | null;
   pendingSyncCount: number;
   syncError: string | null;

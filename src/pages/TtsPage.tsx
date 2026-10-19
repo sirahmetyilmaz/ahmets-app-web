@@ -1,600 +1,977 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../authContext';
-import { collapseBuiltInSpecialDaysForList, resolveBuiltInSpecialDaysForYears } from '../builtInSpecialDays';
-import { auth, firebaseEnabled } from '../firebase';
-import type { SyncStorageKey } from '../syncKeys';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { TTS_SETTINGS_KEY, TTS_TEXT_KEY, copyText, saveJson } from '../app/shared';
+import { notifyStorageRestored, useStorageRestoreListener } from '../app/storageRestoreEvent';
+import { useToast } from '../components/Toast';
 import {
-  tools, ToolIcon, WORKER_BASE_URL, OPENROUTER_MODEL, DEEPL_TRANSLATE_URL, AI_CHAT_API_URL, WEATHER_API_URL, GOOGLE_CALENDAR_API_URL,
-  TURKISH_HOLIDAYS_CALENDAR_ID, OMDB_API_URL, CARD_RATES_API_URL, CHATS_STORAGE_KEY, CURRENT_CHAT_ID_KEY, LEARNED_WORDS_KEY, RECENT_SEARCHES_KEY, NOTES_ARRAY_KEY,
-  NOTES_TRASH_KEY, NOTES_DRAFT_KEY, HOME_DRAFT_KEY, CALENDAR_DRAFT_KEY, SINEMA_DRAFT_KEY, KITAPLIK_DRAFT_KEY, CREDIT_CARD_MIN_DRAFT_KEY, CREDIT_CARD_DELAY_DRAFT_KEY,
-  CASH_ADVANCE_DRAFT_KEY, NOTES_TRASH_RETENTION_MS, HIDDEN_ROLE_PROMPT, GOAL_KEY, WEEKLY_CHECKLIST_KEY, COUNTDOWNS_ARRAY_KEY, CUSTOM_EVENTS_KEY, FIXED_ANNUAL_EVENTS_KEY,
-  ORTALAMA_VIZE_YUZDE_KEY, ORTALAMA_FINAL_YUZDE_KEY, ORTALAMA_PASSING_AVERAGE_KEY, ORTALAMA_MIN_FINAL_GRADE_KEY, TTS_TEXT_KEY, TTS_SETTINGS_KEY, CEKILIS_STATE_KEY, SINEMA_LIST_KEY,
-  KITAPLIK_BOOKS_KEY, METIN_ANALIZ_TEXT_KEY, WEATHER_CITY_KEY, WEATHER_DISTRICT_KEY, WEATHER_NEIGHBORHOOD_KEY, HOME_USER_NAME_KEY, DEFAULT_CREDIT_CARD_RATES, loadJson,
-  saveJson, getFixedEventTypeLabel, getFixedEventDisplayTitle, getFixedEventQuickLookTitle, getNextFixedAnnualEventDate, getSourceChipClassName, getFixedEventChipClassName, getSourceChipLabel,
-  getTurkishPossessiveName, normalizeNote, loadNoteDraft, getTodayDateKey, downloadTextFile, copyText, chunkSpeechText, normalizeUrl,
-  normalizeBookSuggestionToken, dedupeBookSuggestions, fetchWithWorkerAuth, normalizeCinemaStatus, normalizeCinemaCategory, formatMinutesLabel, normalizeDurationByCategory, formatTimestamp,
-  normalizeCinemaItem, nextCinemaStatus, normalizeBookStatus, inferDatesByBookStatus, normalizeBook, getNextBookStatus, parseDurationToMinutes, getGreetingByHour,
-  getSeasonInfo, getOutfitSuggestion, formatHourMinuteInput, isValidHourMinute, toMinuteValue, formatDateTurkish, formatDateRangeTurkish, formatDateTimeTurkish,
-  getDailyStableIndex, pickDailyStableItem, normalizeLocationText, buildLocationLabel, mapFirebaseAuthError, fetchCreditCardRates
-} from '../app/shared';
-import type {
-  ToolDefinition, IconName, TranslationDirection, LearnedWordItem, RecentSearchItem, ApiHistoryItem, AhmetMessage, ChatSession,
-  NoteItem, DeletedNoteItem, GoalItem, WeeklyChecklistItem, CountdownItem, CustomEvent, FixedAnnualEvent, CekilisPersistedState,
-  CinemaDrawType, FilmLengthFilter, TtsPersistedSettings, CinemaItem, BookItem, BookCoverSuggestion, HomeWeather, HomeHourlyForecastItem,
-  UpcomingMonthlyEvent, CreditCardRates
-} from '../app/shared';
+  TTS_CURRENT_TEXT_ID, TTS_HANDOFF_KEY, TTS_LIBRARY_KEY, TTS_LIBRARY_MAX_BYTES, TTS_LIBRARY_WARN_BYTES, TTS_MAX_BOOKMARKS,
+  buildTextBlocks, clampPosition, countWords, deriveTitle, detectTextLanguage, estimateListenMinutes, findItemByText,
+  findNextSentenceStart, findPreviousSentenceStart, formatKilobytes, formatSpeed, getActiveItem, getBookmarkOwnerId,
+  getFallbackSpeechLang, getLanguageLabel, getProgressPercent, getSentenceStarts, getUtf8ByteLength, getVoicePreviewText,
+  getVoicesForLanguage, getWordRangeAt, langBase, makeSnippet, makeTtsId, parseTtsLibrary, parseTtsSettings,
+  resolveBookmarkPosition, resolveVoice, serializeTtsLibrary, type TextLanguage, type TtsBookmark, type TtsLibrary, type TtsLibraryItem,
+  type TtsSettings, type VoiceOption,
+} from './tts/ttsCore';
+import { useWebSpeech } from './tts/useWebSpeech';
+import { TtsReader } from './tts/TtsReader';
+import { TtsPlayerBar } from './tts/TtsPlayerBar';
+import { TtsVoiceModal } from './tts/TtsVoiceModal';
+import { TtsLibraryPanel, type ResolvedBookmark } from './tts/TtsLibraryPanel';
+
+/**
+ * '@TtsScreen:settings' is synced (every write is an upload): while speaking the position stays in a
+ * ref and is written on pause/stop/finish/page hide/unmount, plus at most once a minute as a safety net.
+ */
+const POSITION_PERSIST_INTERVAL_MS = 60_000;
+/** Device-local: the user chose "Otomatik" here, so the legacy shared `voice` is ignored on this device. */
+const VOICE_AUTO_LOCAL_KEY = '@TtsLocal:voiceAuto';
+
+const readVoiceAuto = () => {
+  try {
+    return localStorage.getItem(VOICE_AUTO_LOCAL_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
+const writeVoiceAuto = (auto: boolean) => {
+  try {
+    if (auto) localStorage.setItem(VOICE_AUTO_LOCAL_KEY, '1');
+    else localStorage.removeItem(VOICE_AUTO_LOCAL_KEY);
+  } catch {
+    // Optional preference.
+  }
+};
+
+/**
+ * The legacy shared `voice` is used only when it exists here AND its language matches the text
+ * language (ttsCore stays identical to the mobile copy, so the rule is applied before calling it),
+ * and never after the user picked "Otomatik" on this device.
+ */
+const getUsableLegacyVoiceId = (options: VoiceOption[], settings: TtsSettings, textLanguage: TextLanguage, voiceAuto: boolean) => {
+  if (voiceAuto || !settings.voice) return undefined;
+  const legacy = options.find((voice) => voice.id === settings.voice) || options.find((voice) => voice.name === settings.voice);
+  if (!legacy) return undefined;
+  if (textLanguage && langBase(legacy.lang) !== textLanguage) return undefined;
+  return settings.voice;
+};
+/** '@TtsScreen:text' is a synced document too (~900KB limit). */
+const MAX_TEXT_BYTES = 700 * 1024;
+const LARGE_TEXT_BYTES = 300 * 1024;
+
+type LibraryState = { library: TtsLibrary; ok: boolean };
+
+const readStoredLibrary = (): LibraryState => parseTtsLibrary(localStorage.getItem(TTS_LIBRARY_KEY));
+const readStoredSettings = () => parseTtsSettings(localStorage.getItem(TTS_SETTINGS_KEY));
+
+const getVoiceId = (voice: SpeechSynthesisVoice) => voice.voiceURI || voice.name;
+
+const toVoiceOption = (voice: SpeechSynthesisVoice): VoiceOption => ({
+  id: getVoiceId(voice),
+  name: voice.name,
+  lang: voice.lang,
+  local: voice.localService,
+  isDefault: voice.default,
+  quality: /natural|neural|premium|enhanced|online/i.test(voice.name) ? 2 : /google/i.test(voice.name) ? 1 : 0,
+});
+
+const withoutActiveId = (library: TtsLibrary): TtsLibrary => {
+  const next = { ...library };
+  delete next.activeId;
+  return next;
+};
+
+/** Item whose text is exactly the current text (active item first). */
+const getLinkedItem = (library: TtsLibrary, text: string) => {
+  const active = getActiveItem(library);
+  if (active && active.text === text) return active;
+  return findItemByText(library, text);
+};
+
+const moveCurrentBookmarks = (bookmarks: TtsBookmark[], text: string, toId: string) =>
+  bookmarks.map((bookmark) =>
+    bookmark.itemId === TTS_CURRENT_TEXT_ID && resolveBookmarkPosition(text, bookmark) !== null ? { ...bookmark, itemId: toId } : bookmark);
+
+const readFileAsText = (file: File, encoding: string) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error || new Error('read failed'));
+    reader.readAsText(file, encoding);
+  });
+
+const getVoiceCandidates = (voices: SpeechSynthesisVoice[], settings: TtsSettings, textLanguage: TextLanguage, voiceAuto: boolean) => {
+  const options = voices.map(toVoiceOption);
+  const resolved = resolveVoice(options, {
+    preferredId: settings.voiceWeb,
+    legacyId: getUsableLegacyVoiceId(options, settings, textLanguage, voiceAuto),
+    textLanguage,
+  });
+  const byId = (id: string) => voices.find((voice) => getVoiceId(voice) === id);
+  const list: Array<SpeechSynthesisVoice | undefined> = [];
+  if (resolved.voice) list.push(byId(resolved.voice.id));
+  const base = resolved.voice ? langBase(resolved.voice.lang) : textLanguage || 'tr';
+  getVoicesForLanguage(options, base).slice(0, 3).forEach((option) => list.push(byId(option.id)));
+  list.push(voices.find((voice) => voice.default));
+  const unique: Array<SpeechSynthesisVoice | undefined> = [];
+  list.forEach((voice) => {
+    if (voice && !unique.includes(voice)) unique.push(voice);
+  });
+  unique.push(undefined);
+  return unique;
+};
 
 export function TtsPage() {
-  const [text, setText] = useState(() => localStorage.getItem(TTS_TEXT_KEY) || '');
-  const [settings, setSettings] = useState<TtsPersistedSettings>(() => loadJson<TtsPersistedSettings>(TTS_SETTINGS_KEY, { speed: 1, voice: undefined, lastPosition: 0 }));
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [isPaused, setIsPaused] = useState(false);
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [ttsStatus, setTtsStatus] = useState('');
-  const [ttsError, setTtsError] = useState('');
-  const [currentWordRange, setCurrentWordRange] = useState<{ charIndex: number; charLength: number } | null>(null);
-  const [selection, setSelection] = useState({ start: 0, end: 0 });
-  const [isEditingText, setIsEditingText] = useState(false);
-  const [textBeforeEdit, setTextBeforeEdit] = useState('');
-  const textInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const currentWordRef = useRef<HTMLSpanElement | null>(null);
-  const speechSupported = typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
-  const textCharCount = text.length;
-  const textWordCount = text.trim() ? text.trim().split(/\s+/).filter(Boolean).length : 0;
-  const estimatedListenMinutes = textWordCount === 0 ? 0 : Math.max(1, Math.round((textWordCount / 150) / settings.speed));
-  const speechStopRequestedRef = useRef(false);
-  const speechRetryTimerRef = useRef<number | null>(null);
-  const speechStartGuardRef = useRef<number | null>(null);
-  const speechBoundaryGuardRef = useRef<number | null>(null);
-  const speechKeepAliveRef = useRef<number | null>(null);
-  const currentChunkIndexRef = useRef(0);
-  const currentChunkOffsetRef = useRef(0);
-  const speechChunksRef = useRef<Array<{ text: string; offset: number }>>([]);
-  const currentUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
-  const manualPauseRequestedRef = useRef(false);
-  const backgroundResumePendingRef = useRef(false);
+  const { showToast } = useToast();
+  const [text, setTextState] = useState(() => localStorage.getItem(TTS_TEXT_KEY) || '');
+  const [settings, setSettingsState] = useState<TtsSettings>(() => readStoredSettings());
+  const [libraryState, setLibraryState] = useState<LibraryState>(() => readStoredLibrary());
+  const [position, setPositionState] = useState(() =>
+    clampPosition(readStoredSettings().lastPosition, (localStorage.getItem(TTS_TEXT_KEY) || '').length));
+  const [isEditing, setIsEditing] = useState(() => !(localStorage.getItem(TTS_TEXT_KEY) || '').trim());
+  const [statusText, setStatusText] = useState('');
+  const [errorText, setErrorText] = useState('');
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [voiceAuto, setVoiceAuto] = useState(readVoiceAuto);
+  const voiceAutoRef = useRef(voiceAuto);
+  voiceAutoRef.current = voiceAuto;
+
   const textRef = useRef(text);
   const settingsRef = useRef(settings);
-  const isSpeakingRef = useRef(isSpeaking);
-  const isPausedRef = useRef(isPaused);
+  const libraryRef = useRef(libraryState);
+  const positionRef = useRef(position);
+  const positionDirtyRef = useRef(false);
+  const persistedAtRef = useRef(Date.now());
+  /** Position moved since it was last written into the linked library item. */
+  const itemPositionDirtyRef = useRef(false);
+  const editSnapshotRef = useRef<{ text: string; position: number } | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const seekTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const textLanguageRef = useRef<TextLanguage>(null);
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
 
-  useEffect(() => {
-    localStorage.setItem(TTS_TEXT_KEY, text);
-    textRef.current = text;
-  }, [text]);
+  // ---------------------------------------------------------------- persistence helpers
 
-  useEffect(() => {
-    saveJson(TTS_SETTINGS_KEY, settings);
-    settingsRef.current = settings;
-  }, [settings]);
-
-  useEffect(() => {
-    isSpeakingRef.current = isSpeaking;
-  }, [isSpeaking]);
-
-  useEffect(() => {
-    isPausedRef.current = isPaused;
-  }, [isPaused]);
-
-  useEffect(() => {
-    if (!speechSupported) return;
-    let voicePollAttempts = 0;
-    const loadVoices = () => {
-      const nextVoices = window.speechSynthesis.getVoices();
-      if (nextVoices.length > 0) setVoices(nextVoices);
-    };
-    loadVoices();
-    const pollVoices = window.setInterval(() => {
-      voicePollAttempts += 1;
-      loadVoices();
-      if (window.speechSynthesis.getVoices().length > 0 || voicePollAttempts >= 10) window.clearInterval(pollVoices);
-    }, 250);
-    window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
-    return () => {
-      window.clearInterval(pollVoices);
-      window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
-      window.speechSynthesis.cancel();
-    };
-  }, [speechSupported]);
-
-  useEffect(() => {
-    if (!settings.voice && voices.length > 0) {
-      const defaultVoice = voices.find((item) => item.lang.toLocaleLowerCase('tr-TR').startsWith('tr')) || voices[0];
-      if (defaultVoice) {
-        setSettings((prev) => ({ ...prev, voice: defaultVoice.name }));
-      }
+  const setText = (next: string) => {
+    textRef.current = next;
+    setTextState(next);
+    try {
+      localStorage.setItem(TTS_TEXT_KEY, next);
+    } catch {
+      showToast({ message: 'Metin kaydedilemedi: tarayıcı depolaması dolu.', tone: 'error' });
     }
-  }, [settings.voice, voices]);
+  };
 
-  useEffect(() => () => {
-    if (speechRetryTimerRef.current !== null) window.clearTimeout(speechRetryTimerRef.current);
-    if (speechStartGuardRef.current !== null) window.clearTimeout(speechStartGuardRef.current);
-    if (speechBoundaryGuardRef.current !== null) window.clearTimeout(speechBoundaryGuardRef.current);
-    if (speechKeepAliveRef.current !== null) window.clearInterval(speechKeepAliveRef.current);
+  const updateSettings = (patch: Partial<TtsSettings>) => {
+    const next: TtsSettings = { ...settingsRef.current, ...patch };
+    (Object.keys(patch) as Array<keyof TtsSettings>).forEach((key) => {
+      if (patch[key] === undefined) delete next[key];
+    });
+    settingsRef.current = next;
+    setSettingsState(next);
+    saveJson(TTS_SETTINGS_KEY, next);
+  };
+
+  // lastPosition lives in a synced key: word-by-word progress stays in a ref and is written at most every
+  // POSITION_PERSIST_INTERVAL_MS, plus on pause/stop/seek/unmount/page hide.
+  const commitPosition = () => {
+    positionDirtyRef.current = false;
+    persistedAtRef.current = Date.now();
+    if (settingsRef.current.lastPosition !== positionRef.current) updateSettings({ lastPosition: positionRef.current });
+  };
+
+  const movePosition = (next: number, persist: 'now' | 'throttle' | 'none') => {
+    positionRef.current = next;
+    positionDirtyRef.current = true;
+    itemPositionDirtyRef.current = true;
+    if (mountedRef.current) setPositionState(next);
+    if (persist === 'now' || (persist === 'throttle' && Date.now() - persistedAtRef.current >= POSITION_PERSIST_INTERVAL_MS)) {
+      commitPosition();
+    }
+  };
+
+  /** Writes the library (synchronously). Refuses unreadable data and growth past the sync limit. */
+  const commitLibrary = (next: TtsLibrary, options: { quiet?: boolean } = {}) => {
+    if (!libraryRef.current.ok) {
+      if (!options.quiet) showToast({ message: 'Kayıtlı metinler okunamadığı için değişiklik yapılmadı.', tone: 'error' });
+      return false;
+    }
+    const serialized = serializeTtsLibrary(next);
+    const bytes = getUtf8ByteLength(serialized);
+    const previousBytes = getUtf8ByteLength(serializeTtsLibrary(libraryRef.current.library));
+    if (bytes > TTS_LIBRARY_MAX_BYTES && bytes > previousBytes) {
+      if (!options.quiet) {
+        showToast({ message: `Kütüphane senkron sınırına ulaştı (${formatKilobytes(bytes)}). Önce eski metinleri silin.`, tone: 'error' });
+      }
+      return false;
+    }
+    try {
+      localStorage.setItem(TTS_LIBRARY_KEY, serialized);
+    } catch {
+      if (!options.quiet) showToast({ message: 'Tarayıcı depolaması dolu; kütüphane kaydedilemedi.', tone: 'error' });
+      return false;
+    }
+    libraryRef.current = { library: next, ok: true };
+    if (mountedRef.current) setLibraryState(libraryRef.current);
+    return true;
+  };
+
+  /**
+   * Saves the reading position into the linked library item. The library is one synced document,
+   * so this runs only on pause/stop/finish/text switch/page hide/unmount (not on seeks) and only
+   * when the position moved since the last write.
+   */
+  const syncItemPosition = () => {
+    if (!itemPositionDirtyRef.current) return;
+    if (!libraryRef.current.ok) return;
+    const library = libraryRef.current.library;
+    const linked = getLinkedItem(library, textRef.current);
+    itemPositionDirtyRef.current = false;
+    if (!linked || linked.lastPosition === positionRef.current) return;
+    commitLibrary({
+      ...library,
+      items: library.items.map((item) => (item.id === linked.id ? { ...item, lastPosition: positionRef.current } : item)),
+    }, { quiet: true });
+  };
+
+  const warnIfLarge = (bytes: number) => {
+    if (bytes >= TTS_LIBRARY_WARN_BYTES) {
+      showToast({ message: `Kütüphane ${formatKilobytes(bytes)} oldu. Senkron için ~900 KB sınırı var; eski metinleri silmeyi düşünün.`, tone: 'info' });
+    }
+  };
+
+  // ---------------------------------------------------------------- speech engine
+
+  const engine = useWebSpeech({
+    getText: () => textRef.current,
+    getRate: () => settingsRef.current.speed,
+    getVoiceCandidates: () => getVoiceCandidates(voicesRef.current, settingsRef.current, textLanguageRef.current, voiceAutoRef.current),
+    getFallbackLang: () => getFallbackSpeechLang(textLanguageRef.current),
+    onProgress: (next) => movePosition(next, 'throttle'),
+    onFinished: () => {
+      movePosition(0, 'now');
+      syncItemPosition();
+      setStatusText('Okuma tamamlandı.');
+    },
+    onFailed: (message) => {
+      setErrorText(message);
+      commitPosition();
+    },
+  });
+  voicesRef.current = engine.voices;
+
+  const textLanguage = useMemo(() => detectTextLanguage(text), [text]);
+  textLanguageRef.current = textLanguage;
+  const voiceOptions = useMemo(() => engine.voices.map(toVoiceOption), [engine.voices]);
+  const resolvedVoice = useMemo(
+    () => resolveVoice(voiceOptions, {
+      preferredId: settings.voiceWeb,
+      legacyId: getUsableLegacyVoiceId(voiceOptions, settings, textLanguage, voiceAuto),
+      textLanguage,
+    }),
+    [settings, textLanguage, voiceAuto, voiceOptions],
+  );
+  const blocks = useMemo(() => buildTextBlocks(text), [text]);
+  const sentenceStarts = useMemo(() => getSentenceStarts(text), [text]);
+  const wordCount = useMemo(() => countWords(text), [text]);
+  const isActive = engine.status === 'speaking' || engine.status === 'starting';
+  const library = libraryState.library;
+  const libraryBytes = useMemo(() => getUtf8ByteLength(serializeTtsLibrary(library)), [library]);
+  const activeItem = getActiveItem(library);
+  const linkedItem = getLinkedItem(library, text);
+  const saveState: 'linked' | 'modified' | 'unsaved' | 'empty' = !text.trim()
+    ? 'empty'
+    : linkedItem ? 'linked' : activeItem ? 'modified' : 'unsaved';
+  const bookmarkOwnerId = getBookmarkOwnerId(library, text);
+
+  const resolvedBookmarks: ResolvedBookmark[] = useMemo(() => library.bookmarks
+    .filter((bookmark) => bookmark.itemId === (linkedItem ? linkedItem.id : bookmarkOwnerId))
+    .map((bookmark) => ({ bookmark, position: resolveBookmarkPosition(text, bookmark) }))
+    .filter((entry): entry is { bookmark: TtsBookmark; position: number } => entry.position !== null)
+    .sort((left, right) => left.position - right.position)
+    .map((entry) => ({
+      ...entry,
+      preview: `${text.slice(entry.position, entry.position + 80).replace(/\s+/g, ' ').trim()}…`,
+      percent: getProgressPercent(entry.position, text.length),
+    })), [bookmarkOwnerId, library.bookmarks, linkedItem, text]);
+  const bookmarkPositions = useMemo(() => resolvedBookmarks.map((entry) => entry.position), [resolvedBookmarks]);
+
+  // ---------------------------------------------------------------- lifecycle
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (seekTimerRef.current !== null) window.clearTimeout(seekTimerRef.current);
+      // Flush the throttled position into the *stored* values (a cloud pull may have replaced them meanwhile),
+      // but only while the stored text is still this instance's text: after a remount / a newer text from
+      // another device this position belongs to a different text and must not be written.
+      const flushed: string[] = [];
+      try {
+        if ((localStorage.getItem(TTS_TEXT_KEY) || '') !== textRef.current) return;
+        if (positionDirtyRef.current) {
+          const storedSettings = readStoredSettings();
+          if (storedSettings.lastPosition !== positionRef.current) {
+            saveJson(TTS_SETTINGS_KEY, { ...storedSettings, lastPosition: positionRef.current });
+            flushed.push(TTS_SETTINGS_KEY);
+          }
+        }
+        if (itemPositionDirtyRef.current) {
+          const stored = readStoredLibrary();
+          const linked = stored.ok ? getLinkedItem(stored.library, textRef.current) : null;
+          if (stored.ok && linked && linked.lastPosition !== positionRef.current) {
+            localStorage.setItem(TTS_LIBRARY_KEY, serializeTtsLibrary({
+              ...stored.library,
+              items: stored.library.items.map((item) => (item.id === linked.id ? { ...item, lastPosition: positionRef.current } : item)),
+            }));
+            flushed.push(TTS_LIBRARY_KEY);
+          }
+        }
+      } catch {
+        // Best effort: storage full / unavailable.
+      } finally {
+        // A new page instance (remount) read storage before this flush: let it pick the position up.
+        if (flushed.length) window.setTimeout(() => notifyStorageRestored(flushed), 0);
+      }
+    };
   }, []);
 
-  useEffect(() => {
-    const handleBeforeUnload = () => {
-      localStorage.setItem(TTS_TEXT_KEY, textRef.current);
-      saveJson(TTS_SETTINGS_KEY, settingsRef.current);
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, []);
-
-  useEffect(() => {
-    if (settings.lastPosition <= text.length) return;
-    setSettings((prev) => ({ ...prev, lastPosition: text.length }));
-  }, [settings.lastPosition, text.length]);
-
-  useEffect(() => {
-    if (!isSpeaking || !currentWordRef.current) return;
-    currentWordRef.current.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
-  }, [currentWordRange, isSpeaking]);
-
-  const startSpeechSession = (requestedPosition?: number, reason?: string) => {
-    if (!speechSupported || !textRef.current.trim()) return;
-    if (speechRetryTimerRef.current !== null) {
-      window.clearTimeout(speechRetryTimerRef.current);
-      speechRetryTimerRef.current = null;
+  // Storage written outside this instance (late undo, flush of a replaced instance): reload from storage.
+  useStorageRestoreListener([TTS_TEXT_KEY, TTS_SETTINGS_KEY, TTS_LIBRARY_KEY], (keys) => {
+    if (keys.includes(TTS_LIBRARY_KEY)) {
+      libraryRef.current = readStoredLibrary();
+      setLibraryState(libraryRef.current);
     }
-    if (speechStartGuardRef.current !== null) {
-      window.clearTimeout(speechStartGuardRef.current);
-      speechStartGuardRef.current = null;
-    }
-    if (speechBoundaryGuardRef.current !== null) {
-      window.clearTimeout(speechBoundaryGuardRef.current);
-      speechBoundaryGuardRef.current = null;
-    }
-    const startPosition = typeof requestedPosition === 'number'
-      ? requestedPosition
-      : (settingsRef.current.lastPosition > 0 && settingsRef.current.lastPosition < textRef.current.length ? settingsRef.current.lastPosition : selection.start);
-    const safePosition = startPosition >= 0 && startPosition < textRef.current.length ? startPosition : 0;
-    speechStopRequestedRef.current = true;
-    window.speechSynthesis.cancel();
-    speechStopRequestedRef.current = false;
-    manualPauseRequestedRef.current = false;
-    backgroundResumePendingRef.current = false;
-    setCurrentWordRange(null);
-    setIsEditingText(false);
-    const nextChunks = buildSpeechChunks(textRef.current, safePosition);
-    if (nextChunks.length === 0) return;
-    speechChunksRef.current = nextChunks;
-    pushTtsDebugLog(`Chunk üretildi: ${nextChunks.length} parça.${reason ? ` Neden: ${reason}` : ''}`);
-    setTtsError('');
-    setTtsStatus('Okuma hazırlanıyor...');
-    speechRetryTimerRef.current = window.setTimeout(() => {
-      pushTtsDebugLog('İlk chunk gecikmeli olarak başlatılıyor.');
-      speakChunk(0);
-    }, 180);
-  };
-
-  useEffect(() => {
-    if (!speechSupported) return;
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        if (isSpeakingRef.current) {
-          backgroundResumePendingRef.current = true;
-          pushTtsDebugLog('Sekme arka plana geçti. Tarayıcı TTS akışını durdurabilir.');
-        }
-        return;
-      }
-      if (backgroundResumePendingRef.current && !manualPauseRequestedRef.current && textRef.current.trim()) {
-        pushTtsDebugLog('Sekme geri geldi. Okuma kaldığı yerden yeniden başlatılıyor.');
-        startSpeechSession(settingsRef.current.lastPosition, 'Sekme geri geldi');
-        return;
-      }
-      if (!manualPauseRequestedRef.current) window.speechSynthesis.resume();
-    };
-    const handleFocus = () => {
-      if (backgroundResumePendingRef.current && !manualPauseRequestedRef.current && textRef.current.trim()) {
-        pushTtsDebugLog('Pencere odaklandı. Okuma kaldığı yerden yeniden başlatılıyor.');
-        startSpeechSession(settingsRef.current.lastPosition, 'Pencere odaklandı');
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleFocus);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleFocus);
-    };
-  }, [selection.start, speechSupported]);
-
-  const resolveVoice = () => {
-    if (!settings.voice) return voices.find((item) => item.lang.toLocaleLowerCase('tr-TR').startsWith('tr')) || voices[0];
-    return voices.find((item) => item.name === settings.voice || item.voiceURI === settings.voice) || voices.find((item) => item.lang.toLocaleLowerCase('tr-TR').startsWith('tr')) || voices[0];
-  };
-
-  const describeVoice = (voice?: SpeechSynthesisVoice) => {
-    if (!voice) return 'Tarayıcı varsayılanı';
-    return `${voice.name} (${voice.lang})${voice.localService ? ' [local]' : ''}${voice.default ? ' [default]' : ''}`;
-  };
-
-  const pushTtsDebugLog = (_message: string) => {};
-
-  const resolveVoiceCandidates = () => {
-    const selectedVoice = resolveVoice();
-    const turkishLocalVoice = voices.find((item) => item.lang.toLocaleLowerCase('tr-TR').startsWith('tr') && item.localService);
-    const turkishVoice = voices.find((item) => item.lang.toLocaleLowerCase('tr-TR').startsWith('tr'));
-    const defaultLocalVoice = voices.find((item) => item.default && item.localService) || voices.find((item) => item.localService);
-    const defaultVoice = voices.find((item) => item.default) || voices[0];
-    const candidates = [selectedVoice, turkishLocalVoice, turkishVoice, defaultLocalVoice, defaultVoice, undefined];
-    const seen = new Set<string>();
-    return candidates.filter((voice) => {
-      const key = voice ? `${voice.voiceURI || voice.name}-${voice.lang}` : '__default__';
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  };
-
-  const persistLastPosition = (nextPosition: number) => {
-    setSettings((prev) => {
-      const nextSettings = { ...prev, lastPosition: nextPosition };
-      saveJson(TTS_SETTINGS_KEY, nextSettings);
-      return nextSettings;
-    });
-  };
-
-  const stopSpeaking = (resetToZero = false) => {
-    if (!speechSupported) return;
-    pushTtsDebugLog(`Durdur çağrıldı. resetToZero=${resetToZero ? 'evet' : 'hayır'}`);
-    speechStopRequestedRef.current = true;
-    manualPauseRequestedRef.current = false;
-    backgroundResumePendingRef.current = false;
-    if (speechRetryTimerRef.current !== null) {
-      window.clearTimeout(speechRetryTimerRef.current);
-      speechRetryTimerRef.current = null;
-    }
-    if (speechStartGuardRef.current !== null) {
-      window.clearTimeout(speechStartGuardRef.current);
-      speechStartGuardRef.current = null;
-    }
-    if (speechBoundaryGuardRef.current !== null) {
-      window.clearTimeout(speechBoundaryGuardRef.current);
-      speechBoundaryGuardRef.current = null;
-    }
-    if (speechKeepAliveRef.current !== null) {
-      window.clearInterval(speechKeepAliveRef.current);
-      speechKeepAliveRef.current = null;
-    }
-    currentUtteranceRef.current = null;
-    window.speechSynthesis.cancel();
-    setIsSpeaking(false);
-    setIsPaused(false);
-    setCurrentWordRange(null);
-    if (resetToZero) {
-      setSelection({ start: 0, end: 0 });
-      setSettings((prev) => ({ ...prev, lastPosition: 0 }));
-    }
-  };
-
-  const buildSpeechChunks = (value: string, startPosition: number) => {
-    const source = value.slice(startPosition);
-    const chunks = chunkSpeechText(source, 900);
-    let offset = startPosition;
-    return chunks.map((chunk) => {
-      const entry = { text: chunk, offset };
-      offset += chunk.length;
-      return entry;
-    });
-  };
-
-  const speakChunk = (index: number, voiceCandidateIndex = 0) => {
-    if (!speechSupported) return;
-    const chunkEntry = speechChunksRef.current[index];
-    if (!chunkEntry || speechStopRequestedRef.current) return;
-    const voiceCandidates = resolveVoiceCandidates();
-    const selectedVoice = voiceCandidates[Math.min(voiceCandidateIndex, Math.max(voiceCandidates.length - 1, 0))];
-    pushTtsDebugLog(`Chunk ${index + 1}/${speechChunksRef.current.length} için ses denemesi: ${describeVoice(selectedVoice)}`);
-    currentChunkIndexRef.current = index;
-    currentChunkOffsetRef.current = chunkEntry.offset;
-    const utterance = new SpeechSynthesisUtterance(chunkEntry.text);
-    utterance.rate = settings.speed;
-    utterance.pitch = 1;
-    utterance.volume = 1;
-    if (selectedVoice) {
-      utterance.lang = selectedVoice.lang || 'tr-TR';
-      utterance.voice = selectedVoice;
-    } else {
-      utterance.lang = 'tr-TR';
-    }
-    currentUtteranceRef.current = utterance;
-
-    utterance.onstart = () => {
-      pushTtsDebugLog(`onstart alındı. Ses: ${describeVoice(selectedVoice)}`);
-      if (speechStartGuardRef.current !== null) {
-        window.clearTimeout(speechStartGuardRef.current);
-        speechStartGuardRef.current = null;
-      }
-      if (speechKeepAliveRef.current !== null) {
-        window.clearInterval(speechKeepAliveRef.current);
-      }
-      speechKeepAliveRef.current = window.setInterval(() => {
-        if (speechStopRequestedRef.current || isPausedRef.current) return;
-        window.speechSynthesis.resume();
-      }, 800);
-      if (speechBoundaryGuardRef.current !== null) {
-        window.clearTimeout(speechBoundaryGuardRef.current);
-      }
-      speechBoundaryGuardRef.current = window.setTimeout(() => {
-        if (speechStopRequestedRef.current) return;
-        if (currentChunkIndexRef.current !== index) return;
-        const synth = window.speechSynthesis;
-        synth.resume();
-        if (!synth.speaking && !synth.pending && voiceCandidateIndex < voiceCandidates.length - 1) {
-          pushTtsDebugLog('Boundary guard sessiz kaldı, yeni ses adayı deneniyor.');
-          speakChunk(index, voiceCandidateIndex + 1);
-          return;
-        }
-        speechBoundaryGuardRef.current = null;
-      }, 1800);
-      setIsSpeaking(true);
-      setIsPaused(false);
-      setTtsError('');
-      setTtsStatus(`Okunuyor ${index + 1}/${speechChunksRef.current.length}`);
-    };
-    utterance.onboundary = (event: SpeechSynthesisEvent) => {
-      pushTtsDebugLog(`onboundary alındı. charIndex=${event.charIndex}`);
-      if (speechBoundaryGuardRef.current !== null) {
-        window.clearTimeout(speechBoundaryGuardRef.current);
-        speechBoundaryGuardRef.current = null;
-      }
-      const charIndex = currentChunkOffsetRef.current + event.charIndex;
-      const charLength = typeof event.charLength === 'number' && event.charLength > 0 ? event.charLength : 1;
-      setCurrentWordRange({ charIndex, charLength });
-      setSelection({ start: charIndex, end: charIndex });
-      persistLastPosition(charIndex);
-    };
-    utterance.onerror = (event: Event & { error?: string }) => {
-      if (speechStartGuardRef.current !== null) {
-        window.clearTimeout(speechStartGuardRef.current);
-        speechStartGuardRef.current = null;
-      }
-      if (speechBoundaryGuardRef.current !== null) {
-        window.clearTimeout(speechBoundaryGuardRef.current);
-        speechBoundaryGuardRef.current = null;
-      }
-      const errorCode = String(event.error || '').toLocaleLowerCase('tr-TR');
-      pushTtsDebugLog(`onerror alındı. code=${errorCode || 'unknown'} ses=${describeVoice(selectedVoice)}`);
-      if (speechStopRequestedRef.current) return;
-      if (manualPauseRequestedRef.current && (errorCode === 'interrupted' || errorCode === 'canceled')) {
-        pushTtsDebugLog('Manuel duraklatma sırasında gelen interrupted/canceled hatası yok sayıldı.');
-        return;
-      }
-      if (document.hidden && (errorCode === 'interrupted' || errorCode === 'canceled')) {
-        backgroundResumePendingRef.current = true;
-        setIsSpeaking(false);
-        setIsPaused(false);
-        setTtsStatus('Sekme arka planda durdu. Geri dönünce otomatik devam edecek.');
-        pushTtsDebugLog('Arka plan kesintisi algılandı; görünür olunca otomatik devam edilecek.');
-        return;
-      }
-      if (speechKeepAliveRef.current !== null) {
-        window.clearInterval(speechKeepAliveRef.current);
-        speechKeepAliveRef.current = null;
-      }
-      if (voiceCandidateIndex < voiceCandidates.length - 1) {
-        pushTtsDebugLog(`Bir sonraki ses adayına geçiliyor. Hata=${errorCode || 'unknown'}`);
-        speechRetryTimerRef.current = window.setTimeout(() => speakChunk(index, voiceCandidateIndex + 1), 180);
-        return;
-      }
-      currentUtteranceRef.current = null;
-      setIsSpeaking(false);
-      setIsPaused(false);
-      setTtsStatus('');
-      setTtsError('Metin okuma başlatılamadı. Tarayıcı ses ayarını veya seçili sesi kontrol edin.');
-      setCurrentWordRange(null);
-    };
-    utterance.onend = () => {
-      pushTtsDebugLog(`onend alındı. Chunk ${index + 1} tamamlandı.`);
-      if (speechStartGuardRef.current !== null) {
-        window.clearTimeout(speechStartGuardRef.current);
-        speechStartGuardRef.current = null;
-      }
-      if (speechBoundaryGuardRef.current !== null) {
-        window.clearTimeout(speechBoundaryGuardRef.current);
-        speechBoundaryGuardRef.current = null;
-      }
-      if (speechKeepAliveRef.current !== null) {
-        window.clearInterval(speechKeepAliveRef.current);
-        speechKeepAliveRef.current = null;
-      }
-      if (speechStopRequestedRef.current) return;
-      if (index < speechChunksRef.current.length - 1) {
-        speechRetryTimerRef.current = window.setTimeout(() => speakChunk(index + 1, 0), 30);
-        return;
-      }
-      currentUtteranceRef.current = null;
-      setIsSpeaking(false);
-      setIsPaused(false);
-      setCurrentWordRange(null);
-      setTtsStatus('Okuma tamamlandı.');
-      setSettings((prev) => ({ ...prev, lastPosition: 0 }));
-      setSelection({ start: 0, end: 0 });
-    };
-
-    const synth = window.speechSynthesis;
-    synth.resume();
-    pushTtsDebugLog(`speechSynthesis.speak çağrıldı. speaking=${synth.speaking} pending=${synth.pending} paused=${synth.paused}`);
-    synth.speak(utterance);
-    speechStartGuardRef.current = window.setTimeout(() => {
-      if (speechStopRequestedRef.current || isPausedRef.current) return;
-      if (currentChunkIndexRef.current !== index) return;
-      if (synth.speaking || synth.pending) return;
-      if (voiceCandidateIndex < voiceCandidates.length - 1) {
-        pushTtsDebugLog('Başlangıç guard tetiklendi, yeni ses adayı deneniyor.');
-        speakChunk(index, voiceCandidateIndex + 1);
-        return;
-      }
-      pushTtsDebugLog('Başlangıç guard başarısız: hiçbir ses konuşmayı başlatmadı.');
-      setIsSpeaking(false);
-      setTtsStatus('');
-      setTtsError('Metin okuma başlatılamadı. Tarayıcı ses ayarını veya seçili sesi kontrol edin.');
-    }, 1200);
-  };
-
-  const handleSpeak = () => {
-    if (!speechSupported || !text.trim()) return;
-    if (isPausedRef.current && speechChunksRef.current.length > 0) {
-      pushTtsDebugLog('Resume çağrıldı.');
-      speechStopRequestedRef.current = false;
-      manualPauseRequestedRef.current = false;
-      backgroundResumePendingRef.current = false;
-      window.speechSynthesis.resume();
-      setIsPaused(false);
-      setIsSpeaking(true);
-      setTtsError('');
-      setTtsStatus(`Okunuyor ${currentChunkIndexRef.current + 1}/${speechChunksRef.current.length}`);
+    if (!keys.includes(TTS_TEXT_KEY) && !keys.includes(TTS_SETTINGS_KEY)) return;
+    let storedText = textRef.current;
+    try {
+      storedText = localStorage.getItem(TTS_TEXT_KEY) || '';
+    } catch {
       return;
     }
-    pushTtsDebugLog(`Yeni okuma başlatılıyor. Metin uzunluğu=${text.length}, son konum=${settings.lastPosition}`);
-    startSpeechSession(undefined, 'Kullanıcı başlattı');
+    const storedSettings = readStoredSettings();
+    const textChanged = storedText !== textRef.current;
+    const active = engine.status === 'speaking' || engine.status === 'starting';
+    if (active && !textChanged) {
+      // Reading this very text right now: the live position is newer than the stored one.
+      settingsRef.current = { ...storedSettings, lastPosition: settingsRef.current.lastPosition };
+      setSettingsState(settingsRef.current);
+      return;
+    }
+    if (active) engine.stop();
+    textRef.current = storedText;
+    setTextState(storedText);
+    settingsRef.current = storedSettings;
+    setSettingsState(storedSettings);
+    const nextPosition = clampPosition(storedSettings.lastPosition, storedText.length);
+    positionRef.current = nextPosition;
+    positionDirtyRef.current = false;
+    itemPositionDirtyRef.current = false;
+    setPositionState(nextPosition);
+    if (textChanged) {
+      editSnapshotRef.current = null;
+      setIsEditing(!storedText.trim());
+    }
+  });
+
+  useEffect(() => {
+    const flush = () => {
+      commitPosition();
+      syncItemPosition();
+    };
+    const handleVisibility = () => {
+      if (document.hidden) flush();
+    };
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  });
+
+  // Text arriving from "Metin Analizi → Sesli oku".
+  useEffect(() => {
+    const handoff = localStorage.getItem(TTS_HANDOFF_KEY);
+    if (handoff === null) return;
+    localStorage.removeItem(TTS_HANDOFF_KEY);
+    if (!handoff.trim()) return;
+    replaceText(handoff, { autoSavePrevious: true, message: 'Metin Analizi’nden gelen metin açıldı.' });
+    // Runs once on mount.
+  }, []);
+
+  // Nothing to read: open the editor.
+  useEffect(() => {
+    if (!text.trim() && !isEditing) setIsEditing(true);
+  }, [isEditing, text]);
+
+  // ---------------------------------------------------------------- actions
+
+  const startFrom = (start: number) => {
+    setErrorText('');
+    setStatusText('');
+    const safe = start >= 0 && start < textRef.current.length ? start : 0;
+    if (engine.start(safe)) movePosition(safe, 'now');
   };
 
-  const handlePause = () => {
-    if (!speechSupported) return;
-    if (!isSpeakingRef.current) return;
-    pushTtsDebugLog('Pause çağrıldı.');
-    manualPauseRequestedRef.current = true;
-    backgroundResumePendingRef.current = false;
-    speechStopRequestedRef.current = false;
-    if (speechRetryTimerRef.current !== null) {
-      window.clearTimeout(speechRetryTimerRef.current);
-      speechRetryTimerRef.current = null;
+  const pauseReading = (message?: string) => {
+    if (engine.status === 'idle' && !isActive) return;
+    engine.pause();
+    commitPosition();
+    syncItemPosition();
+    if (message) setStatusText(message);
+  };
+
+  const handlePlayPause = () => {
+    if (!engine.supported) return;
+    if (isActive) {
+      pauseReading('Duraklatıldı.');
+      return;
     }
-    if (speechStartGuardRef.current !== null) {
-      window.clearTimeout(speechStartGuardRef.current);
-      speechStartGuardRef.current = null;
-    }
-    if (speechBoundaryGuardRef.current !== null) {
-      window.clearTimeout(speechBoundaryGuardRef.current);
-      speechBoundaryGuardRef.current = null;
-    }
-    if (speechKeepAliveRef.current !== null) {
-      window.clearInterval(speechKeepAliveRef.current);
-      speechKeepAliveRef.current = null;
-    }
-    window.speechSynthesis.pause();
-    setIsPaused(true);
-    setIsSpeaking(false);
-    setTtsStatus('Okuma duraklatıldı.');
-    persistLastPosition(settingsRef.current.lastPosition);
+    if (!textRef.current.trim()) return;
+    if (isEditing) finishEditing();
+    startFrom(positionRef.current < textRef.current.length ? positionRef.current : 0);
   };
 
   const handleStop = () => {
-    stopSpeaking(true);
-    setTtsStatus('Okuma durduruldu.');
+    engine.stop();
+    commitPosition();
+    syncItemPosition();
+    setStatusText(positionRef.current > 0 ? 'Durduruldu. Kaldığın yer saklandı.' : 'Durduruldu.');
   };
 
-  const handleToggleEditMode = () => {
-    if (isSpeaking) stopSpeaking(false);
-    if (!isEditingText) {
-      setTextBeforeEdit(text);
-      setIsEditingText(true);
-      window.setTimeout(() => textInputRef.current?.focus(), 0);
+  const handleRestart = () => {
+    if (isActive) {
+      startFrom(0);
       return;
     }
-    setIsEditingText(false);
+    movePosition(0, 'now');
+    setStatusText('Başa dönüldü.');
   };
 
-  const handleSaveEdit = () => {
-    setIsEditingText(false);
-    persistLastPosition(selection.start);
+  const seekTo = (target: number, options: { autoplay?: boolean; debounce?: boolean } = {}) => {
+    const length = textRef.current.length;
+    const clamped = clampPosition(target, length);
+    const snapped = getWordRangeAt(textRef.current, clamped)?.start ?? clamped;
+    if (options.debounce) {
+      // Slider drag: move the cursor now, restart / persist once the drag settles.
+      const restart = isActive || Boolean(options.autoplay);
+      movePosition(snapped, 'none');
+      if (seekTimerRef.current !== null) window.clearTimeout(seekTimerRef.current);
+      seekTimerRef.current = window.setTimeout(() => {
+        seekTimerRef.current = null;
+        if (restart) {
+          startFrom(positionRef.current);
+          return;
+        }
+        commitPosition();
+      }, 300);
+      return;
+    }
+    if (isActive || options.autoplay) {
+      startFrom(snapped);
+      return;
+    }
+    movePosition(snapped, 'now');
   };
 
-  const handleCancelEdit = () => {
-    setText(textBeforeEdit);
-    setIsEditingText(false);
-    setCurrentWordRange(null);
+  const handlePrevSentence = () => seekTo(findPreviousSentenceStart(sentenceStarts, positionRef.current));
+  const handleNextSentence = () => {
+    const next = findNextSentenceStart(sentenceStarts, positionRef.current);
+    if (next === null) {
+      setStatusText('Son cümledesin.');
+      return;
+    }
+    seekTo(next);
   };
 
-  const handleClearText = () => {
-    if (!text.trim()) return;
-    if (!window.confirm('Tüm metni silmek istediğinize emin misiniz?')) return;
-    stopSpeaking(true);
+  const handleSpeedChange = (speed: number) => {
+    if (speed === settingsRef.current.speed) return;
+    updateSettings({ speed });
+    engine.restartIfActive();
+  };
+
+  const handleVoiceSelect = (id: string | undefined) => {
+    // "Otomatik" (undefined) must really be automatic: the legacy shared voice is ignored from now on.
+    const auto = id === undefined;
+    writeVoiceAuto(auto);
+    voiceAutoRef.current = auto;
+    setVoiceAuto(auto);
+    updateSettings({ voiceWeb: id });
+    engine.restartIfActive();
+  };
+
+  const handleVoicePreview = (id: string) => {
+    const voice = engine.voices.find((item) => getVoiceId(item) === id);
+    if (voice) engine.preview(voice, getVoicePreviewText(voice.lang), settingsRef.current.speed);
+  };
+
+  // ---- editing
+
+  const beginEditing = () => {
+    if (isActive) pauseReading();
+    editSnapshotRef.current = { text: textRef.current, position: positionRef.current };
+    setIsEditing(true);
+    window.setTimeout(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      textarea.focus();
+      const caret = Math.min(positionRef.current, textarea.value.length);
+      textarea.setSelectionRange(caret, caret);
+    }, 0);
+  };
+
+  function finishEditing() {
+    const textarea = textareaRef.current;
+    const caret = textarea ? textarea.selectionStart : positionRef.current;
+    editSnapshotRef.current = null;
+    setIsEditing(false);
+    // The caret becomes the start point; caret at the very end means "from the beginning".
+    movePosition(caret >= textRef.current.length ? 0 : clampPosition(caret, textRef.current.length), 'now');
+  }
+
+  const cancelEditing = () => {
+    const snapshot = editSnapshotRef.current;
+    editSnapshotRef.current = null;
+    if (snapshot) {
+      setText(snapshot.text);
+      movePosition(clampPosition(snapshot.position, snapshot.text.length), 'now');
+    }
+    setIsEditing(false);
+  };
+
+  const handleEditorChange = (value: string) => {
+    if (getUtf8ByteLength(value) > MAX_TEXT_BYTES) {
+      showToast({ message: `Metin çok uzun (senkron sınırı). En fazla ~${formatKilobytes(MAX_TEXT_BYTES)}.`, tone: 'error' });
+      return;
+    }
+    setText(value);
+  };
+
+  // ---- replacing the whole text (import, paste, library, handoff)
+
+  function replaceText(newText: string, options: { position?: number; activeId?: string; autoSavePrevious?: boolean; message: string }) {
+    const previousText = textRef.current;
+    const previousPosition = positionRef.current;
+    const previousActiveId = libraryRef.current.library.activeId;
+    if (getUtf8ByteLength(newText) > MAX_TEXT_BYTES) {
+      showToast({ message: `Metin çok uzun (${formatKilobytes(getUtf8ByteLength(newText))}). En fazla ~${formatKilobytes(MAX_TEXT_BYTES)} okunabilir.`, tone: 'error' });
+      return;
+    }
+    engine.stop();
+    commitPosition();
+    syncItemPosition();
+    let savedPrevious = false;
+    if (options.autoSavePrevious && previousText.trim() && previousText !== newText && !findItemByText(libraryRef.current.library, previousText)) {
+      const current = libraryRef.current.library;
+      const now = Date.now();
+      const id = makeTtsId();
+      const item: TtsLibraryItem = { id, title: deriveTitle(previousText), text: previousText, lastPosition: previousPosition, createdAt: now, updatedAt: now };
+      savedPrevious = commitLibrary({ ...current, items: [item, ...current.items], bookmarks: moveCurrentBookmarks(current.bookmarks, previousText, id) }, { quiet: true });
+    }
+    const afterSave = libraryRef.current.library;
+    const nextLibrary = options.activeId ? { ...afterSave, activeId: options.activeId } : withoutActiveId(afterSave);
+    if (nextLibrary.activeId !== afterSave.activeId) commitLibrary(nextLibrary, { quiet: true });
+    editSnapshotRef.current = null;
+    setIsEditing(false);
+    setErrorText('');
+    setStatusText('');
+    setText(newText);
+    movePosition(clampPosition(options.position ?? 0, newText.length), 'now');
+    if (getUtf8ByteLength(newText) >= LARGE_TEXT_BYTES) {
+      showToast({ message: 'Metin oldukça uzun; senkron biraz yavaşlayabilir.', tone: 'info' });
+    }
+    const canUndo = Boolean(previousText.trim()) && !savedPrevious;
+    showToast({
+      message: savedPrevious ? `${options.message} Önceki metin kütüphaneye kaydedildi.` : options.message,
+      tone: 'success',
+      action: canUndo ? {
+        label: 'Geri al',
+        onAction: () => {
+          if (mountedRef.current) {
+            if (textRef.current !== newText) return;
+            engine.stop();
+            setText(previousText);
+            movePosition(clampPosition(previousPosition, previousText.length), 'now');
+            const latest = libraryRef.current.library;
+            if (previousActiveId && latest.items.some((item) => item.id === previousActiveId)) {
+              commitLibrary({ ...latest, activeId: previousActiveId }, { quiet: true });
+            }
+            return;
+          }
+          // The toast outlived the page: write storage directly, only if nothing changed meanwhile.
+          if ((localStorage.getItem(TTS_TEXT_KEY) || '') !== newText) return;
+          localStorage.setItem(TTS_TEXT_KEY, previousText);
+          saveJson(TTS_SETTINGS_KEY, { ...readStoredSettings(), lastPosition: previousPosition });
+          notifyStorageRestored([TTS_TEXT_KEY, TTS_SETTINGS_KEY]);
+        },
+      } : undefined,
+    });
+  }
+
+  const handleImportClick = () => fileInputRef.current?.click();
+
+  const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (file.size > MAX_TEXT_BYTES * 1.5) {
+      showToast({ message: `Dosya çok büyük (${formatKilobytes(file.size)}).`, tone: 'error' });
+      return;
+    }
+    try {
+      let content = await readFileAsText(file, 'utf-8');
+      // Old Turkish files are often Windows-1254; retry when UTF-8 decoding produced replacement characters.
+      if (content.includes('�')) {
+        try {
+          const legacy = await readFileAsText(file, 'windows-1254');
+          if (!legacy.includes('�')) content = legacy;
+        } catch {
+          // keep the UTF-8 result
+        }
+      }
+      content = content.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+      if (!content.trim()) {
+        showToast({ message: 'Dosya boş görünüyor.', tone: 'error' });
+        return;
+      }
+      replaceText(content, { message: `“${file.name}” içe aktarıldı.` });
+    } catch {
+      showToast({ message: 'Dosya okunamadı.', tone: 'error' });
+    }
+  };
+
+  const handlePaste = async () => {
+    if (!navigator.clipboard?.readText) {
+      showToast({ message: 'Tarayıcı panoya erişime izin vermiyor. “Düzenle”ye girip Ctrl+V ile yapıştırın.', tone: 'error' });
+      return;
+    }
+    try {
+      const clip = (await navigator.clipboard.readText()).replace(/\r\n?/g, '\n');
+      if (!clip.trim()) {
+        showToast({ message: 'Pano boş.', tone: 'info' });
+        return;
+      }
+      replaceText(clip, { message: 'Panodaki metin yapıştırıldı.' });
+    } catch {
+      showToast({ message: 'Panoya erişilemedi. “Düzenle”ye girip Ctrl+V ile yapıştırın.', tone: 'error' });
+    }
+  };
+
+  const handleCopy = async () => {
+    try {
+      await copyText(textRef.current);
+      showToast({ message: 'Metin kopyalandı.', tone: 'success' });
+    } catch {
+      showToast({ message: 'Metin kopyalanamadı.', tone: 'error' });
+    }
+  };
+
+  const handleClear = () => {
+    const previousText = textRef.current;
+    if (!previousText) return;
+    const previousPosition = positionRef.current;
+    const previousActiveId = libraryRef.current.library.activeId;
+    engine.stop();
+    syncItemPosition();
     setText('');
-    setTextBeforeEdit('');
-    setTtsStatus('');
-    setTtsError('');
+    movePosition(0, 'now');
+    if (previousActiveId) commitLibrary(withoutActiveId(libraryRef.current.library), { quiet: true });
+    editSnapshotRef.current = null;
+    setStatusText('');
+    setErrorText('');
+    showToast({
+      message: 'Metin temizlendi.',
+      action: {
+        label: 'Geri al',
+        onAction: () => {
+          if (mountedRef.current) {
+            if (textRef.current) return;
+            setText(previousText);
+            movePosition(clampPosition(previousPosition, previousText.length), 'now');
+            setIsEditing(false);
+            const latest = libraryRef.current.library;
+            if (previousActiveId && latest.items.some((item) => item.id === previousActiveId)) {
+              commitLibrary({ ...latest, activeId: previousActiveId }, { quiet: true });
+            }
+            return;
+          }
+          if (!localStorage.getItem(TTS_TEXT_KEY)) {
+            localStorage.setItem(TTS_TEXT_KEY, previousText);
+            saveJson(TTS_SETTINGS_KEY, { ...readStoredSettings(), lastPosition: previousPosition });
+            notifyStorageRestored([TTS_TEXT_KEY, TTS_SETTINGS_KEY]);
+          }
+        },
+      },
+    });
   };
 
-  const renderSpokenText = () => {
-    if (!currentWordRange || !text) return <p className="tts-display-text">{text || 'Metin burada görünecek.'}</p>;
-    const before = text.slice(0, currentWordRange.charIndex);
-    const current = text.slice(currentWordRange.charIndex, currentWordRange.charIndex + currentWordRange.charLength);
-    const after = text.slice(currentWordRange.charIndex + currentWordRange.charLength);
-    return (
-      <p className="tts-display-text">
-        {before}
-        <span ref={currentWordRef} className="tts-highlight">{current}</span>
-        {after}
-      </p>
-    );
+  // ---- library
+
+  const saveAsNew = () => {
+    const current = libraryRef.current.library;
+    const value = textRef.current;
+    if (!value.trim()) return;
+    const now = Date.now();
+    const id = makeTtsId();
+    const item: TtsLibraryItem = { id, title: deriveTitle(value), text: value, lastPosition: positionRef.current, createdAt: now, updatedAt: now };
+    const next: TtsLibrary = { ...current, items: [item, ...current.items], bookmarks: moveCurrentBookmarks(current.bookmarks, value, id), activeId: id };
+    if (commitLibrary(next)) {
+      showToast({ message: `“${item.title}” kaydedildi.`, tone: 'success' });
+      warnIfLarge(getUtf8ByteLength(serializeTtsLibrary(next)));
+    }
   };
+
+  const saveChanges = () => {
+    const current = libraryRef.current.library;
+    const active = getActiveItem(current);
+    const value = textRef.current;
+    if (!active || !value.trim()) {
+      saveAsNew();
+      return;
+    }
+    const next: TtsLibrary = {
+      ...current,
+      items: current.items.map((item) => (item.id === active.id ? { ...item, text: value, lastPosition: positionRef.current, updatedAt: Date.now() } : item)),
+      bookmarks: moveCurrentBookmarks(current.bookmarks, value, active.id),
+    };
+    if (commitLibrary(next)) {
+      showToast({ message: `“${active.title}” güncellendi.`, tone: 'success' });
+      warnIfLarge(getUtf8ByteLength(serializeTtsLibrary(next)));
+    }
+  };
+
+  const openItem = (id: string) => {
+    const item = libraryRef.current.library.items.find((entry) => entry.id === id);
+    if (!item) return;
+    if (getLinkedItem(libraryRef.current.library, textRef.current)?.id === id) {
+      if (libraryRef.current.library.activeId !== id) commitLibrary({ ...libraryRef.current.library, activeId: id }, { quiet: true });
+      return;
+    }
+    replaceText(item.text, { position: item.lastPosition || 0, activeId: item.id, autoSavePrevious: true, message: `“${item.title}” açıldı.` });
+  };
+
+  const renameItem = (id: string, title: string) => {
+    const current = libraryRef.current.library;
+    commitLibrary({ ...current, items: current.items.map((item) => (item.id === id ? { ...item, title, updatedAt: Date.now() } : item)) });
+  };
+
+  const deleteItem = (id: string) => {
+    const current = libraryRef.current.library;
+    const item = current.items.find((entry) => entry.id === id);
+    if (!item) return;
+    const removedBookmarks = current.bookmarks.filter((bookmark) => bookmark.itemId === id);
+    const wasActive = current.activeId === id;
+    const base: TtsLibrary = {
+      ...current,
+      items: current.items.filter((entry) => entry.id !== id),
+      bookmarks: current.bookmarks.filter((bookmark) => bookmark.itemId !== id),
+    };
+    if (!commitLibrary(wasActive ? withoutActiveId(base) : base)) return;
+    showToast({
+      message: `“${item.title}” silindi.`,
+      action: {
+        label: 'Geri al',
+        onAction: () => {
+          const latestState = mountedRef.current ? libraryRef.current : readStoredLibrary();
+          if (!latestState.ok) return;
+          const latest = latestState.library;
+          if (latest.items.some((entry) => entry.id === item.id)) return;
+          const existingBookmarkIds = new Set(latest.bookmarks.map((bookmark) => bookmark.id));
+          const restored: TtsLibrary = {
+            ...latest,
+            items: [...latest.items, item],
+            bookmarks: [...latest.bookmarks, ...removedBookmarks.filter((bookmark) => !existingBookmarkIds.has(bookmark.id))],
+          };
+          const currentText = mountedRef.current ? textRef.current : localStorage.getItem(TTS_TEXT_KEY) || '';
+          if (wasActive && !latest.activeId && currentText === item.text) restored.activeId = item.id;
+          if (mountedRef.current) commitLibrary(restored);
+          else {
+            localStorage.setItem(TTS_LIBRARY_KEY, serializeTtsLibrary(restored));
+            notifyStorageRestored(TTS_LIBRARY_KEY);
+          }
+        },
+      },
+    });
+  };
+
+  // ---- bookmarks
+
+  const addBookmark = () => {
+    const value = textRef.current;
+    if (!value.trim()) return;
+    const current = libraryRef.current.library;
+    const at = getWordRangeAt(value, positionRef.current < value.length ? positionRef.current : 0)?.start ?? 0;
+    if (resolvedBookmarks.some((entry) => Math.abs(entry.position - at) < 2)) {
+      showToast({ message: 'Bu konumda zaten bir yer imi var.', tone: 'info' });
+      return;
+    }
+    const owner = linkedItem ? linkedItem.id : bookmarkOwnerId;
+    // Drop stale bookmarks of earlier unsaved texts.
+    const kept = current.bookmarks.filter((bookmark) => bookmark.itemId !== TTS_CURRENT_TEXT_ID || owner !== TTS_CURRENT_TEXT_ID || resolveBookmarkPosition(value, bookmark) !== null);
+    if (kept.length >= TTS_MAX_BOOKMARKS) {
+      showToast({ message: 'Yer imi sınırına ulaşıldı. Eski yer imlerini silin.', tone: 'error' });
+      return;
+    }
+    const bookmark: TtsBookmark = { id: makeTtsId(), itemId: owner, position: at, snippet: makeSnippet(value, at), createdAt: Date.now() };
+    if (commitLibrary({ ...current, bookmarks: [...kept, bookmark] })) {
+      showToast({ message: `Yer imi eklendi (%${getProgressPercent(at, value.length)}).`, tone: 'success' });
+    }
+  };
+
+  const deleteBookmark = (id: string) => {
+    const current = libraryRef.current.library;
+    const bookmark = current.bookmarks.find((entry) => entry.id === id);
+    if (!bookmark) return;
+    if (!commitLibrary({ ...current, bookmarks: current.bookmarks.filter((entry) => entry.id !== id) })) return;
+    showToast({
+      message: 'Yer imi silindi.',
+      action: {
+        label: 'Geri al',
+        onAction: () => {
+          const latestState = mountedRef.current ? libraryRef.current : readStoredLibrary();
+          if (!latestState.ok || latestState.library.bookmarks.some((entry) => entry.id === id)) return;
+          const restored = { ...latestState.library, bookmarks: [...latestState.library.bookmarks, bookmark] };
+          if (mountedRef.current) commitLibrary(restored);
+          else {
+            localStorage.setItem(TTS_LIBRARY_KEY, serializeTtsLibrary(restored));
+            notifyStorageRestored(TTS_LIBRARY_KEY);
+          }
+        },
+      },
+    });
+  };
+
+  // ---------------------------------------------------------------- render
+
+  const progressPercent = getProgressPercent(position, text.length);
+  const canResume = position > 0 && position < text.length;
+  const highlightStart = isActive || engine.status === 'paused' || canResume
+    ? (isActive && engine.currentRange ? engine.currentRange.start : (canResume ? position : -1))
+    : -1;
+  const effectiveVoice = resolvedVoice.voice;
+  const voiceLabel = effectiveVoice
+    ? `${settings.voiceWeb ? '' : 'Otomatik · '}${effectiveVoice.name}`
+    : engine.voices.length ? 'Varsayılan ses' : 'Sesler yükleniyor…';
+  const voiceMismatch = Boolean(
+    settings.voiceWeb && effectiveVoice && textLanguage && resolvedVoice.source === 'preferred' && langBase(effectiveVoice.lang) !== textLanguage,
+  );
+  const listenMinutes = estimateListenMinutes(wordCount, settings.speed);
+  const engineStatusText = engine.status === 'starting'
+    ? 'Okuma hazırlanıyor…'
+    : engine.status === 'speaking'
+      ? `Okunuyor · ${formatSpeed(settings.speed)}`
+      : statusText;
 
   return (
-    <section>
-      <div className="utility-summary-grid">
-        <div className="utility-summary-card accent">
-          <span>Karakter</span>
-          <strong>{textCharCount}</strong>
-          <small>Metnin toplam karakter uzunluğu</small>
+    <section className="tts-page">
+      <header className="tts-header">
+        <div className="tts-header-title">
+          <h1>Metin Okuma</h1>
+          <p className="home-help-text">
+            {text.trim()
+              ? `${wordCount.toLocaleString('tr-TR')} kelime · ${text.length.toLocaleString('tr-TR')} karakter · ~${listenMinutes} dk dinleme`
+              : 'Metni yaz, yapıştır ya da .txt dosyası içe aktar.'}
+            {linkedItem ? ` · “${linkedItem.title}”` : ''}
+          </p>
         </div>
-        <div className="utility-summary-card">
-          <span>Kelime</span>
-          <strong>{textWordCount}</strong>
-          <small>Hızlı uzunluk ve yoğunluk ölçümü</small>
+        <div className="tts-toolbar" role="toolbar" aria-label="Metin işlemleri">
+          {isEditing ? (
+            <>
+              <button type="button" className="primary-btn home-btn slim" onClick={finishEditing} disabled={!text.trim()}>Bitti</button>
+              {editSnapshotRef.current ? <button type="button" className="secondary-btn home-btn slim" onClick={cancelEditing}>İptal</button> : null}
+            </>
+          ) : (
+            <button type="button" className="secondary-btn home-btn slim" onClick={beginEditing}>Düzenle</button>
+          )}
+          <button type="button" className="secondary-btn home-btn slim" onClick={handleImportClick}>.txt içe aktar</button>
+          <button type="button" className="secondary-btn home-btn slim" onClick={() => void handlePaste()}>Panodan yapıştır</button>
+          <button type="button" className="secondary-btn home-btn slim" onClick={() => void handleCopy()} disabled={!text.trim()}>Kopyala</button>
+          <button type="button" className="secondary-btn home-btn slim tts-danger-soft" onClick={handleClear} disabled={!text}>Temizle</button>
+          <input ref={fileInputRef} type="file" accept=".txt,text/plain" hidden onChange={(event) => void handleImportFile(event)} />
         </div>
-        <div className="utility-summary-card">
-          <span>Tahmini süre</span>
-          <strong>{estimatedListenMinutes} dk</strong>
-          <small>{settings.speed.toFixed(1)}x hız ve {voices.length} ses</small>
-        </div>
-      </div>
-      <div className="card tts-reader-shell">
-        {!speechSupported ? <div className="warning">Bu tarayıcı metin okuma API desteği sunmuyor.</div> : null}
-        {ttsStatus ? <div className="ok">{ttsStatus}</div> : null}
-        {ttsError ? <div className="error">{ttsError}</div> : null}
-        <div className="tts-stats-row muted">
-          <span>Konum: {settings.lastPosition}</span>
-          <span>{isEditingText ? 'Düzenleme modu açık' : isPaused ? 'Duraklatıldı' : 'Okuma modu'}</span>
-        </div>
-        <div className="row wrap tts-control-row">
-          <label className="row">
-            <span>Hız</span>
-            <input type="range" min="0.25" max="2" step="0.05" value={settings.speed} onChange={(event) => setSettings((prev) => ({ ...prev, speed: Number(event.target.value) }))} />
-            <strong>{settings.speed.toFixed(2)}x</strong>
-          </label>
-          <select className="text-input slim" value={settings.voice || ''} onChange={(event) => setSettings((prev) => ({ ...prev, voice: event.target.value || undefined }))}>
-            <option value="">Varsayılan Ses</option>
-            {voices.map((voice) => (
-              <option key={`${voice.lang}-${voice.name}`} value={voice.name}>{voice.name} ({voice.lang})</option>
-            ))}
-          </select>
-          {!isEditingText ? <button className="secondary-btn" onClick={handleToggleEditMode}>Düzenle</button> : null}
-          {isEditingText ? <button className="primary-btn" onClick={handleSaveEdit}>Düzenlemeyi Kaydet</button> : null}
-          {isEditingText ? <button className="secondary-btn" onClick={handleCancelEdit}>İptal</button> : null}
-          {!isEditingText ? <button className="primary-btn" onClick={handleSpeak} disabled={(isSpeaking && !isPaused) || !text.trim()}>{isPaused ? 'Devam Et' : 'Başlat / Devam Et'}</button> : null}
-          {!isEditingText ? <button className="secondary-btn" onClick={handlePause} disabled={!text.trim() || (!isSpeaking && !isPaused)}>{isPaused ? 'Sürdür' : 'Duraklat'}</button> : null}
-          {!isEditingText ? <button className="secondary-btn" onClick={handleStop} disabled={!text.trim()}>Bitir</button> : null}
-          <button className="secondary-btn" onClick={() => void copyText(text)} disabled={!text.trim()}>Metni Kopyala</button>
-          <button className="secondary-btn" onClick={handleClearText} disabled={!text.trim()}>Temizle</button>
-        </div>
-        {isEditingText ? (
-          <textarea
-            ref={textInputRef}
-            className="editor tts-editor"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            onSelect={(event) => setSelection({ start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd })}
-            placeholder="Okutulacak metni yazın"
+      </header>
+
+      {!engine.supported ? <div className="warning">Bu tarayıcı metin okuma (Web Speech) desteği sunmuyor.</div> : null}
+
+      <div className="tts-layout">
+        <div className="tts-main">
+          <div className="card tts-reader-card">
+            {isEditing ? (
+              <textarea
+                ref={textareaRef}
+                className="editor tts-editor"
+                value={text}
+                onChange={(event) => handleEditorChange(event.target.value)}
+                placeholder="Okutulacak metni yazın veya yapıştırın. İmlecin olduğu yer, okumanın başlangıç noktası olur."
+                aria-label="Okutulacak metin"
+              />
+            ) : (
+              <TtsReader
+                text={text}
+                blocks={blocks}
+                highlightStart={highlightStart}
+                live={isActive}
+                bookmarkPositions={bookmarkPositions}
+                onWordActivate={(wordStart) => seekTo(wordStart, { autoplay: true })}
+              />
+            )}
+            {voiceMismatch && effectiveVoice ? (
+              <div className="tts-hint">
+                Metin {getLanguageLabel(textLanguage || 'tr')} görünüyor, seçili ses {getLanguageLabel(langBase(effectiveVoice.lang))}.
+                <button type="button" className="home-text-btn" onClick={() => handleVoiceSelect(undefined)}>Otomatik sese geç</button>
+              </div>
+            ) : null}
+          </div>
+          <TtsPlayerBar
+            status={engine.status}
+            disabled={!engine.supported || !text.trim()}
+            progressPercent={progressPercent}
+            canResume={canResume}
+            speed={settings.speed}
+            voiceLabel={voiceLabel}
+            statusText={engineStatusText}
+            errorText={errorText}
+            onPlayPause={handlePlayPause}
+            onStop={handleStop}
+            onRestart={handleRestart}
+            onPrevSentence={handlePrevSentence}
+            onNextSentence={handleNextSentence}
+            onSeekPercent={(percent) => seekTo(Math.round((percent / 100) * textRef.current.length), { debounce: true })}
+            onSpeedChange={handleSpeedChange}
+            onOpenVoices={() => setVoiceModalOpen(true)}
+            onAddBookmark={addBookmark}
           />
-        ) : (
-          <div className="tts-preview-panel">{isSpeaking ? renderSpokenText() : <p className="tts-display-text">{text || 'Metin burada görünecek.'}</p>}</div>
-        )}
+        </div>
+        <TtsLibraryPanel
+          items={library.items}
+          writable={libraryState.ok}
+          sizeBytes={libraryBytes}
+          activeId={linkedItem?.id ?? activeItem?.id}
+          saveState={saveState}
+          bookmarks={resolvedBookmarks}
+          onSaveCurrent={saveChanges}
+          onSaveAsNew={saveAsNew}
+          onOpen={openItem}
+          onRename={renameItem}
+          onDelete={deleteItem}
+          onJumpBookmark={(target) => seekTo(target)}
+          onDeleteBookmark={deleteBookmark}
+        />
       </div>
+
+      <TtsVoiceModal
+        open={voiceModalOpen}
+        onClose={() => setVoiceModalOpen(false)}
+        voices={voiceOptions}
+        selectedId={settings.voiceWeb && voiceOptions.some((voice) => voice.id === settings.voiceWeb) ? settings.voiceWeb : undefined}
+        effectiveId={effectiveVoice?.id}
+        textLanguage={textLanguage}
+        previewDisabled={isActive}
+        onSelect={handleVoiceSelect}
+        onPreview={handleVoicePreview}
+      />
     </section>
   );
 }

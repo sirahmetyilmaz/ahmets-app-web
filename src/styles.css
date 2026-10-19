@@ -7,4 +7,19 @@
 @import './styles/media.css';
 @import './styles/tools.css';
 @import './styles/weather.css';
+@import './styles/feedback.css';
 @import './styles/responsive.css';
+/* Per-page styles (each page owns its file; loaded last so page rules win). */
+@import './styles/pages/sinema.css';
+@import './styles/pages/kitaplik.css';
+@import './styles/pages/takvim.css';
+@import './styles/pages/notes.css';
+@import './styles/pages/archive.css';
+@import './styles/pages/backups.css';
+@import './styles/pages/cekilis.css';
+@import './styles/pages/ceviri.css';
+@import './styles/pages/chat.css';
+@import './styles/pages/tts.css';
+@import './styles/pages/analysis.css';
+@import './styles/pages/finance.css';
+@import './styles/pages/wallet.css';

@@ -552,6 +552,99 @@ export const reorderChecklistItems = (items: WeeklyChecklistItem[], draggedId: s
   return sortChecklistByCompletion(next);
 };
 
+/**
+ * Composer value meaning "keep the item's current duration" — used when an edited item has a
+ * duration that is not one of the presets. Never stored in a synced key.
+ */
+export const CHECKLIST_DURATION_KEEP_PRESET = 'keep-current';
+
+export const isChecklistDurationPresetId = (value: unknown): value is string =>
+  typeof value === 'string' && CHECKLIST_DURATION_PRESETS.some((preset) => preset.id === value);
+
+/** Composer preset for an existing item: '' (none), a preset id, or KEEP for a custom duration. */
+export const getChecklistEditDurationPreset = (durationMinutes?: number | null) => {
+  if (!durationMinutes || durationMinutes <= 0) return '';
+  return getChecklistDurationPresetId(durationMinutes) || CHECKLIST_DURATION_KEEP_PRESET;
+};
+
+/**
+ * Applies the composer to an existing item. Fields the user did not change stay exactly as they
+ * were — in particular duration, deadline (createdAt) and any Bugün/Yarın override.
+ */
+export const applyChecklistEdit = (
+  item: WeeklyChecklistItem,
+  edit: { text: string; category: string; note: string; durationPreset: string; focusToday: boolean }
+): WeeklyChecklistItem => {
+  const durationMinutes = edit.durationPreset === CHECKLIST_DURATION_KEEP_PRESET
+    ? (item.durationMinutes ?? null)
+    : getChecklistDurationPresetMinutes(edit.durationPreset);
+  let next: WeeklyChecklistItem = { ...item, text: edit.text, category: edit.category, note: edit.note };
+  if ((durationMinutes ?? null) !== (item.durationMinutes ?? null)) {
+    // A new duration counts from the original creation time, so an active day override is undone first.
+    const base = next.dateOverrideMode ? clearChecklistDateOverride(next) : next;
+    next = { ...base, durationMinutes };
+  }
+  if (edit.focusToday !== Boolean(next.focusToday)) {
+    if (edit.focusToday) {
+      const base = next.dateOverrideMode === 'tomorrow' ? clearChecklistDateOverride(next) : next;
+      next = { ...base, focusToday: true, deferredUntil: undefined };
+    } else {
+      next = next.dateOverrideMode === 'today' ? clearChecklistDateOverride(next) : { ...next, focusToday: false };
+    }
+  }
+  return next;
+};
+
+/** Bugün toggle: an active "today" item leaves today (restoring its deadline), otherwise it joins today. */
+export const toggleChecklistItemToday = (item: WeeklyChecklistItem, now = Date.now()): WeeklyChecklistItem => {
+  const isActive = Boolean(item.focusToday) && !isChecklistItemDeferred(item, now);
+  if (isActive) {
+    return item.dateOverrideMode === 'today' ? clearChecklistDateOverride(item) : { ...item, focusToday: false };
+  }
+  if (item.durationMinutes) return applyChecklistDateOverride(item, 'today', now);
+  return {
+    ...item,
+    createdAt: typeof item.dateOverrideOriginalCreatedAt === 'number' ? item.dateOverrideOriginalCreatedAt : item.createdAt,
+    focusToday: true,
+    deferredUntil: undefined,
+    dateOverrideMode: undefined,
+    dateOverrideOriginalCreatedAt: undefined,
+  };
+};
+
+/**
+ * "Yarına taşı" toggle (identical in the mobile app). Un-deferring always clears the override and
+ * restores the original start, so a later duration counts from the right time.
+ */
+export const toggleChecklistItemDeferred = (item: WeeklyChecklistItem, now = Date.now()): WeeklyChecklistItem => {
+  if (isChecklistItemDeferred(item, now) || item.dateOverrideMode === 'tomorrow') {
+    return {
+      ...item,
+      createdAt: typeof item.dateOverrideOriginalCreatedAt === 'number' ? item.dateOverrideOriginalCreatedAt : item.createdAt,
+      deferredUntil: undefined,
+      dateOverrideMode: undefined,
+      dateOverrideOriginalCreatedAt: undefined,
+    };
+  }
+  return item.durationMinutes
+    ? applyChecklistDateOverride(item, 'tomorrow', now)
+    : { ...item, deferredUntil: getTomorrowStart(now), focusToday: false };
+};
+
+/**
+ * Deterministic order for the daily film/book pick (identical in the mobile app). Plain code-point
+ * comparison, because localeCompare can order differently in Chrome and Hermes (phone), which would
+ * make the two devices pick different items.
+ */
+export const compareDailyPickCandidates = (left: { id: string; title: string }, right: { id: string; title: string }) => {
+  const leftKey = `${left.title}\u0000${left.id}`;
+  const rightKey = `${right.title}\u0000${right.id}`;
+  return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+};
+
+export const getChecklistDueAt =(item: WeeklyChecklistItem) =>
+  (item.createdAt || 0) + (item.durationMinutes || 0) * 60 * 1000;
+
 export const isChecklistItemOverdue = (item: WeeklyChecklistItem, now = Date.now()) => {
   if (item.done) return false;
   if (!item.durationMinutes || !item.createdAt) return false;
