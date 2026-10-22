@@ -1239,7 +1239,7 @@ export const mapFirebaseAuthError = (error: unknown) => {
   const code = (error as { code?: string })?.code || '';
   if (code.includes('auth/invalid-email')) return 'E-posta adresi geçersiz görünüyor.';
   if (code.includes('auth/weak-password')) return 'Şifre en az 6 karakter olmalı.';
-  if (code.includes('auth/email-already-in-use')) return 'Bu e-posta zaten kullanımda.';
+  if (code.includes('auth/email-already-in-use')) return 'Bu e-postayla zaten bir hesap var. Giriş yapmayı ya da “Şifremi Unuttum”u dene.';
   if (code.includes('auth/invalid-credential')) return 'E-posta veya şifre hatalı.';
   if (code.includes('auth/too-many-requests')) return 'Çok fazla deneme yapıldı. Lütfen biraz bekleyin.';
   if (code.includes('auth/network-request-failed')) return 'Ağ bağlantısı başarısız. İnternetinizi kontrol edin.';

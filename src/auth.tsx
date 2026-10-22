@@ -692,20 +692,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const credential = await createUserWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
         // Verification mail: needed for the Worker features (translation, AI, film search…).
         sendEmailVerification(credential.user).catch(() => undefined);
-        await writeUserProfileToCloud(credential.user.uid, {
-          email: credential.user.email,
-          displayName: normalizedName || null,
-          createdAt: serverTimestamp(),
-        });
-        await writeDefaultSpecialEventsToCloud(credential.user.uid, defaultSpecialEventsValue);
+        // The account exists now: local defaults first, then cloud writes that may fail without
+        // failing the sign-up (a retry would otherwise say "e-mail already in use").
         localStorage.setItem(SPECIAL_EVENTS_KEY, defaultSpecialEventsValue);
         markPendingSyncKey(SPECIAL_EVENTS_KEY);
         if (normalizedName) {
-          await updateProfile(credential.user, { displayName: normalizedName });
           localStorage.setItem(HOME_USER_NAME_KEY, normalizedName);
           markPendingSyncKey(HOME_USER_NAME_KEY);
-          await writeUserNameToCloud(credential.user.uid, normalizedName);
           window.dispatchEvent(new CustomEvent('recto:user-name-changed', { detail: normalizedName }));
+        }
+        try {
+          await writeUserProfileToCloud(credential.user.uid, {
+            email: credential.user.email,
+            displayName: normalizedName || null,
+            createdAt: serverTimestamp(),
+          });
+          await writeDefaultSpecialEventsToCloud(credential.user.uid, defaultSpecialEventsValue);
+          if (normalizedName) {
+            await updateProfile(credential.user, { displayName: normalizedName });
+            await writeUserNameToCloud(credential.user.uid, normalizedName);
+          }
+        } catch (error) {
+          console.warn('Post sign-up setup incomplete; pending keys sync later.', error);
         }
       },
       resetPassword: async (email) => {

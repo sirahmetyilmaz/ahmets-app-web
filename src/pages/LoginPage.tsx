@@ -95,60 +95,40 @@ export function LoginPage() {
     setInfo('');
   };
 
+  const isLogin = authMode === 'login';
+  const eyeIcon = showPassword ? (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20C7 20 2.73 16.11 1 12c.92-2.2 2.5-4.1 4.52-5.55" />
+      <path d="M10.58 10.58A2 2 0 1 0 13.42 13.42" />
+      <path d="M1 1l22 22" />
+      <path d="M9.88 5.09A10.94 10.94 0 0 1 12 4c5 0 9.27 3.89 11 8a10.95 10.95 0 0 1-3.08 4.36" />
+    </svg>
+  ) : (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+
   return (
     <div className="auth-wrap">
       <div className="auth-layout">
-        <div className="auth-showcase">
-          <h1 className="auth-showcase-title">Araçlarını tek ekranda daha derli toplu kullan.</h1>
-          <p className="auth-showcase-copy">
-            Hedefler, takvim, notlar ve yardımcı araçlar tek bir akış içinde. Giriş yaptıktan sonra verilerin bulutla senkron kalır.
-          </p>
-          <div className="auth-showcase-grid">
-            <div className="auth-showcase-card">
-              <strong>{tools.length} araç</strong>
-              <span>Takvim, notlar, çeviri, kitaplık, sinema listesi ve daha fazlası tek yerde.</span>
-            </div>
-            <div className="auth-showcase-card">
-              <strong>Bulut senkronu</strong>
-              <span>Verilerin buluta kaydedilir; telefonda ve bilgisayarda aynı kayıtları görürsün.</span>
-            </div>
-            <div className="auth-showcase-card wide">
-              <strong>Yedekli ve güvenli</strong>
-              <span>Verilerin düzenli olarak yedeklenir; gerektiğinde eski bir yedeğe geri dönebilirsin.</span>
-            </div>
-          </div>
-        </div>
         <div className="auth-card">
-          <div className="logo-frame login-logo-frame">
-            <span className="login-logo" role="img" aria-label="Logo" />
+          <div className="auth-brand">
+            <img className="auth-brand-icon" src={`${import.meta.env.BASE_URL}icon-192.png`} alt="" width={48} height={48} />
+            <div className="auth-brand-text">
+              <strong>Ahmet&apos;s Web</strong>
+              <span>{isLogin ? 'Tekrar hoş geldin 👋' : 'Hesabını birkaç saniyede oluştur'}</span>
+            </div>
           </div>
+
           <div className="auth-mode-tabs" role="tablist" aria-label="Oturum modu">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={authMode === 'login'}
-              className={authMode === 'login' ? 'auth-mode-tab active' : 'auth-mode-tab'}
-              onClick={() => switchMode('login')}
-            >
-              Giriş Yap
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={authMode === 'register'}
-              className={authMode === 'register' ? 'auth-mode-tab active' : 'auth-mode-tab'}
-              onClick={() => switchMode('register')}
-            >
-              Kayıt Ol
-            </button>
+            <button type="button" role="tab" aria-selected={isLogin} className={isLogin ? 'auth-mode-tab active' : 'auth-mode-tab'} onClick={() => switchMode('login')}>Giriş Yap</button>
+            <button type="button" role="tab" aria-selected={!isLogin} className={!isLogin ? 'auth-mode-tab active' : 'auth-mode-tab'} onClick={() => switchMode('register')}>Kayıt Ol</button>
           </div>
-          <h2 className="auth-title">{authMode === 'login' ? 'Giriş Yap' : 'Kayıt Ol'}</h2>
-          <p className="auth-subtitle">
-            {authMode === 'login'
-              ? 'Verilerini buluta kaydetmek için hesabınla devam et.'
-              : 'Yeni hesabını oluştur, verilerin cihazlar arasında senkron kalsın.'}
-          </p>
+
           {!firebaseEnabled ? <div className="warning">Firebase yapılandırması eksik. .env dosyasına VITE_FIREBASE alanlarını ekleyin.</div> : null}
+
           <form
             className="auth-form"
             noValidate
@@ -157,77 +137,52 @@ export function LoginPage() {
               void submit(authMode);
             }}
           >
-          <input
-            className="text-input"
-            type="email"
-            name="email"
-            autoComplete="email"
-            inputMode="email"
-            aria-label="E-posta"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="E-posta"
-          />
-          {authMode === 'register' ? (
-            <input
-              className="text-input"
-              type="text"
-              name="name"
-              autoComplete="name"
-              aria-label="Adınız"
-              value={userName}
-              onChange={(e) => setUserName(e.target.value)}
-              placeholder="Adınız"
-              maxLength={40}
-            />
-          ) : null}
-          <div className="password-field">
-            <input
-              className="text-input password-input"
-              type={showPassword ? 'text' : 'password'}
-              name="password"
-              autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
-              aria-label="Şifre"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Şifre"
-            />
-            <button type="button" className="eye-btn" onClick={() => setShowPassword((prev) => !prev)} aria-label={showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}>
-              {showPassword ? (
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20C7 20 2.73 16.11 1 12c.92-2.2 2.5-4.1 4.52-5.55" />
-                  <path d="M10.58 10.58A2 2 0 1 0 13.42 13.42" />
-                  <path d="M1 1l22 22" />
-                  <path d="M9.88 5.09A10.94 10.94 0 0 1 12 4c5 0 9.27 3.89 11 8a10.95 10.95 0 0 1-3.08 4.36" />
-                </svg>
-              ) : (
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z" />
-                  <circle cx="12" cy="12" r="3" />
-                </svg>
-              )}
-            </button>
-          </div>
-          {authMode === 'login' ? (
-            <div className="row wrap auth-forgot-row">
-              <button type="button" className="link-btn" onClick={() => void handleForgotPassword()} disabled={isSubmitting}>Şifremi Unuttum</button>
+            {!isLogin ? (
+              <label className="auth-field">
+                <span className="auth-field-label">Adın</span>
+                <input className="text-input" type="text" name="name" autoComplete="name" value={userName} onChange={(e) => setUserName(e.target.value)} placeholder="Ana sayfada böyle görünecek" maxLength={40} />
+              </label>
+            ) : null}
+            <label className="auth-field">
+              <span className="auth-field-label">E-posta</span>
+              <input className="text-input" type="email" name="email" autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ornek@mail.com" />
+            </label>
+            <div className="auth-field">
+              <span className="auth-field-head">
+                <label className="auth-field-label" htmlFor="auth-password">Şifre</label>
+                {isLogin ? <button type="button" className="link-btn" onClick={() => void handleForgotPassword()} disabled={isSubmitting}>Şifremi unuttum</button> : null}
+              </span>
+              <div className="password-field">
+                <input
+                  id="auth-password"
+                  className="text-input password-input"
+                  type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  autoComplete={isLogin ? 'current-password' : 'new-password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={isLogin ? 'Şifren' : 'En az 6 karakter'}
+                />
+                <button type="button" className="eye-btn" onClick={() => setShowPassword((prev) => !prev)} aria-label={showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}>{eyeIcon}</button>
+              </div>
             </div>
-          ) : null}
-          {error ? <div className="error" role="alert">{error}</div> : null}
-          {info ? <div className="ok" role="status">{info}</div> : null}
-          <button type="submit" className="primary-btn full" disabled={isSubmitting} aria-busy={isSubmitting}>
-            {isSubmitting
-              ? (authMode === 'login' ? 'Giriş yapılıyor...' : 'Hesap oluşturuluyor...')
-              : (authMode === 'login' ? 'Giriş Yap' : 'Kayıt Ol')}
-          </button>
+            {error ? <div className="error auth-message" role="alert">{error}</div> : null}
+            {info ? <div className="ok" role="status">{info}</div> : null}
+            <button type="submit" className="primary-btn full auth-submit" disabled={isSubmitting} aria-busy={isSubmitting}>
+              {isSubmitting ? (isLogin ? 'Giriş yapılıyor...' : 'Hesap oluşturuluyor...') : (isLogin ? 'Giriş Yap' : 'Hesabımı oluştur')}
+            </button>
+            {!isLogin ? <p className="auth-hint">Kayıttan sonra e-postana bir doğrulama bağlantısı gelecek.</p> : null}
           </form>
-          <button
-            type="button"
-            className="secondary-btn full auth-register-btn"
-            onClick={() => switchMode(authMode === 'login' ? 'register' : 'login')}
-          >
-            {authMode === 'login' ? 'Yeni hesap oluştur' : 'Zaten hesabım var'}
-          </button>
+        </div>
+
+        <div className="auth-showcase">
+          <h1 className="auth-showcase-title">Günlük işlerin tek yerde.</h1>
+          <p className="auth-showcase-copy">Takvim, notlar, sinema ve kitap listen, çeviri, hesaplayıcılar ve daha fazlası. Telefonda ve bilgisayarda aynı veriler.</p>
+          <ul className="auth-features">
+            <li><ToolIcon name="panel" className="tool-icon" /><span><strong>{tools.length} araç</strong> tek ekranda</span></li>
+            <li><ToolIcon name="cloud" className="tool-icon" /><span><strong>Bulut senkronu</strong> web ve mobil arasında</span></li>
+            <li><ToolIcon name="archive" className="tool-icon" /><span><strong>Otomatik yedek</strong> ile geri dönüş</span></li>
+          </ul>
         </div>
       </div>
     </div>

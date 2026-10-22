@@ -13,7 +13,7 @@ OPENROUTER_ALLOWED_MODELS = "openrouter/free"
 FIREBASE_PROJECT_ID = "recto-app"
 # "1" = only accounts with a verified e-mail may use the Worker (translation, AI, film search, weather…).
 # Keep "0" until every real user has verified their e-mail in the apps.
-REQUIRE_EMAIL_VERIFIED = "0"
+REQUIRE_EMAIL_VERIFIED = "1"
 
 [[unsafe.bindings]]
 name = "API_RATE_LIMITER"
