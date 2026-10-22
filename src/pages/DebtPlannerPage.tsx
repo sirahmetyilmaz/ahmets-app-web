@@ -10,8 +10,10 @@ import {
   calcCardPeriod,
   calcMinimumPayment,
   calcNextMonth,
+  cardPersonId,
   createId,
   currentStatementMonthIndex,
+  DEFAULT_PERSON_ID,
   daysInMonth,
   dueDateForStatement,
   formatIsoDateTr,
@@ -21,17 +23,33 @@ import {
   normalizeDebtPlanner,
   parseUserDate,
   pickRateTier,
+  plannerPeople,
   simulatePayoff,
   summarizePlanner,
   toIsoDate,
+  type CardChainContext,
   type CardRateInfo,
   type DebtCard,
   type DebtExpense,
+  type DebtPayment,
+  type DebtPerson,
   type DebtPlannerState,
 } from './finance/financeMath';
 import { DISCLAIMER, Explain, Field, FinanceCard, formatRate, Kpi, Note, RateInfoPanel, ResultRow, describeTierRange } from './finance/FinanceUi';
 
 const DEBT_PLANNER_KEY = '@Finance:debtPlanner';
+/** Device-local choice of the profile being viewed (not synced: switching never writes data). */
+const SELECTED_PERSON_KEY = 'ahmetWeb:debtPerson';
+
+const readSelectedPerson = () => {
+  try {
+    return localStorage.getItem(SELECTED_PERSON_KEY) || DEFAULT_PERSON_ID;
+  } catch {
+    return DEFAULT_PERSON_ID;
+  }
+};
+
+const chainContext = (info: CardRateInfo, today: string): CardChainContext => ({ today, rule: info.minPaymentRule, tiers: info.tiers });
 
 const amountText = (value: number | undefined) => (value === undefined || value === null ? '' : formatNumberTr(value));
 
@@ -63,8 +81,65 @@ export function DebtPlannerPage() {
   const [planner, setPlanner] = useState<DebtPlannerState>(() => normalizeDebtPlanner(loadJson<unknown>(DEBT_PLANNER_KEY, {})));
   const [cardDialog, setCardDialog] = useState<{ mode: 'add' } | { mode: 'edit'; card: DebtCard } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<DebtCard | null>(null);
+  const [personDialog, setPersonDialog] = useState<{ mode: 'add' } | { mode: 'rename'; person: DebtPerson } | null>(null);
+  const [selectedPersonId, setSelectedPersonId] = useState(readSelectedPerson);
   const today = toIsoDate(new Date());
+  const ctx = chainContext(rates.info, today);
   const mountedRef = useRef(true);
+
+  const people = plannerPeople(planner);
+  const selectedPerson = people.find((person) => person.id === selectedPersonId) || people[0];
+  const personCards = planner.cards.filter((card) => cardPersonId(card) === selectedPerson.id);
+
+  const selectPerson = (id: string) => {
+    setSelectedPersonId(id);
+    try {
+      localStorage.setItem(SELECTED_PERSON_KEY, id);
+    } catch {
+      // Not critical.
+    }
+  };
+
+  const savePerson = (name: string) => {
+    if (!personDialog) return;
+    if (personDialog.mode === 'rename') {
+      const id = personDialog.person.id;
+      setPlanner((current) => {
+        const list = current.people || [];
+        const exists = list.some((person) => person.id === id);
+        return { ...current, people: exists ? list.map((person) => (person.id === id ? { ...person, name } : person)) : [...list, { id, name }] };
+      });
+    } else {
+      const id = createId('person');
+      setPlanner((current) => ({ ...current, people: [...(current.people || []), { id, name }] }));
+      selectPerson(id);
+    }
+    setPersonDialog(null);
+  };
+
+  const deletePerson = (person: DebtPerson) => {
+    if (person.id === DEFAULT_PERSON_ID) return;
+    if (planner.cards.some((card) => cardPersonId(card) === person.id)) {
+      showToast({ message: `Önce ${person.name} kişisinin kartlarını sil ya da başka bir kişiye taşı.`, tone: 'error' });
+      return;
+    }
+    const index = (planner.people || []).findIndex((item) => item.id === person.id);
+    setPlanner((current) => ({ ...current, people: (current.people || []).filter((item) => item.id !== person.id) }));
+    selectPerson(DEFAULT_PERSON_ID);
+    showToast({
+      message: `“${person.name}” silindi.`,
+      action: {
+        label: 'Geri al',
+        onAction: () =>
+          applyPlannerUpdate((current) => {
+            const list = [...(current.people || [])];
+            if (list.some((item) => item.id === person.id)) return current;
+            list.splice(Math.min(Math.max(index, 0), list.length), 0, person);
+            return { ...current, people: list };
+          }),
+      },
+    });
+  };
 
   useEffect(() => {
     mountedRef.current = true;
@@ -138,25 +213,50 @@ export function DebtPlannerPage() {
   const moveCard = (cardId: string, direction: -1 | 1) => {
     setPlanner((current) => {
       const index = current.cards.findIndex((card) => card.id === cardId);
-      const target = index + direction;
-      if (index < 0 || target < 0 || target >= current.cards.length) return current;
+      if (index < 0) return current;
+      // Swap with the nearest card of the same person (other people's cards are hidden).
+      const owner = cardPersonId(current.cards[index]);
+      let target = index + direction;
+      while (target >= 0 && target < current.cards.length && cardPersonId(current.cards[target]) !== owner) target += direction;
+      if (target < 0 || target >= current.cards.length) return current;
       const cards = [...current.cards];
       [cards[index], cards[target]] = [cards[target], cards[index]];
       return { ...current, cards };
     });
   };
 
-  const summaryRows = planner.cards.map((card) => {
+  const summaryRows = personCards.map((card) => {
     const currentIndex = currentStatementMonthIndex(card, today);
-    const period = calcCardPeriod(card, currentIndex, currentIndex);
+    const period = calcCardPeriod(card, currentIndex, currentIndex, undefined, ctx);
     return { card, period, minimum: calcMinimumPayment(period.statementDebt, card.limit, rates.info.minPaymentRule).amount };
   });
   const summary = summarizePlanner(summaryRows);
 
   return (
     <section className="finance-page">
+      <div className="debt-people" role="group" aria-label="Kimin borçları">
+        <div className="home-pill-row">
+          {people.map((person) => {
+            const count = planner.cards.filter((card) => cardPersonId(card) === person.id).length;
+            const active = person.id === selectedPerson.id;
+            return (
+              <button key={person.id} type="button" className={`home-pill${active ? ' active' : ''}`} aria-pressed={active} onClick={() => selectPerson(person.id)}>
+                {person.name} <span className="debt-people-count">{count}</span>
+              </button>
+            );
+          })}
+          <button type="button" className="home-pill" onClick={() => setPersonDialog({ mode: 'add' })}>+ Kişi ekle</button>
+        </div>
+        <div className="debt-people-actions">
+          <button type="button" className="home-text-btn" onClick={() => setPersonDialog({ mode: 'rename', person: selectedPerson })}>Adını değiştir</button>
+          {selectedPerson.id !== DEFAULT_PERSON_ID ? (
+            <button type="button" className="home-text-btn danger-text" onClick={() => deletePerson(selectedPerson)}>Kişiyi sil</button>
+          ) : null}
+        </div>
+      </div>
+
       <div className="finance-kpis wide">
-        <Kpi label="Toplam ekstre borcu" value={formatTry(summary.totalStatementDebt)} sub={`${planner.cards.length} kart · açık ekstreler`} tone="accent" />
+        <Kpi label="Toplam ekstre borcu" value={formatTry(summary.totalStatementDebt)} sub={`${selectedPerson.name} · ${personCards.length} kart · açık ekstreler`} tone="accent" />
         <Kpi label="Toplam asgari ödeme" value={formatTry(summary.totalMinimum)} sub="Kartların güncel kuralına göre" />
         <Kpi label="Toplam limit" value={formatTry(summary.totalLimit)} sub={`Kullanılan ${formatTry(summary.totalUsed)} (taksitler dahil)`} />
         <Kpi
@@ -168,22 +268,22 @@ export function DebtPlannerPage() {
       </div>
 
       <FinanceCard
-        title="Kartlarım"
+        title={selectedPerson.id === DEFAULT_PERSON_ID ? 'Kartlarım' : `${selectedPerson.name} · kartlar`}
         icon="card"
         actions={<button type="button" className="primary-btn home-btn slim" onClick={() => setCardDialog({ mode: 'add' })}>+ Kart ekle</button>}
       >
-        <Note tone="info">{DISCLAIMER} Harcamaları tek tek ya da tek toplam olarak gir; taksitli harcamaların her ay düşen payı ilgili ekstreye eklenir.</Note>
+        <Note tone="info">{DISCLAIMER} Harcamaları ve yaptığın ödemeleri gir; ödenmeyen kısım faiz ve vergisiyle bir sonraki ekstreye devreder.</Note>
         <RateInfoPanel info={rates.info} loading={rates.loading} message={rates.message} onRefresh={() => void rates.refresh()} />
-        {planner.cards.length === 0 ? (
+        {personCards.length === 0 ? (
           <div className="home-empty-state">
-            <strong>Henüz kart yok</strong>
-            <span>Kart ekleyip limitini, hesap kesim ve son ödeme gününü gir; ardından harcamalarını ekle.</span>
+            <strong>{selectedPerson.id === DEFAULT_PERSON_ID ? 'Henüz kart yok' : `${selectedPerson.name} için henüz kart yok`}</strong>
+            <span>Kart ekleyip limitini, hesap kesim ve son ödeme gününü gir; ardından harcamalarını ve ödemelerini ekle.</span>
             <div><button type="button" className="primary-btn home-btn" onClick={() => setCardDialog({ mode: 'add' })}>İlk kartı ekle</button></div>
           </div>
         ) : null}
       </FinanceCard>
 
-      {planner.cards.map((card, index) => (
+      {personCards.map((card, index) => (
         <DebtCardPanel
           key={card.id}
           card={card}
@@ -191,17 +291,29 @@ export function DebtPlannerPage() {
           today={today}
           plannedPayment={planner.plannedPayments?.[card.id]}
           isFirst={index === 0}
-          isLast={index === planner.cards.length - 1}
+          isLast={index === personCards.length - 1}
           onMove={(direction) => moveCard(card.id, direction)}
           onEdit={() => setCardDialog({ mode: 'edit', card })}
-          onDelete={() => (card.expenses.length ? setConfirmDelete(card) : deleteCard(card))}
+          onDelete={() => (card.expenses.length || (card.payments || []).length ? setConfirmDelete(card) : deleteCard(card))}
           onChange={(producer) => updateCard(card.id, producer)}
           onPlannedPaymentChange={(value) => setPlannedPayment(card.id, value)}
           onDeletedExpense={(expense, restore) =>
             showToast({ message: `“${expense.title}” silindi.`, action: { label: 'Geri al', onAction: restore } })
           }
+          onDeletedPayment={(payment, restore) =>
+            showToast({ message: `${formatTry(payment.amount)} ödeme silindi.`, action: { label: 'Geri al', onAction: restore } })
+          }
         />
       ))}
+
+      {personDialog ? (
+        <PersonDialog
+          initial={personDialog.mode === 'rename' ? personDialog.person.name : ''}
+          isRename={personDialog.mode === 'rename'}
+          onClose={() => setPersonDialog(null)}
+          onSave={savePerson}
+        />
+      ) : null}
 
       <Modal
         open={confirmDelete !== null}
@@ -223,18 +335,24 @@ export function DebtPlannerPage() {
           </>
         }
       >
-        <p>“{confirmDelete?.name}” kartı ve {confirmDelete?.expenses.length} harcaması silinecek. Hemen ardından “Geri al” ile geri alabilirsin.</p>
+        <p>“{confirmDelete?.name}” kartı, {confirmDelete?.expenses.length} harcaması ve {(confirmDelete?.payments || []).length} ödemesi silinecek. Hemen ardından “Geri al” ile geri alabilirsin.</p>
       </Modal>
 
       {cardDialog ? (
         <CardDialog
           initial={cardDialog.mode === 'edit' ? cardDialog.card : null}
+          people={people}
+          defaultPersonId={selectedPerson.id}
           onClose={() => setCardDialog(null)}
           onSave={(values) => {
             if (cardDialog.mode === 'edit') {
-              updateCard(cardDialog.card.id, (card) => applyCardValues(card, values));
+              updateCard(cardDialog.card.id, (card) => applyCardValues(card, values, today));
+              if (values.personId !== cardPersonId(cardDialog.card)) {
+                const owner = people.find((person) => person.id === values.personId);
+                showToast({ message: `“${values.name}” kartı ${owner?.name || 'diğer kişi'} kişisine taşındı.`, tone: 'success' });
+              }
             } else {
-              setPlanner((current) => ({ ...current, cards: [...current.cards, applyCardValues({ id: createId('card'), name: '', limit: 0, expenses: [] }, values)] }));
+              setPlanner((current) => ({ ...current, cards: [...current.cards, applyCardValues({ id: createId('card'), name: '', limit: 0, expenses: [] }, values, today)] }));
             }
             setCardDialog(null);
           }}
@@ -244,20 +362,64 @@ export function DebtPlannerPage() {
   );
 }
 
-type CardFormValues = { name: string; limit: number; carriedBalance: number | null; statementDay: number | null; dueDay: number | null };
+type CardFormValues = { name: string; limit: number; carriedBalance: number | null; statementDay: number | null; dueDay: number | null; personId: string };
 
-function applyCardValues(card: DebtCard, values: CardFormValues): DebtCard {
+function applyCardValues(card: DebtCard, values: CardFormValues, today: string): DebtCard {
   const next: DebtCard = { ...card, name: values.name, limit: values.limit };
-  if (values.carriedBalance && values.carriedBalance > 0) next.carriedBalance = values.carriedBalance;
-  else delete next.carriedBalance;
   if (values.statementDay) next.statementDay = values.statementDay;
   else delete next.statementDay;
   if (values.dueDay) next.dueDay = values.dueDay;
   else delete next.dueDay;
+  if (values.carriedBalance && values.carriedBalance > 0) {
+    // The opening balance is pinned to the statement it was entered for, so it does not follow
+    // every new month (payments then carry the rest on).
+    if (values.carriedBalance !== card.carriedBalance || card.carriedMonth === undefined) {
+      next.carriedMonth = currentStatementMonthIndex(next, today);
+    }
+    next.carriedBalance = values.carriedBalance;
+  } else {
+    delete next.carriedBalance;
+    delete next.carriedMonth;
+  }
+  if (values.personId && values.personId !== DEFAULT_PERSON_ID) next.personId = values.personId;
+  else delete next.personId;
   return next;
 }
 
-function CardDialog({ initial, onClose, onSave }: { initial: DebtCard | null; onClose: () => void; onSave: (values: CardFormValues) => void }) {
+function PersonDialog({ initial, isRename, onClose, onSave }: { initial: string; isRename: boolean; onClose: () => void; onSave: (name: string) => void }) {
+  const [name, setName] = useState(initial);
+  const [submitted, setSubmitted] = useState(false);
+  const error = name.trim() ? undefined : 'İsim gerekli.';
+  const submit = () => {
+    setSubmitted(true);
+    if (error) return;
+    onSave(name.trim().replace(/\s+/g, ' ').slice(0, 40));
+  };
+  return (
+    <Modal
+      open
+      title={isRename ? 'Adını değiştir' : 'Kişi ekle'}
+      onClose={onClose}
+      disableBackdropClose
+      actions={(
+        <>
+          <button type="button" className="secondary-btn home-btn" onClick={onClose}>Vazgeç</button>
+          <button type="button" className="primary-btn home-btn" onClick={submit}>Kaydet</button>
+        </>
+      )}
+    >
+      <form className="finance-form-grid" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+        <Field label="İsim" hint={isRename ? undefined : 'Kartlarını ve ödemelerini bu kişi adına ayrı takip edersin. Veriler senin hesabında durur.'} error={submitted ? error : undefined}>
+          <input className="text-input home-input" value={name} maxLength={40} onChange={(event) => setName(event.target.value)} placeholder="Örn: Mehmet" autoFocus />
+        </Field>
+        <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+      </form>
+    </Modal>
+  );
+}
+
+function CardDialog({ initial, people, defaultPersonId, onClose, onSave }: { initial: DebtCard | null; people: DebtPerson[]; defaultPersonId: string; onClose: () => void; onSave: (values: CardFormValues) => void }) {
+  const [personId, setPersonId] = useState(initial ? cardPersonId(initial) : defaultPersonId);
   const [name, setName] = useState(initial?.name || '');
   const [limit, setLimit] = useState(amountText(initial?.limit || undefined));
   const [carried, setCarried] = useState(amountText(initial?.carriedBalance));
@@ -275,7 +437,7 @@ function CardDialog({ initial, onClose, onSave }: { initial: DebtCard | null; on
   const submit = () => {
     setSubmitted(true);
     if (!valid) return;
-    onSave({ name: name.trim().slice(0, 80), limit: limitValue.value as number, carriedBalance: carriedValue.value, statementDay: statementValue.value, dueDay: dueValue.value });
+    onSave({ name: name.trim().slice(0, 80), limit: limitValue.value as number, carriedBalance: carriedValue.value, statementDay: statementValue.value, dueDay: dueValue.value, personId });
   };
 
   return (
@@ -304,9 +466,16 @@ function CardDialog({ initial, onClose, onSave }: { initial: DebtCard | null; on
         <Field label="Son ödeme günü (opsiyonel)" error={dueValue.error}>
           <input className="text-input home-input" inputMode="numeric" value={dueDay} onChange={(event) => setDueDay(event.target.value)} placeholder="Örn: 25" />
         </Field>
-        <Field label="Devreden bakiye (opsiyonel, TL)" hint="Önceki aydan kalan ve açık ekstreye eklenecek borç." error={carriedValue.error} wide>
+        <Field label="Başlangıç devreden borcu (opsiyonel, TL)" hint="Ödemelerini girmeye başlamadan önceki aydan kalan borç; açık ekstreye eklenir. Sonraki aylarda devreden tutar ödemelerinden otomatik hesaplanır." error={carriedValue.error} wide>
           <input className="text-input home-input" inputMode="decimal" value={carried} onChange={(event) => setCarried(event.target.value)} placeholder="Örn: 2.500" />
         </Field>
+        {people.length > 1 ? (
+          <Field label="Kimin kartı?" wide>
+            <select className="text-input home-input" value={personId} onChange={(event) => setPersonId(event.target.value)}>
+              {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+            </select>
+          </Field>
+        ) : null}
         <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
       </form>
     </Modal>
@@ -326,19 +495,51 @@ type CardPanelProps = {
   onChange: (producer: (card: DebtCard) => DebtCard) => void;
   onPlannedPaymentChange: (value: number | null) => void;
   onDeletedExpense: (expense: DebtExpense, restore: () => void) => void;
+  onDeletedPayment: (payment: DebtPayment, restore: () => void) => void;
 };
 
-function DebtCardPanel({ card, info, today, plannedPayment, isFirst, isLast, onMove, onEdit, onDelete, onChange, onPlannedPaymentChange, onDeletedExpense }: CardPanelProps) {
+function DebtCardPanel({ card, info, today, plannedPayment, isFirst, isLast, onMove, onEdit, onDelete, onChange, onPlannedPaymentChange, onDeletedExpense, onDeletedPayment }: CardPanelProps) {
   const currentIndex = currentStatementMonthIndex(card, today);
   const [offset, setOffset] = useState(0);
   const monthIndex = currentIndex + offset;
-  const period = useMemo(() => calcCardPeriod(card, monthIndex, currentIndex), [card, monthIndex, currentIndex]);
+  const period = useMemo(() => calcCardPeriod(card, monthIndex, currentIndex, undefined, chainContext(info, today)), [card, monthIndex, currentIndex, info, today]);
+  // The last statement that was cut: usually the one being paid right now.
+  const previous = useMemo(() => calcCardPeriod(card, currentIndex - 1, currentIndex, 0, chainContext(info, today)), [card, currentIndex, info, today]);
   const minimum = calcMinimumPayment(period.statementDebt, card.limit, info.minPaymentRule);
+  const minimumLeft = Math.max(0, minimum.amount - period.paidTotal);
   const tier = pickRateTier(info.tiers, period.statementDebt);
   const [paymentText, setPaymentText] = useState(() => amountText(plannedPayment));
   const payment = readMoney(paymentText, { allowZero: true });
   const [showAllExpenses, setShowAllExpenses] = useState(false);
   const [editingExpense, setEditingExpense] = useState<DebtExpense | null>(null);
+  const [editingPayment, setEditingPayment] = useState<DebtPayment | null>(null);
+
+  const savePayment = (saved: DebtPayment) => {
+    onChange((current) => {
+      const list = current.payments || [];
+      const exists = list.some((item) => item.id === saved.id);
+      return { ...current, payments: exists ? list.map((item) => (item.id === saved.id ? saved : item)) : [...list, saved] };
+    });
+    setEditingPayment(null);
+  };
+
+  const deletePayment = (removed: DebtPayment) => {
+    const index = (card.payments || []).findIndex((item) => item.id === removed.id);
+    onChange((current) => {
+      const payments = (current.payments || []).filter((item) => item.id !== removed.id);
+      const next: DebtCard = { ...current, payments };
+      if (!payments.length) delete next.payments;
+      return next;
+    });
+    onDeletedPayment(removed, () =>
+      onChange((current) => {
+        const payments = [...(current.payments || [])];
+        if (payments.some((item) => item.id === removed.id)) return current;
+        payments.splice(Math.min(Math.max(index, 0), payments.length), 0, removed);
+        return { ...current, payments };
+      })
+    );
+  };
 
   useEffect(() => {
     if (payment.error) return;
@@ -347,13 +548,15 @@ function DebtCardPanel({ card, info, today, plannedPayment, isFirst, isLast, onM
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paymentText]);
 
-  const planned = payment.value !== null && period.statementDebt > 0
-    ? calcNextMonth({ debt: period.statementDebt, payment: payment.value, minPayment: minimum.amount, tier: tier.tier })
+  // Plans start from what is still unpaid on this statement (recorded payments already count).
+  const planned = payment.value !== null && period.remaining > 0
+    ? calcNextMonth({ debt: period.remaining, payment: payment.value, minPayment: minimumLeft, tier: tier.tier })
     : null;
-  const unpaid = period.statementDebt > 0 ? calcNextMonth({ debt: period.statementDebt, payment: 0, minPayment: minimum.amount, tier: tier.tier }) : null;
+  const unpaid = period.remaining > 0 ? calcNextMonth({ debt: period.remaining, payment: 0, minPayment: minimumLeft, tier: tier.tier }) : null;
   const payoff = payment.value !== null && payment.value > 0
-    ? simulatePayoff({ startBalance: period.statementDebt, monthlyPayment: payment.value, limit: card.limit, rule: info.minPaymentRule, tiers: info.tiers, futureCharges: period.futureCharges })
+    ? simulatePayoff({ startBalance: period.remaining, monthlyPayment: payment.value, limit: card.limit, rule: info.minPaymentRule, tiers: info.tiers, futureCharges: period.futureCharges })
     : null;
+  const showPreviousReminder = offset === 0 && previous.remaining > 0 && !previous.duePassed;
   const usagePercent = card.limit > 0 ? (period.usedLimit / card.limit) * 100 : null;
   const dueDate = dueDateForStatement(card, monthIndex);
 
@@ -412,13 +615,27 @@ function DebtCardPanel({ card, info, today, plannedPayment, isFirst, isLast, onM
         {offset !== 0 ? <button type="button" className="home-text-btn" onClick={() => setOffset(0)}>Açık ekstreye dön</button> : <span className="finance-chip info">Açık ekstre</span>}
       </div>
 
+      {showPreviousReminder ? (
+        <Note tone="warn">
+          {formatMonthIndexTr(currentIndex - 1)} ekstresinde {formatTry(previous.remaining)} ödenmemiş görünüyor
+          {previous.dueDate ? ` (son ödeme ${formatIsoDateTr(previous.dueDate)})` : ''}.{' '}
+          <button type="button" className="home-text-btn" onClick={() => setOffset(-1)}>O ekstreye git ve ödeme ekle</button>
+        </Note>
+      ) : null}
+
       <div className="finance-debt-grid">
         <div className="finance-debt-col">
           <h3 className="finance-subtitle">Bu ekstredeki kalemler</h3>
-          {period.lines.length === 0 && period.carried === 0 ? <p className="home-empty-line">Bu döneme düşen harcama yok.</p> : null}
+          {period.lines.length === 0 && period.carried === 0 && period.carriedIn === 0 && period.creditIn === 0 ? <p className="home-empty-line">Bu döneme düşen harcama yok.</p> : null}
           <ul className="finance-line-list">
+            {period.carriedIn > 0 ? (
+              <li><span>Önceki ekstreden devreden<small>Ödenmeyen kısım + faiz ve vergi</small></span><strong>{formatTry(period.carriedIn)}</strong></li>
+            ) : null}
+            {period.creditIn > 0 ? (
+              <li><span>Önceki fazla ödeme<small>Bu ekstreden düşülür</small></span><strong>−{formatTry(period.creditIn)}</strong></li>
+            ) : null}
             {period.carried > 0 ? (
-              <li><span>Devreden bakiye</span><strong>{formatTry(period.carried)}</strong></li>
+              <li><span>Başlangıç devreden borcu</span><strong>{formatTry(period.carried)}</strong></li>
             ) : null}
             {period.lines.map((line) => (
               <li key={line.expense.id}>
@@ -436,6 +653,20 @@ function DebtCardPanel({ card, info, today, plannedPayment, isFirst, isLast, onM
           </ul>
           <ResultRow label="Ekstre borcu" value={formatTry(period.statementDebt)} total />
           {period.futureInstallmentTotal > 0 ? <p className="finance-muted">Sonraki ekstrelere kalan taksitler: {formatTry(period.futureInstallmentTotal)}</p> : null}
+
+          <PaymentsBlock
+            card={card}
+            period={period}
+            monthIndex={monthIndex}
+            currentIndex={currentIndex}
+            minimumLeft={minimumLeft}
+            today={today}
+            editing={editingPayment}
+            onEdit={setEditingPayment}
+            onCancelEdit={() => setEditingPayment(null)}
+            onSave={savePayment}
+            onDelete={deletePayment}
+          />
 
           <ExpenseForm
             key={editingExpense ? editingExpense.id : `new-${monthIndex}`}
@@ -475,16 +706,25 @@ function DebtCardPanel({ card, info, today, plannedPayment, isFirst, isLast, onM
         <div className="finance-debt-col">
           <h3 className="finance-subtitle">Ödeme planı</h3>
           <div className="finance-kpis">
-            <Kpi label="Asgari ödeme" value={formatTry(minimum.amount)} sub={`%${formatNumberTr(minimum.ratePercent)} · ${info.minPaymentRule.source}`} tone="accent" />
+            <Kpi
+              label="Asgari ödeme"
+              value={formatTry(minimum.amount)}
+              sub={period.paidTotal > 0 ? (minimumLeft > 0 ? `Kalan asgari ${formatTry(minimumLeft)}` : 'Asgari ödendi') : `%${formatNumberTr(minimum.ratePercent)} · ${info.minPaymentRule.source}`}
+              tone={period.paidTotal > 0 && minimumLeft === 0 ? 'good' : 'accent'}
+            />
             <Kpi label="Faiz kademesi" value={formatRate(tier.tier.monthlyContractRate)} sub={`${describeTierRange(info.tiers, tier.index)} · gecikme ${formatRate(tier.tier.monthlyDelayRate)}`} />
           </div>
           {minimum.overLimit > 0 ? <Note tone="warn">Borç limiti {formatTry(minimum.overLimit)} aşıyor; banka limit aşımını asgariye ekleyebilir.</Note> : null}
-          <Field label="Planlanan aylık ödeme (TL)" hint="Bu ay ve sonraki aylarda ödemeyi düşündüğün sabit tutar." error={payment.error}>
-            <input className="text-input home-input" inputMode="decimal" value={paymentText} onChange={(event) => setPaymentText(event.target.value)} placeholder={`Örn: ${formatNumberTr(Math.ceil(minimum.amount))}`} />
+          <Field
+            label="Planlanan aylık ödeme (TL)"
+            hint={period.paidTotal > 0 ? `Bu ekstrede ödenen ${formatTry(period.paidTotal)} düşüldü; plan kalan ${formatTry(period.remaining)} üzerinden.` : 'Bu ay ve sonraki aylarda ödemeyi düşündüğün sabit tutar.'}
+            error={payment.error}
+          >
+            <input className="text-input home-input" inputMode="decimal" value={paymentText} onChange={(event) => setPaymentText(event.target.value)} placeholder={`Örn: ${formatNumberTr(Math.ceil(minimumLeft || minimum.amount))}`} />
           </Field>
           <div className="home-pill-row">
-            <button type="button" className="home-pill" onClick={() => setPaymentText(amountText(minimum.amount))} disabled={period.statementDebt <= 0}>Asgari</button>
-            <button type="button" className="home-pill" onClick={() => setPaymentText(amountText(period.statementDebt))} disabled={period.statementDebt <= 0}>Tamamı</button>
+            <button type="button" className="home-pill" onClick={() => setPaymentText(amountText(minimumLeft))} disabled={minimumLeft <= 0}>Asgari</button>
+            <button type="button" className="home-pill" onClick={() => setPaymentText(amountText(period.remaining))} disabled={period.remaining <= 0}>Tamamı</button>
             {paymentText ? <button type="button" className="home-pill" onClick={() => setPaymentText('')}>Temizle</button> : null}
           </div>
 
@@ -583,6 +823,164 @@ function ExpenseForm({ initial, defaultDate, onSave, onCancel }: { initial: Debt
       ) : null}
       <div className="home-form-actions">
         <button type="submit" className="primary-btn home-btn">{initial ? 'Kaydet' : 'Ekle'}</button>
+        {onCancel ? <button type="button" className="secondary-btn home-btn" onClick={onCancel}>Vazgeç</button> : null}
+      </div>
+    </form>
+  );
+}
+
+type PaymentsBlockProps = {
+  card: DebtCard;
+  period: ReturnType<typeof calcCardPeriod>;
+  monthIndex: number;
+  currentIndex: number;
+  minimumLeft: number;
+  today: string;
+  editing: DebtPayment | null;
+  onEdit: (payment: DebtPayment) => void;
+  onCancelEdit: () => void;
+  onSave: (payment: DebtPayment) => void;
+  onDelete: (payment: DebtPayment) => void;
+};
+
+function PaymentsBlock({ card, period, monthIndex, currentIndex, minimumLeft, today, editing, onEdit, onCancelEdit, onSave, onDelete }: PaymentsBlockProps) {
+  const carry = period.carryOut;
+  const due = period.dueDate ? formatIsoDateTr(period.dueDate) : '';
+  return (
+    <div className="debt-payments">
+      <h3 className="finance-subtitle">Ödemeler</h3>
+      {monthIndex > currentIndex ? (
+        <p className="finance-muted">Bu ekstre henüz kesilmedi; ödemesini ekstre kesildikten sonra gir.</p>
+      ) : (
+        <>
+          {period.payments.length ? (
+            <ul className="finance-line-list">
+              {[...period.payments].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).map((payment) => (
+                <li key={payment.id}>
+                  <span>
+                    {payment.note || 'Ödeme'}
+                    <small>{formatIsoDateTr(payment.date)}</small>
+                  </span>
+                  <strong>{formatTry(payment.amount)}</strong>
+                  <span className="finance-line-actions">
+                    <button type="button" className="home-text-btn" onClick={() => onEdit(payment)}>Düzenle</button>
+                    <button type="button" className="home-text-btn danger-text" onClick={() => onDelete(payment)}>Sil</button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="home-empty-line">Bu ekstreye henüz ödeme girilmedi.</p>
+          )}
+          {period.statementDebt > 0 || period.paidTotal > 0 ? (
+            <div className="finance-rows">
+              <ResultRow label="Ödenen" value={formatTry(period.paidTotal)} tone={period.paidTotal > 0 ? 'good' : undefined} />
+              <ResultRow label="Kalan" value={formatTry(period.remaining)} total tone={period.remaining > 0 ? 'bad' : undefined} />
+            </div>
+          ) : null}
+          {period.remaining === 0 && period.overpaid > 0 ? (
+            <Note tone="info">{formatTry(period.overpaid)} fazla ödendi; bir sonraki ekstreden düşülür.</Note>
+          ) : period.remaining === 0 && period.paidTotal > 0 ? (
+            <div className="finance-verdict good"><strong>Bu ekstre tamamen ödendi.</strong></div>
+          ) : carry && period.paidTotal + period.remaining > 0 ? (
+            <>
+              <div className="finance-rows">
+                <ResultRow label={`Faiz (${carry.unpaidMinimum > 0 ? 'gecikme + akdi' : 'akdi'})`} value={formatTry(carry.interest)} />
+                <ResultRow label="KKDF + BSMV" value={formatTry(carry.kkdf + carry.bsmv)} />
+                <ResultRow
+                  label={period.duePassed ? `${formatMonthIndexTr(monthIndex + 1)} ekstresine devreden` : `Ödenmezse ${formatMonthIndexTr(monthIndex + 1)} ekstresine devredecek`}
+                  value={formatTry(carry.nextBalance)}
+                  total
+                  tone="bad"
+                />
+              </div>
+              <p className="finance-muted">
+                {period.duePassed
+                  ? `Son ödeme tarihi${due ? ` (${due})` : ''} geçti; bu tutar bir sonraki ekstreye eklendi.`
+                  : `${due ? `Son ödeme ${due}` : 'Son ödeme tarihi'}: kalanı o güne kadar ödersen hiçbir şey devretmez.`}
+              </p>
+              {carry.unpaidMinimum > 0 ? (
+                <Note tone={period.duePassed ? 'bad' : 'warn'}>
+                  {period.duePassed
+                    ? `Asgari ödemenin ${formatTry(carry.unpaidMinimum)} kadarı ödenmedi; bu kısma gecikme faizi işledi.`
+                    : `Asgari ödemeye ${formatTry(carry.unpaidMinimum)} daha gerekiyor; son ödeme tarihine kadar ödenmezse bu kısma gecikme faizi işler.`}
+                </Note>
+              ) : null}
+            </>
+          ) : null}
+          <PaymentForm
+            key={editing ? editing.id : `new-${monthIndex}`}
+            card={card}
+            initial={editing}
+            monthIndex={monthIndex}
+            today={today}
+            minimumLeft={minimumLeft}
+            remaining={period.remaining}
+            onCancel={editing ? onCancelEdit : undefined}
+            onSave={onSave}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+function PaymentForm({ card, initial, monthIndex, today, minimumLeft, remaining, onSave, onCancel }: {
+  card: DebtCard;
+  initial: DebtPayment | null;
+  monthIndex: number;
+  today: string;
+  minimumLeft: number;
+  remaining: number;
+  onSave: (payment: DebtPayment) => void;
+  onCancel?: () => void;
+}) {
+  const [amount, setAmount] = useState(amountText(initial?.amount));
+  const [date, setDate] = useState(initial?.date || today);
+  const [note, setNote] = useState(initial?.note || '');
+  const [submitted, setSubmitted] = useState(false);
+  const amountValue = readMoney(amount, { required: true });
+  const isoDate = parseUserDate(date);
+  const forMonth = initial?.forMonth ?? monthIndex;
+
+  const submit = () => {
+    setSubmitted(true);
+    if (amountValue.value === null || !isoDate) return;
+    const saved: DebtPayment = { ...(initial || {}), id: initial?.id || createId('pay'), amount: amountValue.value, date: isoDate, forMonth };
+    const trimmed = note.trim().replace(/\s+/g, ' ').slice(0, 80);
+    if (trimmed) saved.note = trimmed;
+    else delete saved.note;
+    onSave(saved);
+    if (!initial) {
+      setAmount('');
+      setNote('');
+      setSubmitted(false);
+    }
+  };
+
+  return (
+    <form className="finance-expense-form" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+      <div className="finance-expense-head">
+        <strong>{initial ? 'Ödemeyi düzenle' : 'Ödeme ekle'}</strong>
+        <div className="home-pill-row">
+          <button type="button" className="home-pill" onClick={() => setAmount(amountText(minimumLeft))} disabled={minimumLeft <= 0}>Kalan asgari</button>
+          <button type="button" className="home-pill" onClick={() => setAmount(amountText(remaining))} disabled={remaining <= 0}>Kalanın tamamı</button>
+        </div>
+      </div>
+      <div className="finance-form-grid three">
+        <Field label="Ödenen tutar (TL)" error={submitted || amount ? amountValue.error : undefined}>
+          <input className="text-input home-input" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="Örn: 5.000" />
+        </Field>
+        <Field label="Ödeme tarihi" error={submitted && !isoDate ? 'Geçerli bir tarih seçin.' : undefined}>
+          <input className="text-input home-input" type="date" value={date} max={today} onChange={(event) => setDate(event.target.value)} />
+        </Field>
+        <Field label="Not (opsiyonel)">
+          <input className="text-input home-input" value={note} maxLength={80} onChange={(event) => setNote(event.target.value)} placeholder="Örn: Maaştan" />
+        </Field>
+      </div>
+      <p className="finance-muted">Bu ödeme {card.name} kartının {formatMonthIndexTr(forMonth)} ekstresine yazılır.</p>
+      <div className="home-form-actions">
+        <button type="submit" className="primary-btn home-btn">{initial ? 'Kaydet' : 'Ödemeyi ekle'}</button>
         {onCancel ? <button type="button" className="secondary-btn home-btn" onClick={onCancel}>Vazgeç</button> : null}
       </div>
     </form>
