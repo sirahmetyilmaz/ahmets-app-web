@@ -11,6 +11,9 @@ ALLOWED_ORIGINS = "https://ahmetyilmaz.me,http://localhost:4173,http://127.0.0.1
 OPENROUTER_MODEL = "openrouter/free"
 OPENROUTER_ALLOWED_MODELS = "openrouter/free"
 FIREBASE_PROJECT_ID = "recto-app"
+# "1" = only accounts with a verified e-mail may use the Worker (translation, AI, film search, weather…).
+# Keep "0" until every real user has verified their e-mail in the apps.
+REQUIRE_EMAIL_VERIFIED = "0"
 
 [[unsafe.bindings]]
 name = "API_RATE_LIMITER"
@@ -23,3 +26,16 @@ name = "AI_RATE_LIMITER"
 type = "ratelimit"
 namespace_id = "1002"
 simple = { limit = 10, period = 60 }
+
+# All-users ceilings (per route), so many fresh accounts cannot drain the shared quotas.
+[[unsafe.bindings]]
+name = "GLOBAL_API_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1003"
+simple = { limit = 600, period = 60 }
+
+[[unsafe.bindings]]
+name = "GLOBAL_AI_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1004"
+simple = { limit = 30, period = 60 }

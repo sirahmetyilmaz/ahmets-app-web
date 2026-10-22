@@ -2,6 +2,7 @@ import {
   User,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
@@ -659,6 +660,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user]);
 
+  const [verifyTick, setVerifyTick] = useState(0);
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -688,6 +690,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const normalizedName = normalizeProfileName(userName || '');
         const defaultSpecialEventsValue = JSON.stringify(buildDefaultManagedSpecialEvents());
         const credential = await createUserWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+        // Verification mail: needed for the Worker features (translation, AI, film search…).
+        sendEmailVerification(credential.user).catch(() => undefined);
         await writeUserProfileToCloud(credential.user.uid, {
           email: credential.user.email,
           displayName: normalizedName || null,
@@ -707,6 +711,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       resetPassword: async (email) => {
         if (!auth) throw new Error('Firebase yapilandirmasi eksik.');
         await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+      },
+      emailVerified: Boolean(user?.emailVerified),
+      sendVerificationEmail: async () => {
+        if (!auth?.currentUser) throw new Error('Oturum gerekli.');
+        await sendEmailVerification(auth.currentUser);
+      },
+      refreshEmailVerification: async () => {
+        if (!auth?.currentUser) return false;
+        await auth.currentUser.reload();
+        // A fresh token carries the new email_verified claim to the Worker.
+        await auth.currentUser.getIdToken(true);
+        setVerifyTick((value) => value + 1);
+        return Boolean(auth.currentUser.emailVerified);
       },
       logout: async () => {
         if (!auth) return;
@@ -740,7 +757,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         window.dispatchEvent(new CustomEvent('recto:user-name-changed', { detail: normalizedName }));
       },
     }),
-    [dataChange, isOnline, lastSyncAt, loading, pendingSyncCount, syncError, syncing, user]
+    // verifyTick: the Firebase user object is updated in place by reload().
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dataChange, isOnline, lastSyncAt, loading, pendingSyncCount, syncError, syncing, user, verifyTick]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

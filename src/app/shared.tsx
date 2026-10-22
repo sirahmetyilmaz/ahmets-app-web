@@ -758,13 +758,24 @@ export const dedupeBookSuggestions = (items: BookCoverSuggestion[]) => {
 };
 
 export const fetchWithWorkerAuth = async (input: string, init?: RequestInit) => {
-  const headers = new Headers(init?.headers || {});
-  if (WORKER_BASE_URL && input.startsWith(WORKER_BASE_URL) && firebaseEnabled && auth?.currentUser) {
-    const token = await auth.currentUser.getIdToken();
-    headers.set('Authorization', `Bearer ${token}`);
-  }
-  // Live data (weather, rates, AI): always go to the network, never the HTTP cache.
-  return fetch(input, { cache: 'no-store', ...init, headers });
+  const isWorker = Boolean(WORKER_BASE_URL && input.startsWith(WORKER_BASE_URL) && firebaseEnabled && auth?.currentUser);
+  const send = async (forceRefresh: boolean) => {
+    const headers = new Headers(init?.headers || {});
+    if (isWorker && auth?.currentUser) {
+      const token = await auth.currentUser.getIdToken(forceRefresh);
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+    // Live data (weather, rates, AI): always go to the network, never the HTTP cache.
+    return fetch(input, { cache: 'no-store', ...init, headers });
+  };
+  const response = await send(false);
+  if (!isWorker || response.status !== 403 || !auth?.currentUser) return response;
+  // The e-mail may have been verified after this token was issued: reload once with a fresh token.
+  const body = await response.clone().json().catch(() => null) as { code?: string } | null;
+  if (body?.code !== 'email_not_verified') return response;
+  await auth.currentUser.reload().catch(() => undefined);
+  if (!auth.currentUser.emailVerified) return response;
+  return send(true);
 };
 
 const parseKnownCinemaStatus = (status?: string): CinemaItem['status'] | null => {

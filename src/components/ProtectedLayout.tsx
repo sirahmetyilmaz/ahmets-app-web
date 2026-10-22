@@ -71,7 +71,8 @@ const matchesCompactLayout = () => typeof window !== 'undefined' && typeof windo
 const isAnyModalOpen = () => Boolean(document.querySelector('.ui-modal-backdrop, .inline-modal-overlay'));
 
 export function ProtectedLayout() {
-  const { user, loading, logout, resetPassword, syncNow, syncing, dataChange, updateProfileName, lastSyncAt, pendingSyncCount, syncError, isOnline } = useAuth();
+  const { user, loading, logout, resetPassword, syncNow, syncing, dataChange, updateProfileName, lastSyncAt, pendingSyncCount, syncError, isOnline, emailVerified, sendVerificationEmail, refreshEmailVerification } = useAuth();
+  const [verifyBusy, setVerifyBusy] = useState(false);
   const { showToast } = useToast();
   const location = useLocation();
   const [pageRemountKey, setPageRemountKey] = useState(0);
@@ -399,6 +400,41 @@ export function ProtectedLayout() {
                 <h1 className="page-banner-title">{currentTool.title}</h1>
                 <p className="page-banner-copy">{currentTool.description}</p>
               </div>
+            </div>
+          ) : null}
+          {!emailVerified && user.email ? (
+            <div className="verify-banner" role="status">
+              <span><strong>E-postanı doğrula:</strong> çeviri, AhmetGPT, film arama ve hava durumu için gerekecek ({user.email}).</span>
+              <span className="verify-banner-actions">
+                <button
+                  type="button"
+                  className="secondary-btn home-btn slim"
+                  disabled={verifyBusy}
+                  onClick={() => {
+                    setVerifyBusy(true);
+                    sendVerificationEmail()
+                      .then(() => showToast({ message: 'Doğrulama e-postası gönderildi. Gelen kutunu (ve spam klasörünü) kontrol et.', tone: 'success' }))
+                      .catch((error: unknown) => showToast({ message: mapFirebaseAuthError(error), tone: 'error' }))
+                      .finally(() => setVerifyBusy(false));
+                  }}
+                >
+                  E-posta gönder
+                </button>
+                <button
+                  type="button"
+                  className="home-text-btn"
+                  disabled={verifyBusy}
+                  onClick={() => {
+                    setVerifyBusy(true);
+                    refreshEmailVerification()
+                      .then((verified) => showToast({ message: verified ? 'E-posta doğrulandı, teşekkürler!' : 'Henüz doğrulanmamış görünüyor; e-postadaki bağlantıya tıkladın mı?', tone: verified ? 'success' : 'info' }))
+                      .catch(() => showToast({ message: 'Kontrol edilemedi; internet bağlantını kontrol et.', tone: 'error' }))
+                      .finally(() => setVerifyBusy(false));
+                  }}
+                >
+                  Doğruladım
+                </button>
+              </span>
             </div>
           ) : null}
           <RouteErrorBoundary resetKey={location.pathname}>

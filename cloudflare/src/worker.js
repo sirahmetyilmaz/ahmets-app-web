@@ -171,14 +171,39 @@ const ensureFirebaseAuth = async (request, env) => {
   }
 };
 
+/**
+ * Per-user limit plus an all-users ceiling (GLOBAL_<binding>): signing up many accounts cannot
+ * get around the per-user limit and drain the shared API quotas.
+ */
 const ensureRateLimit = async (request, env, bindingName, scope) => {
   const limiter = env[bindingName];
-  if (!limiter || typeof limiter.limit !== 'function') return null;
+  if (limiter && typeof limiter.limit === 'function') {
+    const payload = verifiedAuthPayloads.get(request);
+    const userId = typeof payload?.sub === 'string' ? payload.sub : 'unknown';
+    const result = await limiter.limit({ key: `${scope}:${userId}` });
+    if (!result.success) {
+      return withCors(json({ message: 'Çok fazla istek gönderildi. Lütfen biraz bekleyip tekrar dene.' }, { status: 429 }), request, env);
+    }
+  }
+  const globalLimiter = env[`GLOBAL_${bindingName}`];
+  if (globalLimiter && typeof globalLimiter.limit === 'function') {
+    const result = await globalLimiter.limit({ key: `global:${scope}` });
+    if (!result.success) {
+      return withCors(json({ message: 'Servis şu an çok yoğun. Lütfen biraz sonra tekrar dene.', code: 'global_rate_limited' }, { status: 429 }), request, env);
+    }
+  }
+  return null;
+};
+
+/** REQUIRE_EMAIL_VERIFIED=1: only accounts with a verified e-mail may use the paid upstream APIs. */
+const ensureEmailVerified = (request, env) => {
+  if (String(env.REQUIRE_EMAIL_VERIFIED || '').trim() !== '1') return null;
   const payload = verifiedAuthPayloads.get(request);
-  const userId = typeof payload?.sub === 'string' ? payload.sub : 'unknown';
-  const result = await limiter.limit({ key: `${scope}:${userId}` });
-  if (result.success) return null;
-  return withCors(json({ message: 'Çok fazla istek gönderildi. Lütfen biraz bekleyip tekrar dene.' }, { status: 429 }), request, env);
+  if (payload && payload.email_verified === true) return null;
+  return withCors(json({
+    message: 'Bu özellik için e-posta adresini doğrulaman gerekiyor. Hesap menüsünden doğrulama e-postası gönderebilirsin.',
+    code: 'email_not_verified',
+  }, { status: 403 }), request, env);
 };
 
 const ensureAuthorized = async (request, env) => {
@@ -189,6 +214,8 @@ const ensureAuthorized = async (request, env) => {
   }
   const authError = await ensureFirebaseAuth(request, env);
   if (authError) return authError;
+  const verifyError = ensureEmailVerified(request, env);
+  if (verifyError) return verifyError;
   return ensureRateLimit(request, env, 'API_RATE_LIMITER', new URL(request.url).pathname);
 };
 

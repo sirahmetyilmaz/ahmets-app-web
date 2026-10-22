@@ -17,6 +17,11 @@ export interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, userName?: string) => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
+  /** The Worker features can require a verified e-mail (REQUIRE_EMAIL_VERIFIED). */
+  emailVerified: boolean;
+  sendVerificationEmail: () => Promise<void>;
+  /** Reloads the user and the token; true when the e-mail is now verified. */
+  refreshEmailVerification: () => Promise<boolean>;
   logout: () => Promise<void>;
   syncNow: () => Promise<void>;
   updateProfileName: (userName: string) => Promise<void>;

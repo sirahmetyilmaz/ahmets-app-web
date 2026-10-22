@@ -1030,3 +1030,25 @@ button:disabled {
   color: var(--text-dim);
   font-size: 12px;
 }
+
+.verify-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  border-radius: var(--radius-md);
+  background: rgba(245, 158, 11, 0.1);
+  color: var(--text-main);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.verify-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
