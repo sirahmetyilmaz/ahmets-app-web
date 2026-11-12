@@ -28,6 +28,7 @@ import {
   upsertMedicine,
   waterHistory,
   waterReminderTimes,
+  isOvernightWindow,
   waterTotal,
   weekdayOf,
   type DoseItem,
@@ -356,7 +357,12 @@ function WaterDialog({ initial, onClose, onSave }: { initial: WaterSettings; onC
   const goalNumber = Number(goal.replace(',', '.'));
   const goalMl = unit === 'glass' ? Math.round(goalNumber * (glassError ? 250 : glassValue)) : Math.round(goalNumber);
   const goalError = !Number.isFinite(goalNumber) || goalNumber <= 0 || goalMl < 250 || goalMl > 10000 ? 'Hedef 250 ml ile 10 L arasında olmalı.' : undefined;
-  const timeError = !/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(end) || end <= start ? 'Bitiş saati başlangıçtan sonra olmalı.' : undefined;
+  // An end earlier than the start is fine: the window crosses midnight (e.g. 15:00 → 07:00).
+  const timeError = !/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(end)
+    ? 'Saatleri SS:DD biçiminde gir.'
+    : end === start ? 'Başlangıç ve bitiş aynı olamaz.' : undefined;
+  const previewTimes = timeError ? [] : waterReminderTimes({ ...initial, reminder: { ...initial.reminder, everyHours, start, end } });
+  const timeHint = timeError ? undefined : `${isOvernightWindow(start, end) ? 'Gece yarısını geçer · ' : ''}${previewTimes.join(', ')}`;
 
   const submit = () => {
     setSubmitted(true);
@@ -416,7 +422,7 @@ function WaterDialog({ initial, onClose, onSave }: { initial: WaterSettings; onC
             <Field label="Başlangıç" error={submitted ? timeError : undefined}>
               <input className="text-input home-input" type="time" value={start} onChange={(event) => setStart(event.target.value)} />
             </Field>
-            <Field label="Bitiş">
+            <Field label="Bitiş" hint={timeHint}>
               <input className="text-input home-input" type="time" value={end} onChange={(event) => setEnd(event.target.value)} />
             </Field>
           </>

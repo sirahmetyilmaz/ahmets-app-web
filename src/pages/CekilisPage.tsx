@@ -518,6 +518,26 @@ export function CekilisPage() {
     });
   };
 
+  /** Replaces the whole list with the filtered cinema titles (one tap for "pick tonight's film"); undoable. */
+  const replaceWithCinema = (picks: CinemaImportPick[]) => {
+    if (spinRunRef.current || picks.length === 0) return;
+    const before = state.entries;
+    const beforeLinks = state.cinemaLinks || {};
+    const after = picks.map((pick) => pick.title).join('\n');
+    const links: Record<string, string> = {};
+    picks.forEach((pick) => { links[normalizeNameKey(pick.title)] = pick.id; });
+    setState((prev) => ({ ...prev, entries: after, cinemaLinks: links }));
+    setShowCinemaImport(false);
+    showToast({
+      message: `Liste ${picks.length} başlıkla değiştirildi.`,
+      tone: 'success',
+      action: {
+        label: 'Geri al',
+        onAction: () => updateCekilisState((prev) => (prev.entries === after ? { ...prev, entries: before, cinemaLinks: beforeLinks } : prev)),
+      },
+    });
+  };
+
   const simplifyLegacyLines = () => {
     if (spinRunRef.current) return;
     const before = state.entries;
@@ -634,15 +654,6 @@ export function CekilisPage() {
               <span className="home-count-badge" aria-label={`${candidates.length} kişi`}>{candidates.length}</span>
             </h2>
             <div className="ck-card-actions">
-              <button
-                type="button"
-                className={showCinemaImport ? 'home-pill active' : 'home-pill'}
-                aria-expanded={showCinemaImport}
-                onClick={() => setShowCinemaImport((value) => !value)}
-                disabled={spinning}
-              >
-                <ToolIcon name="movie" className="tool-icon" /> Sinemadan aktar
-              </button>
               <button type="button" className="home-icon-btn" onClick={() => { void exportEntries(); }} disabled={!parsedLines.length} aria-label="Listeyi dışa aktar" title="Listeyi kopyala ve .txt indir">
                 <ToolIcon name="archive" className="tool-icon" />
               </button>
@@ -652,9 +663,26 @@ export function CekilisPage() {
             </div>
           </div>
 
+          {/* The most used source: one big entry point instead of a small pill in the header. */}
           {showCinemaImport ? (
-            <CekilisCinemaImport existingKeys={existingKeys} disabled={spinning} onImport={importCinema} onClose={() => setShowCinemaImport(false)} />
-          ) : null}
+            <CekilisCinemaImport
+              existingKeys={existingKeys}
+              hasEntries={parsedLines.length > 0}
+              disabled={spinning}
+              onImport={importCinema}
+              onReplace={replaceWithCinema}
+              onClose={() => setShowCinemaImport(false)}
+            />
+          ) : (
+            <button type="button" className="ck-import-cta" onClick={() => setShowCinemaImport(true)} disabled={spinning} aria-expanded={false}>
+              <span className="ck-import-cta-icon" aria-hidden="true"><ToolIcon name="movie" className="tool-icon" /></span>
+              <span className="ck-import-cta-copy">
+                <strong>Sinemadan aktar</strong>
+                <small>İzleyeceğim listenden film ya da dizi ekle; türe ve süreye göre süz.</small>
+              </span>
+              <span className="ck-import-cta-arrow" aria-hidden="true">›</span>
+            </button>
+          )}
 
           {legacyCinemaLineCount > 0 ? (
             <div className="ck-notice">
@@ -687,6 +715,13 @@ export function CekilisPage() {
                 <span><strong>{candidates.length}</strong> kişi</span>
                 {duplicateLineCount > 0 ? <span className="ck-meta-warn"><strong>{duplicateLineCount}</strong> tekrar</span> : null}
                 {hasCustomWeights ? <span>özel ağırlık var</span> : null}
+              </div>
+              <div className="ck-setting-row">
+                <span className="ck-count-label">Tekrarlanan isimler</span>
+                <div className="ck-segmented small" role="radiogroup" aria-label="Tekrarlanan isimler">
+                  <button type="button" role="radio" aria-checked={duplicateMode === 'weighted'} className={duplicateMode === 'weighted' ? 'active' : ''} disabled={spinning} onClick={() => setState((prev) => ({ ...prev, duplicateMode: 'weighted' }))}>Ekstra hak</button>
+                  <button type="button" role="radio" aria-checked={duplicateMode === 'unique'} className={duplicateMode === 'unique' ? 'active' : ''} disabled={spinning} onClick={() => setState((prev) => ({ ...prev, duplicateMode: 'unique' }))}>Tek kişi say</button>
+                </div>
               </div>
               <p className="ck-hint">
                 {duplicateHelp} Ağırlık vermek için <code>Ali x3</code> veya <code>Ali | 3</code> yaz.
@@ -743,7 +778,7 @@ export function CekilisPage() {
           </div>
 
           <div className="ck-segmented" role="radiogroup" aria-label="Çekiliş modu">
-            {(['normal', 'wheel'] as const).map((mode) => (
+            {(['wheel', 'normal'] as const).map((mode) => (
               <button
                 key={mode}
                 type="button"
@@ -758,8 +793,8 @@ export function CekilisPage() {
             ))}
           </div>
 
+          {state.drawMode === 'normal' ? (
           <div className="ck-settings">
-            {state.drawMode === 'normal' ? (
               <div className="ck-settings-counts">
                 {([['winnerCount', 'Asıl', winnerCount, 1], ['backupCount', 'Yedek', backupCount, 0]] as const).map(([field, label, value, min]) => (
                   <div key={field} className="ck-count">
@@ -779,20 +814,11 @@ export function CekilisPage() {
                   </div>
                 ))}
               </div>
-            ) : (
-              <p className="ck-hint">Çark tek kazanan seçer; dilim boyu kazanma şansıyla orantılıdır. Sonuçtan “Çıkar ve tekrar çevir” ile sıradakini seçebilirsin.</p>
-            )}
-            <div className="ck-setting-row">
-              <span className="ck-count-label">Tekrarlanan isimler</span>
-              <div className="ck-segmented small" role="radiogroup" aria-label="Tekrarlanan isimler">
-                <button type="button" role="radio" aria-checked={duplicateMode === 'weighted'} className={duplicateMode === 'weighted' ? 'active' : ''} disabled={spinning} onClick={() => setState((prev) => ({ ...prev, duplicateMode: 'weighted' }))}>Ekstra hak</button>
-                <button type="button" role="radio" aria-checked={duplicateMode === 'unique'} className={duplicateMode === 'unique' ? 'active' : ''} disabled={spinning} onClick={() => setState((prev) => ({ ...prev, duplicateMode: 'unique' }))}>Tek kişi say</button>
-              </div>
-            </div>
             {normalShortage ? (
               <p className="ck-warning" role="alert">{requestedTotal} kişi seçmek için en az {requestedTotal} farklı isim gerekli; listede {candidates.length} var.</p>
             ) : null}
           </div>
+          ) : null}
 
           {state.drawMode === 'wheel' ? (
             <div className="ck-stage">

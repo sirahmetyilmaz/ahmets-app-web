@@ -764,6 +764,28 @@ a.home-btn {
   color: var(--text-soft);
 }
 
+/* Checklist scope / category filters: one draggable row (HorizontalScroller), never wrapping. */
+.home-chip-row.home-chip-strip {
+  flex-wrap: nowrap;
+  padding-block: 1px;
+}
+
+.home-chip-strip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.home-chip-strip-row > .home-chip-strip {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.home-chip-strip-row > .home-text-btn {
+  flex: none;
+}
+
 .home-muted-line {
   color: var(--text-soft);
   font-size: 12px;

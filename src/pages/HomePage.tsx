@@ -29,6 +29,7 @@ import { normalizeCalendarEvent } from './takvim/normalize';
 import { HomeCard } from './home/HomeCard';
 import { HomeChecklistRow } from './home/HomeChecklistRow';
 import { HomeDailySummaryCard } from './home/HomeDailySummaryCard';
+import { HorizontalScroller } from '../components/HorizontalScroller';
 import { HomeCountdownsCard, formatCountdownRemaining, formatCountdownTarget } from './home/HomeCountdownsCard';
 import { HomeRecommendationsCard } from './home/HomeRecommendationsCard';
 import { HomeUpcomingEventsCard } from './home/HomeUpcomingEventsCard';
@@ -1577,7 +1578,7 @@ export function HomePage() {
               </div>
             ) : (
               <>
-                <div className="home-chip-row" role="group" aria-label="Checklist görünümü">
+                <HorizontalScroller className="home-chip-row home-chip-strip" role="group" aria-label="Checklist görünümü">
                   {checklistScopeFilters.map((filter) => (
                     <button
                       key={filter.id}
@@ -1590,9 +1591,11 @@ export function HomePage() {
                       <span className="home-filter-count">{filter.count}</span>
                     </button>
                   ))}
-                </div>
+                </HorizontalScroller>
                 {checklistCategories.length > 0 ? (
-                  <div className="home-chip-row" role="group" aria-label="Kategori filtresi">
+                  <div className="home-chip-strip-row">
+                  {/* One draggable row (no wrapping) however many categories there are; "yönet" stays visible. */}
+                  <HorizontalScroller className="home-chip-row home-chip-strip" role="group" aria-label="Kategori filtresi">
                     <button
                       type="button"
                       className={activeChecklistCategoryFilter === 'all' ? 'home-filter-chip active' : 'home-filter-chip'}
@@ -1621,6 +1624,7 @@ export function HomePage() {
                         </button>
                       );
                     })}
+                  </HorizontalScroller>
                     <button type="button" className="home-text-btn" onClick={() => setCategoryManagerOpen(true)}>Kategorileri yönet</button>
                   </div>
                 ) : null}

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { HorizontalScroller } from '../../components/HorizontalScroller';
 import {
+  ToolIcon,
   SINEMA_LIST_KEY,
   loadJson,
   normalizeCinemaItem,
@@ -15,8 +16,12 @@ export type CinemaImportPick = { title: string; id: string };
 
 type Props = {
   existingKeys: Set<string>;
+  /** The participant list already has lines (then "replace" is offered next to "add"). */
+  hasEntries: boolean;
   disabled: boolean;
   onImport: (items: CinemaImportPick[]) => void;
+  /** Replace the whole list with these titles (undoable by the page). */
+  onReplace: (items: CinemaImportPick[]) => void;
   onClose: () => void;
 };
 
@@ -52,7 +57,7 @@ export const buildCinemaImportPicks = (items: CinemaItem[]): CinemaImportPick[] 
   });
 };
 
-export function CekilisCinemaImport({ existingKeys, disabled, onImport, onClose }: Props) {
+export function CekilisCinemaImport({ existingKeys, hasEntries, disabled, onImport, onReplace, onClose }: Props) {
   const [items] = useState(loadWaitingCinemaItems);
   const [typeFilter, setTypeFilter] = useState<CinemaDrawType>('Film');
   const [genreFilter, setGenreFilter] = useState('Tümü');
@@ -107,8 +112,8 @@ export function CekilisCinemaImport({ existingKeys, disabled, onImport, onClose 
   return (
     <div className="ck-import" role="region" aria-label="Sinema listesinden aktar">
       <div className="ck-import-head">
-        <strong>Sinema listesinden aktar</strong>
-        <span className="muted">Sadece "İzleyeceğim" kayıtları, yalnızca başlıklarıyla eklenir.</span>
+        <strong><ToolIcon name="movie" className="tool-icon" /> Sinemadan aktar</strong>
+        <span className="muted">"İzleyeceğim" listenden, yalnızca başlıklarıyla eklenir. Sinema listen değişmez.</span>
       </div>
       {items.length === 0 ? (
         <p className="muted ck-import-empty">Sinema listende "İzleyeceğim" durumunda kayıt yok.</p>
@@ -159,7 +164,18 @@ export function CekilisCinemaImport({ existingKeys, disabled, onImport, onClose 
         </>
       )}
       <div className="ck-import-actions">
-        <button type="button" className="secondary-btn home-btn" onClick={onClose}>Kapat</button>
+        <button type="button" className="home-text-btn" onClick={onClose}>Kapat</button>
+        {hasEntries && picks.length > 0 ? (
+          <button
+            type="button"
+            className="secondary-btn home-btn"
+            disabled={disabled}
+            onClick={() => onReplace(picks)}
+            title="Mevcut listeyi silip yalnızca bu başlıkları koyar (Geri al ile dönülebilir)"
+          >
+            Listeyi bunlarla değiştir
+          </button>
+        ) : null}
         <button
           type="button"
           className="primary-btn home-btn"
