@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ToolIcon } from '../../app/shared';
+import { HorizontalScroller } from '../../components/HorizontalScroller';
 import { Modal } from '../../components/Modal';
 import { BOOK_CATEGORY_PRESETS, DISCOVER_SUBJECTS, bookIdentityKey, searchGoogleBooks, searchOpenLibrary, type BookSuggestion, type CoverLanguage } from './bookCore';
 
@@ -68,7 +69,7 @@ export function DiscoverModal({ initialSubject, coverLanguage, libraryKeys, onCo
     >
       <div className="kt-form">
         <p className="kt-help">Bir konu seçin; Google Books ve Open Library’den öneriler gelir. “Ekle” kitabı Okuyacağım listesine koyar.</p>
-        <div className="kt-chip-scroll" role="group" aria-label="Konu">
+        <HorizontalScroller className="kt-chip-scroll" role="group" aria-label="Konu">
           {BOOK_CATEGORY_PRESETS.map((preset) => (
             <button
               key={preset}
@@ -80,7 +81,7 @@ export function DiscoverModal({ initialSubject, coverLanguage, libraryKeys, onCo
               {preset}
             </button>
           ))}
-        </div>
+        </HorizontalScroller>
         <div className="kt-bulk-row">
           <select className="text-input kt-lang-select" value={coverLanguage} onChange={(event) => onCoverLanguageChange(event.target.value as CoverLanguage)} aria-label="Sonuç dili">
             <option value="all">Tüm diller</option>

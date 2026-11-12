@@ -2,18 +2,18 @@
    shared media.css (owned by Sinema) can change without affecting this page. */
 
 .kt-page {
-  --kt-active-bg: rgba(59, 130, 246, 0.16);
-  --kt-active-border: rgba(99, 169, 255, 0.42);
-  --kt-active-text: #e0f2fe;
-  --kt-waiting-bg: rgba(51, 65, 85, 0.42);
-  --kt-waiting-border: rgba(148, 163, 184, 0.28);
-  --kt-waiting-text: #e2e8f0;
-  --kt-reading-bg: rgba(125, 88, 17, 0.36);
-  --kt-reading-border: rgba(245, 197, 66, 0.32);
-  --kt-reading-text: #fde68a;
-  --kt-done-bg: rgba(24, 112, 66, 0.36);
-  --kt-done-border: rgba(74, 222, 128, 0.3);
-  --kt-done-text: #bbf7d0;
+  --kt-active-bg: var(--accent-soft);
+  --kt-active-border: rgba(242, 169, 59, 0.45);
+  --kt-active-text: var(--accent-warm);
+  --kt-waiting-bg: var(--surface-3);
+  --kt-waiting-border: var(--border-subtle);
+  --kt-waiting-text: var(--text-soft);
+  --kt-reading-bg: var(--accent-soft);
+  --kt-reading-border: rgba(242, 169, 59, 0.45);
+  --kt-reading-text: var(--accent-warm);
+  --kt-done-bg: rgba(76, 201, 160, 0.14);
+  --kt-done-border: rgba(76, 201, 160, 0.4);
+  --kt-done-text: var(--success);
   display: grid;
   gap: 14px;
   min-width: 0;
@@ -33,9 +33,9 @@
   align-content: start;
   min-width: 0;
   padding: 14px 16px;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
-  background: linear-gradient(180deg, var(--surface-2), var(--surface-1));
+  background: var(--surface-2);
 }
 
 .kt-stat small {
@@ -71,23 +71,25 @@
 
 .kt-stat-goal {
   border-color: var(--kt-active-border);
-  background:
-    radial-gradient(circle at top right, rgba(99, 169, 255, 0.12), transparent 45%),
-    linear-gradient(180deg, var(--surface-2), var(--surface-1));
+  background: var(--surface-2);
 }
 
-.kt-progress {
+/* Yearly-goal bar in the stats card. (The per-book reading progress further down also uses the
+   `.kt-progress` class as a grid wrapper, so this bar must be scoped to the stat card.) */
+.kt-stat > .kt-progress {
+  display: block;
   height: 8px;
+  margin-top: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-3);
   overflow: hidden;
 }
 
-.kt-progress span {
+.kt-stat > .kt-progress span {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #2f7ef7, #63a9ff);
+  background: var(--accent);
   transition: width 0.3s ease;
 }
 
@@ -107,7 +109,7 @@
   justify-content: center;
   min-height: 42px;
   padding: 8px 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   font-size: 14px;
   font-weight: 700;
   white-space: nowrap;
@@ -121,7 +123,7 @@
 .kt-btn-sm {
   min-height: 34px;
   padding: 5px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   font-size: 13px;
   font-weight: 700;
 }
@@ -135,7 +137,7 @@
   height: 36px;
   min-width: 36px;
   padding: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-soft);
   color: var(--text-main);
@@ -183,7 +185,7 @@
 .kt-help code {
   padding: 1px 5px;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--surface-3);
   color: var(--text-main);
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -224,7 +226,7 @@
   height: 20px;
   padding: 0 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-3);
   color: var(--text-main);
   font-size: 11px;
   font-weight: 800;
@@ -234,9 +236,6 @@
 .kt-chip-scroll {
   display: flex;
   gap: 6px;
-  overflow-x: auto;
-  padding-bottom: 4px;
-  scrollbar-width: thin;
 }
 
 .kt-chip-wrap {
@@ -250,9 +249,9 @@
   flex-wrap: wrap;
   gap: 4px;
   padding: 4px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--bg-soft);
 }
 
 .kt-seg-btn {
@@ -262,7 +261,7 @@
   min-height: 34px;
   padding: 5px 12px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-soft);
   font-size: 13px;
@@ -311,7 +310,7 @@
   gap: 2px;
   min-width: 260px;
   padding: 6px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated-strong);
   box-shadow: var(--shadow-lg);
@@ -323,7 +322,7 @@
   min-height: 38px;
   padding: 6px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-main);
   font-size: 13.5px;
@@ -342,7 +341,7 @@
 }
 
 .kt-menu-btn.danger-text {
-  color: #fca5a5;
+  color: var(--danger);
 }
 
 .kt-filters {
@@ -370,15 +369,15 @@
 
 .kt-sort .text-input {
   width: auto;
-  min-height: 38px;
+  min-height: 44px;
   padding: 7px 10px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
 }
 
 .kt-search.text-input {
   min-height: 42px;
   padding: 9px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
 }
 
 .kt-result-row {
@@ -392,7 +391,7 @@
   gap: 8px;
   justify-items: start;
   padding: 16px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px dashed var(--border-strong);
   background: var(--bg-soft);
   color: var(--text-soft);
@@ -409,7 +408,7 @@
   justify-self: center;
   min-height: 40px;
   padding-inline: 18px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
 }
 
 /* ---------- Book cards ---------- */
@@ -426,9 +425,9 @@
   gap: 10px;
   min-width: 0;
   padding: 12px;
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.015));
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
 }
 
 .kt-card.is-expanded,
@@ -446,7 +445,7 @@
   flex-shrink: 0;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   cursor: pointer;
 }
@@ -455,20 +454,18 @@
   display: block;
   width: 56px;
   height: 84px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   object-fit: cover;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: #151515;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-3);
 }
 
 .kt-cover-fallback {
   display: flex;
   align-items: center;
   justify-content: center;
-  background:
-    linear-gradient(145deg, rgba(59, 130, 246, 0.2), rgba(22, 163, 74, 0.1)),
-    #151515;
-  color: #cfe0f7;
+  background: var(--surface-3);
+  color: var(--text-dim);
 }
 
 .kt-cover-fallback .tool-icon {
@@ -511,7 +508,7 @@
 }
 
 .kt-card-title:hover {
-  color: #ffffff;
+  color: var(--accent-warm);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -547,6 +544,10 @@
   cursor: pointer;
 }
 
+.kt-status-pill:hover {
+  filter: brightness(1.15);
+}
+
 .kt-status-pill::after {
   content: '↻';
   font-size: 12px;
@@ -559,27 +560,27 @@
 .kt-meta-chip {
   display: inline-flex;
   align-items: center;
-  min-height: 26px;
-  padding: 3px 9px;
+  min-height: 30px;
+  padding: 4px 11px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--bg-soft);
   color: var(--text-main);
   font-size: 12px;
   font-weight: 700;
 }
 
 .kt-rating-chip {
-  color: #fde68a;
+  color: var(--accent);
 }
 
 .kt-fav-chip {
-  color: #fda4af;
+  color: var(--g-medya);
 }
 
 .kt-card-note {
   margin: 2px 0 0;
-  color: #c9d3e1;
+  color: var(--text-soft);
   font-size: 12.5px;
   line-height: 1.45;
   display: -webkit-box;
@@ -594,9 +595,9 @@
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 4px;
   padding: 8px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--bg-soft);
 }
 
 .kt-menu-status {
@@ -613,8 +614,8 @@
   display: grid;
   gap: 10px;
   padding: 10px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.03);
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
   border: 1px solid var(--border-subtle);
 }
 
@@ -658,7 +659,7 @@
 .kt-textarea.text-input {
   min-height: 76px;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   resize: vertical;
   line-height: 1.45;
 }
@@ -678,16 +679,16 @@
 .kt-form .text-input {
   min-height: 40px;
   padding: 8px 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
 }
 
 .kt-form-search {
   display: grid;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--bg-soft);
 }
 
 .kt-disclosure {
@@ -709,7 +710,7 @@
 .kt-disclosure .tool-icon {
   width: 16px;
   height: 16px;
-  color: #cfe5ff;
+  color: var(--accent-warm);
 }
 
 .kt-disclosure-chevron {
@@ -741,9 +742,9 @@
   gap: 4px;
   align-content: start;
   padding: 8px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--bg-soft);
   color: var(--text-main);
   text-align: left;
   cursor: pointer;
@@ -758,9 +759,9 @@
 .kt-suggestion-cover {
   width: 100%;
   height: 132px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   object-fit: cover;
-  background: #151515;
+  background: var(--surface-3);
 }
 
 .kt-suggestion-title {
@@ -830,6 +831,18 @@
   gap: 6px;
 }
 
+.kt-date-row .text-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Same height as the date input (.kt-form .text-input is 40px). */
+.kt-date-row .kt-icon-btn {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+}
+
 .kt-toggle-row {
   display: flex;
   flex-wrap: wrap;
@@ -840,10 +853,10 @@
 .kt-form-error {
   margin: 0;
   padding: 8px 12px;
-  border-radius: 12px;
-  border: 1px solid rgba(248, 113, 113, 0.35);
-  background: rgba(127, 29, 29, 0.25);
-  color: #fecaca;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 107, 107, 0.35);
+  background: rgba(255, 107, 107, 0.12);
+  color: var(--danger);
   font-size: 13px;
 }
 
@@ -873,18 +886,18 @@
   display: flex;
   gap: 10px;
   padding: 10px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--bg-soft);
 }
 
 .kt-discover-cover {
   flex-shrink: 0;
   width: 52px;
   height: 78px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   object-fit: cover;
-  background: #151515;
+  background: var(--surface-3);
 }
 
 .kt-discover-body {
@@ -979,7 +992,7 @@
 .kt-progress-bar {
   height: 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-3);
   overflow: hidden;
 }
 
@@ -987,7 +1000,7 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--kt-reading-text);
+  background: var(--accent);
   transition: width 0.2s ease;
 }
 

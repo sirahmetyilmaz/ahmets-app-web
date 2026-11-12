@@ -2,21 +2,21 @@
 /* Finance pages + Ortalama + Borç Hesaplayıcı. Visual language follows the Anasayfa (.home-*) cards. */
 
 .finance-page {
-  --home-active-bg: rgba(59, 130, 246, 0.16);
-  --home-active-border: rgba(99, 169, 255, 0.42);
-  --home-active-text: #e0f2fe;
-  --home-overdue-bg: rgba(127, 29, 29, 0.4);
-  --home-overdue-border: rgba(248, 113, 113, 0.42);
-  --home-overdue-text: #fecaca;
-  --finance-good: #86efac;
-  --finance-good-bg: rgba(34, 197, 94, 0.12);
-  --finance-good-border: rgba(34, 197, 94, 0.34);
-  --finance-warn: #fcd34d;
-  --finance-warn-bg: rgba(245, 158, 11, 0.12);
-  --finance-warn-border: rgba(245, 158, 11, 0.36);
-  --finance-bad: #fca5a5;
-  --finance-bad-bg: rgba(239, 68, 68, 0.12);
-  --finance-bad-border: rgba(239, 68, 68, 0.36);
+  --home-active-bg: var(--accent-soft);
+  --home-active-border: rgba(242, 169, 59, 0.45);
+  --home-active-text: var(--accent-warm);
+  --home-overdue-bg: rgba(255, 107, 107, 0.14);
+  --home-overdue-border: rgba(255, 107, 107, 0.42);
+  --home-overdue-text: var(--danger);
+  --finance-good: var(--success);
+  --finance-good-bg: rgba(76, 201, 160, 0.12);
+  --finance-good-border: rgba(76, 201, 160, 0.36);
+  --finance-warn: var(--accent-warm);
+  --finance-warn-bg: rgba(242, 169, 59, 0.12);
+  --finance-warn-border: rgba(242, 169, 59, 0.38);
+  --finance-bad: var(--danger);
+  --finance-bad-bg: rgba(255, 107, 107, 0.12);
+  --finance-bad-border: rgba(255, 107, 107, 0.38);
   display: grid;
   gap: 16px;
   min-width: 0;
@@ -131,7 +131,7 @@
   display: grid;
   gap: 10px;
   padding: 14px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-soft);
 }
@@ -159,11 +159,9 @@
   display: grid;
   gap: 6px;
   padding: 16px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--home-active-border);
-  background:
-    radial-gradient(circle at right top, rgba(47, 126, 247, 0.18), transparent 40%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.015));
+  background: var(--surface-2);
 }
 
 .finance-hero span {
@@ -175,10 +173,9 @@
 }
 
 .finance-hero strong {
-  font-family: 'Space Grotesk', 'Manrope', sans-serif;
   font-size: clamp(26px, 4vw, 34px);
   line-height: 1.1;
-  color: #f7f9fd;
+  color: var(--text-main);
   font-variant-numeric: tabular-nums;
 }
 
@@ -206,15 +203,14 @@
   align-content: start;
   min-width: 0;
   padding: 14px 16px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: linear-gradient(180deg, var(--surface-2), var(--surface-1));
+  background: var(--surface-2);
 }
 
 .finance-kpis.wide .finance-kpi {
-  border-radius: 22px;
+  border-radius: var(--radius-lg);
   padding: 16px 18px;
-  box-shadow: var(--shadow-md);
 }
 
 .finance-kpi span {
@@ -226,7 +222,6 @@
 }
 
 .finance-kpi strong {
-  font-family: 'Space Grotesk', 'Manrope', sans-serif;
   font-size: clamp(20px, 2.6vw, 26px);
   line-height: 1.15;
   color: var(--text-main);
@@ -243,9 +238,7 @@
 
 .finance-kpi.accent {
   border-color: var(--home-active-border);
-  background:
-    radial-gradient(circle at right top, rgba(47, 126, 247, 0.2), transparent 38%),
-    linear-gradient(135deg, rgba(11, 17, 28, 0.98), rgba(6, 8, 14, 1));
+  background: var(--surface-2);
 }
 
 .finance-kpi.good { border-color: var(--finance-good-border); }
@@ -266,8 +259,8 @@
   justify-content: space-between;
   gap: 16px;
   padding: 10px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  color: #cfd7e6;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-soft);
   font-size: 14px;
 }
 
@@ -284,14 +277,14 @@
 }
 
 .finance-row strong {
-  color: #f7f9fd;
+  color: var(--text-main);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .finance-row.total {
   border-bottom: 0;
-  border-top: 2px solid rgba(47, 126, 247, 0.24);
+  border-top: 2px solid var(--border-strong);
   margin-top: 4px;
   padding-top: 12px;
 }
@@ -316,7 +309,7 @@
   display: grid;
   gap: 4px;
   padding: 12px 14px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
 }
 
@@ -342,7 +335,7 @@
 
 .finance-note {
   padding: 10px 12px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-soft);
   color: var(--text-main);
@@ -351,20 +344,20 @@
 }
 
 .finance-note.info {
-  border-color: rgba(99, 169, 255, 0.28);
-  background: rgba(59, 130, 246, 0.08);
+  border-color: var(--border-subtle);
+  background: var(--surface-1);
 }
 
 .finance-note.warn {
   border-color: var(--finance-warn-border);
   background: var(--finance-warn-bg);
-  color: #fde68a;
+  color: var(--accent-warm);
 }
 
 .finance-note.bad {
   border-color: var(--finance-bad-border);
   background: var(--finance-bad-bg);
-  color: #fecaca;
+  color: var(--danger);
 }
 
 .finance-muted {
@@ -413,7 +406,7 @@
   color: var(--text-main);
   font-size: 14px;
   font-weight: 700;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
 }
 
 .finance-explain > summary::-webkit-details-marker {
@@ -442,9 +435,9 @@
   display: grid;
   gap: 8px;
   padding: 12px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--surface-1);
 }
 
 .finance-rate-actions {
@@ -500,10 +493,11 @@
   color: var(--finance-warn);
 }
 
+/* Neutral info chip (e.g. "225 gün kaldı"). */
 .finance-chip.info {
-  border-color: rgba(99, 169, 255, 0.32);
-  background: rgba(59, 130, 246, 0.1);
-  color: #cfe5ff;
+  border-color: var(--border-subtle);
+  background: var(--surface-3);
+  color: var(--text-main);
 }
 
 /* ---------- Tables ---------- */
@@ -512,7 +506,7 @@
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
 }
 
@@ -542,7 +536,7 @@
   padding: 9px 12px;
   text-align: right;
   white-space: nowrap;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .finance-table th:first-child,
@@ -576,7 +570,7 @@
 }
 
 .finance-table td {
-  color: #cfd7e6;
+  color: var(--text-soft);
 }
 
 .finance-table tbody tr:last-child th,
@@ -586,17 +580,17 @@
 
 .finance-table tr.active th,
 .finance-table tr.active td {
-  background: rgba(59, 130, 246, 0.1);
+  background: var(--accent-soft);
 }
 
 .finance-table tr.warn th,
 .finance-table tr.warn td {
-  background: rgba(245, 158, 11, 0.07);
+  background: rgba(242, 169, 59, 0.07);
 }
 
 .finance-table tfoot th,
 .finance-table tfoot td {
-  border-top: 2px solid rgba(47, 126, 247, 0.24);
+  border-top: 2px solid var(--border-strong);
   color: var(--text-main);
   font-weight: 800;
 }
@@ -630,7 +624,7 @@
 .finance-usage-bar {
   height: 8px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--surface-3);
   overflow: hidden;
 }
 
@@ -638,15 +632,15 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #2f7ef7, #63a9ff);
+  background: var(--accent);
 }
 
 .finance-usage-bar span.high {
-  background: linear-gradient(90deg, #d97706, #fbbf24);
+  background: #e0921f;
 }
 
 .finance-usage-bar span.over {
-  background: linear-gradient(90deg, #b91c1c, #f87171);
+  background: var(--danger);
 }
 
 .finance-period-nav {
@@ -660,6 +654,19 @@
   min-width: 150px;
   text-align: center;
   font-size: 14px;
+}
+
+/* ‹ › buttons sit next to the "Bu ay" pill: round, like the pill. */
+.finance-period-nav .home-icon-btn {
+  border-radius: 999px;
+}
+
+/* Card-header actions: the delete icon button matches the 34px pill buttons beside it. */
+.finance-card .home-card-head-actions .home-icon-btn {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  border-radius: 999px;
 }
 
 .finance-debt-grid {
@@ -696,9 +703,9 @@
   align-items: center;
   gap: 2px 12px;
   padding: 10px 12px;
-  border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  background: rgba(255, 255, 255, 0.025);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-1);
   font-size: 14px;
 }
 
@@ -716,11 +723,13 @@
 
 .finance-line-list strong {
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .finance-line-actions {
   display: inline-flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 4px;
 }
@@ -807,7 +816,7 @@
     align-items: center;
     gap: 4px 14px;
     padding: 10px 12px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-bottom: 1px solid var(--border-subtle);
   }
 
   .finance-stack-table tbody tr:last-child {
@@ -815,11 +824,11 @@
   }
 
   .finance-stack-table tr.warn {
-    background: rgba(245, 158, 11, 0.07);
+    background: rgba(242, 169, 59, 0.07);
   }
 
   .finance-stack-table tr.active {
-    background: rgba(59, 130, 246, 0.1);
+    background: var(--accent-soft);
   }
 
   .finance-stack-table tbody th,
@@ -876,7 +885,7 @@
   margin-left: 4px;
   padding: 0 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-3);
   font-size: var(--fs-xs);
 }
 
@@ -884,6 +893,13 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
+}
+
+.debt-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 18px;
 }
 
 .debt-payments {
@@ -952,7 +968,7 @@
   min-height: 42px;
   padding: 8px 14px;
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  border-radius: 999px;
   background: var(--bg-soft);
   color: var(--text-soft);
   font-weight: 800;

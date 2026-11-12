@@ -28,6 +28,7 @@ import {
 import { normalizeCalendarEvent } from './takvim/normalize';
 import { HomeCard } from './home/HomeCard';
 import { HomeChecklistRow } from './home/HomeChecklistRow';
+import { HomeDailySummaryCard } from './home/HomeDailySummaryCard';
 import { HomeCountdownsCard, formatCountdownRemaining, formatCountdownTarget } from './home/HomeCountdownsCard';
 import { HomeRecommendationsCard } from './home/HomeRecommendationsCard';
 import { HomeUpcomingEventsCard } from './home/HomeUpcomingEventsCard';
@@ -43,6 +44,8 @@ const WEATHER_REFRESH_CHECK_MS = 60 * 1000;
 const HOME_DRAFT_SAVE_DELAY_MS = 500;
 const HOME_CLOCK_TICK_MS = 30 * 1000;
 const CHECKLIST_COLLAPSED_PREVIEW_COUNT = 4;
+/** Overdue rows shown in the Bugün card before "Tümünü göster". */
+const OVERDUE_PREVIEW_COUNT = 3;
 
 const weatherCodeToDescription = (code: number) => {
   if ([0].includes(code)) return 'Açık';
@@ -267,6 +270,9 @@ export function HomePage() {
   const [homeUi, setHomeUi] = useState<HomeUiState>(() => ({ ...initialHomeUi, editing: null }));
   // Re-render every 30s so countdowns / "kalan süre" / overdue states stay current.
   const [clockTick, setClockTick] = useState(0);
+  /** Items ticked done on this visit, with the lists they were in (UI only, never stored). */
+  const [lingeringDone, setLingeringDone] = useState<Record<string, { focus: boolean; overdue: boolean }>>({});
+  const [showAllOverdue, setShowAllOverdue] = useState(false);
   // Bumped when the tab becomes visible again so the film/book lists are re-read.
   const [libraryReadKey, setLibraryReadKey] = useState(0);
   const [weatherUpdatedAt, setWeatherUpdatedAt] = useState<number | null>(null);
@@ -679,6 +685,16 @@ export function HomePage() {
 
   const toggleChecklistItem = (id: string, options?: { focusOpenAfterRestore?: boolean }) => {
     const currentItem = weeklyChecklist.find((item) => item.id === id);
+    // Ticked items stay in their list (struck through) until the page is left, so a tap gives
+    // visible feedback and can be undone in place; unticking removes the marker.
+    if (currentItem) {
+      setLingeringDone((prev) => {
+        const next = { ...prev };
+        if (currentItem.done) delete next[id];
+        else next[id] = { focus: Boolean(currentItem.focusToday) && !isChecklistItemDeferred(currentItem), overdue: isChecklistItemOverdue(currentItem) };
+        return next;
+      });
+    }
     setWeeklyChecklist((prev) => toggleChecklistItemWithRestore(prev, id));
     if (currentItem?.done && options?.focusOpenAfterRestore !== false) {
       setActiveChecklistScope('open');
@@ -1134,10 +1150,11 @@ export function HomePage() {
     { id: 'done', label: 'Tamamlanan', count: completedChecklistCount },
     { id: 'all', label: 'Tümü', count: weeklyChecklist.length },
   ];
+  const lingering = (item: WeeklyChecklistItem) => (item.done ? lingeringDone[item.id] : undefined);
   const scopeFilteredChecklist = weeklyChecklist.filter((item) => {
-    if (activeChecklistScope === 'open') return !item.done;
-    if (activeChecklistScope === 'today') return !item.done && item.focusToday && !isChecklistItemDeferred(item);
-    if (activeChecklistScope === 'overdue') return isChecklistItemOverdue(item);
+    if (activeChecklistScope === 'open') return !item.done || Boolean(lingering(item));
+    if (activeChecklistScope === 'today') return (!item.done && item.focusToday && !isChecklistItemDeferred(item)) || Boolean(lingering(item)?.focus);
+    if (activeChecklistScope === 'overdue') return isChecklistItemOverdue(item) || Boolean(lingering(item)?.overdue);
     if (activeChecklistScope === 'deferred') return !item.done && isChecklistItemDeferred(item);
     if (activeChecklistScope === 'done') return item.done;
     return true;
@@ -1162,8 +1179,13 @@ export function HomePage() {
   const nextDeadlineChecklistItem = weeklyChecklist
     .filter((item) => !item.done && item.durationMinutes && item.createdAt && !isChecklistItemOverdue(item))
     .sort((left, right) => getChecklistDueAt(left) - getChecklistDueAt(right))[0] || null;
-  const todayFocusIds = new Set(todayFocusedChecklist.map((item) => item.id));
-  const overdueOutsideFocus = overdueChecklistItems.filter((item) => !todayFocusIds.has(item.id));
+  // Bugün card lists: the live ones plus items ticked on this visit (shown struck through).
+  const todayFocusedDisplay = weeklyChecklist.filter((item) => todayFocusedChecklist.includes(item) || Boolean(lingering(item)?.focus));
+  const todayFocusIds = new Set(todayFocusedDisplay.map((item) => item.id));
+  const overdueOutsideFocus = weeklyChecklist
+    .filter((item) => (isChecklistItemOverdue(item) || Boolean(lingering(item)?.overdue)) && !todayFocusIds.has(item.id))
+    .sort((left, right) => getChecklistDueAt(left) - getChecklistDueAt(right));
+  const overdueOpenCount = overdueOutsideFocus.filter((item) => !item.done).length;
   const editingItem = editingChecklistId ? weeklyChecklist.find((item) => item.id === editingChecklistId) || null : null;
   const editingHasCustomDuration = Boolean(editingItem?.durationMinutes) && getChecklistEditDurationPreset(editingItem?.durationMinutes) === CHECKLIST_DURATION_KEEP_PRESET;
 
@@ -1332,7 +1354,7 @@ export function HomePage() {
     );
   };
 
-  const todayHasContent = todayFocusedChecklist.length > 0 || overdueOutsideFocus.length > 0 || todayEvents.length > 0;
+  const todayHasContent = todayFocusedDisplay.length > 0 || overdueOutsideFocus.length > 0 || todayEvents.length > 0;
 
   return (
     <section className="home-page">
@@ -1481,16 +1503,23 @@ export function HomePage() {
               </p>
             ) : null}
 
-            {todayFocusedChecklist.length > 0 ? (
+            {todayFocusedDisplay.length > 0 ? (
               <div className="home-today-group">
                 <h3 className="home-group-title"><span className="home-dot today" aria-hidden="true" />Bugünün odağı <span className="home-count-badge">{todayFocusedChecklist.length}</span></h3>
-                <ul className="home-task-list">{todayFocusedChecklist.map(renderTodayRow)}</ul>
+                <ul className="home-task-list">{todayFocusedDisplay.map(renderTodayRow)}</ul>
               </div>
             ) : null}
             {overdueOutsideFocus.length > 0 ? (
               <div className="home-today-group">
-                <h3 className="home-group-title"><span className="home-dot overdue" aria-hidden="true" />Gecikenler <span className="home-count-badge">{overdueOutsideFocus.length}</span></h3>
-                <ul className="home-task-list">{overdueOutsideFocus.map(renderTodayRow)}</ul>
+                <h3 className="home-group-title"><span className="home-dot overdue" aria-hidden="true" />Gecikenler <span className="home-count-badge">{overdueOpenCount}</span></h3>
+                <ul className="home-task-list">
+                  {(showAllOverdue ? overdueOutsideFocus : overdueOutsideFocus.slice(0, OVERDUE_PREVIEW_COUNT)).map(renderTodayRow)}
+                </ul>
+                {overdueOutsideFocus.length > OVERDUE_PREVIEW_COUNT ? (
+                  <button type="button" className="home-text-btn" onClick={() => setShowAllOverdue((value) => !value)} aria-expanded={showAllOverdue}>
+                    {showAllOverdue ? 'Daha az göster' : `Tümünü göster (${overdueOutsideFocus.length})`}
+                  </button>
+                ) : null}
               </div>
             ) : null}
             {todayEvents.length > 0 ? (
@@ -1644,6 +1673,17 @@ export function HomePage() {
         </div>
 
         <div className="home-col home-col-side">
+          <HomeDailySummaryCard
+            clockTick={clockTick}
+            collapsed={Boolean(homeUi.collapsed.daily)}
+            onToggleCollapsed={() => toggleSection('daily')}
+          />
+          <HomeUpcomingEventsCard
+            events={upcomingMonthlyEvents}
+            todayKey={todayMin}
+            collapsed={Boolean(homeUi.collapsed.events)}
+            onToggleCollapsed={() => toggleSection('events')}
+          />
           <HomeWeatherCard
             weather={weather}
             hourlyForecast={hourlyForecast}
@@ -1684,12 +1724,6 @@ export function HomePage() {
             onArchive={(countdown) => removeCountdownWithUndo(countdown, 'expired')}
             collapsed={Boolean(homeUi.collapsed.countdowns)}
             onToggleCollapsed={() => toggleSection('countdowns')}
-          />
-          <HomeUpcomingEventsCard
-            events={upcomingMonthlyEvents}
-            todayKey={todayMin}
-            collapsed={Boolean(homeUi.collapsed.events)}
-            onToggleCollapsed={() => toggleSection('events')}
           />
         </div>
 

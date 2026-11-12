@@ -1,20 +1,20 @@
 ﻿/* Page styles: sinema (loaded after the shared styles). Visual language follows the Home page. */
 
 .sinema-page {
-  --sn-active-bg: rgba(59, 130, 246, 0.16);
-  --sn-active-border: rgba(99, 169, 255, 0.42);
-  --sn-active-text: #e0f2fe;
-  --sn-waiting-bg: rgba(148, 163, 184, 0.12);
-  --sn-waiting-border: rgba(148, 163, 184, 0.28);
-  --sn-waiting-text: #e2e8f0;
-  --sn-watching-bg: rgba(250, 204, 21, 0.12);
-  --sn-watching-border: rgba(250, 204, 21, 0.38);
-  --sn-watching-text: #fde68a;
-  --sn-done-bg: rgba(34, 197, 94, 0.12);
-  --sn-done-border: rgba(74, 222, 128, 0.36);
-  --sn-done-text: #bbf7d0;
-  --sn-danger-text: #fca5a5;
-  --sn-danger-border: rgba(248, 113, 113, 0.42);
+  --sn-active-bg: var(--accent-soft);
+  --sn-active-border: rgba(242, 169, 59, 0.45);
+  --sn-active-text: var(--accent-warm);
+  --sn-waiting-bg: var(--surface-3);
+  --sn-waiting-border: var(--border-subtle);
+  --sn-waiting-text: var(--text-soft);
+  --sn-watching-bg: var(--accent-soft);
+  --sn-watching-border: rgba(242, 169, 59, 0.45);
+  --sn-watching-text: var(--accent-warm);
+  --sn-done-bg: rgba(76, 201, 160, 0.14);
+  --sn-done-border: rgba(76, 201, 160, 0.4);
+  --sn-done-text: var(--success);
+  --sn-danger-text: var(--danger);
+  --sn-danger-border: rgba(255, 107, 107, 0.42);
   display: grid;
   gap: 16px;
   min-width: 0;
@@ -62,10 +62,10 @@
 
 .sn-error {
   padding: 9px 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--sn-danger-border);
-  background: rgba(127, 29, 29, 0.32);
-  color: #fecaca;
+  background: rgba(255, 107, 107, 0.12);
+  color: var(--danger);
   font-size: var(--fs-sm);
 }
 
@@ -73,7 +73,7 @@
   display: grid;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-soft);
   color: var(--text-main);
@@ -95,7 +95,7 @@
   gap: 6px;
   min-height: 40px;
   padding: 8px 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   font-size: 14px;
   font-weight: 700;
   white-space: nowrap;
@@ -131,7 +131,7 @@
 
 .sn-ghost-btn.danger:hover:not(:disabled) {
   border-color: var(--sn-danger-border);
-  background: rgba(248, 113, 113, 0.08);
+  background: rgba(255, 107, 107, 0.08);
 }
 
 .sn-modal .ui-modal-actions .sn-ghost-btn.danger {
@@ -146,7 +146,7 @@
   height: 36px;
   min-width: 36px;
   padding: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-soft);
   color: var(--text-main);
@@ -168,7 +168,7 @@
   min-height: 32px;
   padding: 4px 6px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--accent);
   font-size: 13px;
@@ -227,7 +227,7 @@
   height: 20px;
   padding: 0 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-3);
   color: var(--text-main);
   font-size: 11px;
   font-weight: 800;
@@ -248,10 +248,8 @@
   flex-wrap: wrap;
   gap: 12px 20px;
   padding: 16px 20px;
-  border-radius: 22px;
-  background:
-    radial-gradient(circle at top left, rgba(47, 126, 247, 0.14), transparent 42%),
-    linear-gradient(180deg, var(--surface-2), var(--surface-1));
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
 }
 
 .sn-head-text {
@@ -262,7 +260,6 @@
 
 .sn-title {
   margin: 0;
-  font-family: 'Space Grotesk', 'Manrope', sans-serif;
   font-size: clamp(20px, 2.1vw, 26px);
   letter-spacing: -0.02em;
 }
@@ -285,9 +282,9 @@
   gap: 4px;
   min-width: 0;
   padding: 12px 14px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: linear-gradient(180deg, var(--surface-2), var(--surface-1));
+  background: var(--surface-2);
 }
 
 .sn-stat span {
@@ -321,7 +318,7 @@
   gap: 14px;
   min-width: 0;
   padding: 18px;
-  border-radius: 22px;
+  border-radius: var(--radius-lg);
 }
 
 .sn-toolbar {
@@ -334,7 +331,7 @@
 .sn-input {
   min-height: 40px;
   padding: 8px 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   font-size: 14px;
   width: 100%;
   min-width: 0;
@@ -350,6 +347,11 @@
 
 .sn-view-toggle {
   flex-wrap: nowrap;
+}
+
+/* Same 40px height as the search box and selects it sits next to in the toolbar. */
+.sn-view-toggle .sn-seg-btn {
+  min-height: 40px;
 }
 
 .sn-status-row {
@@ -372,14 +374,14 @@
   gap: 14px;
   align-items: start;
   padding: 12px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.015));
+  background: var(--surface-2);
   min-width: 0;
 }
 
 .sn-card:hover {
-  border-color: rgba(255, 255, 255, 0.14);
+  border-color: var(--border-strong);
 }
 
 .sn-card-poster-btn,
@@ -388,14 +390,14 @@
   border: 0;
   background: transparent;
   cursor: pointer;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
 }
 
 .sn-card-poster {
   display: flex;
   width: 60px;
   height: 90px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   object-fit: cover;
   border: 1px solid var(--border-subtle);
 }
@@ -405,10 +407,8 @@
   gap: 4px;
   align-content: center;
   justify-items: center;
-  background:
-    linear-gradient(145deg, rgba(59, 130, 246, 0.18), rgba(22, 163, 74, 0.1)),
-    var(--surface-3);
-  color: #e8eef8;
+  background: var(--surface-3);
+  color: var(--text-dim);
   font-size: 11px;
   font-weight: 800;
 }
@@ -452,7 +452,7 @@
 }
 
 .sn-fav-mark {
-  color: #fb7185;
+  color: var(--g-medya);
   font-size: 14px;
 }
 
@@ -467,8 +467,8 @@
 .sn-badge {
   display: inline-flex;
   align-items: center;
-  min-height: 26px;
-  padding: 3px 10px;
+  min-height: 28px;
+  padding: 3px 11px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-soft);
@@ -479,8 +479,8 @@
 }
 
 .sn-badge-rating {
-  color: #fde68a;
-  border-color: rgba(250, 204, 21, 0.28);
+  color: var(--accent);
+  border-color: rgba(242, 169, 59, 0.4);
 }
 
 .sn-status-pill {
@@ -497,6 +497,10 @@
   font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.sn-status-pill:hover {
+  filter: brightness(1.15);
 }
 
 .sn-status-pill::after {
@@ -520,10 +524,10 @@
 .sn-note-preview {
   margin-top: 4px;
   padding: 7px 10px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  color: #dce4f0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-main);
   font-size: 12.5px;
   line-height: 1.45;
   display: -webkit-box;
@@ -550,16 +554,16 @@
   display: grid;
   grid-template-rows: auto 1fr;
   min-width: 0;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.015));
+  background: var(--surface-2);
   overflow: visible;
 }
 
 .sn-tile-open {
   position: relative;
   display: block;
-  border-radius: 16px 16px 0 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
   overflow: hidden;
 }
 
@@ -583,18 +587,19 @@
 
 .sn-tile-rating {
   left: 8px;
-  color: #fde68a;
+  color: var(--accent);
 }
 
 .sn-tile-fav {
   right: 8px;
-  color: #fb7185;
+  color: var(--g-medya);
 }
 
+/* Column so the foot (status + ⋯) sits at the bottom of every tile in a row, whatever the title length. */
 .sn-tile-body {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 4px;
-  align-content: start;
   padding: 10px;
   min-width: 0;
 }
@@ -613,15 +618,20 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  margin-top: 4px;
+  margin-top: auto;
+  padding-top: 4px;
 }
 
 /* Narrow poster tiles: the status pill shrinks (ellipsis) so the ⋯ button always stays inside. */
+/* Same 32px height as the ⋯ button next to it (block + fixed line-height keeps the text centred). */
 .sn-tile-foot .sn-status-pill {
   display: block;
   flex: 1 1 auto;
   min-width: 0;
-  padding: 3px 9px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 11px;
+  line-height: 30px;
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: left;
@@ -639,6 +649,8 @@
   width: 32px;
   height: 32px;
   min-width: 32px;
+  border-radius: 999px;
+  font-size: 16px;
 }
 
 /* ---------- Overflow menu ---------- */
@@ -657,7 +669,7 @@
   min-width: 220px;
   max-width: min(300px, calc(100vw - 32px));
   padding: 6px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated-strong);
   box-shadow: var(--shadow-lg);
@@ -676,7 +688,7 @@
   min-height: 36px;
   padding: 7px 10px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-main);
   font-size: 13px;
@@ -711,7 +723,7 @@
 }
 
 .sn-menu-item.danger:hover:not(:disabled) {
-  background: rgba(248, 113, 113, 0.1);
+  background: rgba(255, 107, 107, 0.1);
 }
 
 /* ---------- Empty / load more ---------- */
@@ -722,7 +734,7 @@
   gap: 8px;
   padding: 28px 12px;
   text-align: center;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px dashed var(--border-subtle);
 }
 
@@ -743,7 +755,7 @@
   display: grid;
   gap: 12px;
   padding: 18px;
-  border-radius: 22px;
+  border-radius: var(--radius-lg);
 }
 
 .sn-section-head {
@@ -792,7 +804,7 @@
   gap: 5px;
   align-content: start;
   padding: 8px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-soft);
   color: var(--text-main);
@@ -809,7 +821,7 @@
   width: 100%;
   aspect-ratio: 2 / 3;
   object-fit: cover;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
 }
 
 .sn-discover-fallback {
@@ -887,7 +899,7 @@
 .sn-textarea {
   min-height: 84px;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   font-size: 14px;
   line-height: 1.5;
   resize: vertical;
@@ -903,9 +915,9 @@
   display: grid;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--bg-soft);
 }
 
 .sn-disclosure-btn {
@@ -934,7 +946,7 @@
   gap: 10px;
   width: 100%;
   padding: 6px 8px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-soft);
   color: var(--text-main);
@@ -1000,7 +1012,7 @@
   display: flex;
   width: 104px;
   height: 156px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   object-fit: cover;
   border: 1px solid var(--border-subtle);
 }
@@ -1015,9 +1027,9 @@
   display: grid;
   gap: 10px;
   padding: 12px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--bg-soft);
   min-width: 0;
 }
 
@@ -1030,7 +1042,7 @@
 
 .sn-overview {
   margin: 0;
-  color: #dce4f0;
+  color: var(--text-main);
   font-size: 14px;
   line-height: 1.6;
 }
@@ -1274,7 +1286,7 @@
 .sn-tonight-ticker {
   min-height: 24px;
   overflow: hidden;
-  color: #fde68a;
+  color: var(--accent-warm);
   font-size: var(--fs-md);
   font-weight: 800;
   text-align: center;
@@ -1288,15 +1300,15 @@
   gap: 14px;
   align-items: start;
   padding: 14px;
-  border: 1px solid rgba(253, 230, 138, 0.38);
+  border: 1px solid rgba(242, 169, 59, 0.45);
   border-radius: var(--radius-md);
-  background: rgba(253, 230, 138, 0.07);
+  background: var(--accent-soft);
 }
 
 .sn-tonight-cover {
   width: 84px;
   height: 126px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   object-fit: cover;
   background: var(--bg-soft);
 }
@@ -1388,7 +1400,7 @@
 .sn-tile-progress .sn-progress-badge {
   display: inline-flex;
   align-items: center;
-  min-height: 24px;
+  min-height: 26px;
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--sn-active-border);

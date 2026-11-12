@@ -42,9 +42,11 @@
   transition: background 0.15s ease, transform 0.1s ease;
 }
 
+.habit-check:hover:not(:disabled) { background: color-mix(in srgb, var(--habit-color) 18%, transparent); }
 .habit-check:active { transform: scale(0.94); }
 .habit-check:disabled { cursor: not-allowed; opacity: 0.5; }
-.habit-today.done .habit-check { background: var(--habit-color); color: #000; font-weight: 900; }
+.habit-today.done .habit-check,
+.habit-today.done .habit-check:hover:not(:disabled) { background: var(--habit-color); color: var(--on-accent); font-weight: 900; }
 
 .habit-today-info { display: grid; gap: 3px; min-width: 0; }
 .habit-today-info strong { overflow-wrap: anywhere; }
@@ -53,13 +55,13 @@
   height: 6px;
   overflow: hidden;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-3);
 }
 
 .habit-progress span { display: block; height: 100%; border-radius: inherit; background: var(--habit-color); }
 
 .habit-counter { display: flex; align-items: center; gap: 6px; }
-.habit-counter .home-btn { min-width: 36px; padding-inline: 10px; }
+.habit-counter .home-btn { flex: none; width: 34px; min-width: 34px; padding: 0; font-size: 16px; line-height: 1; }
 .habit-count { min-width: 44px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }
 .habit-count small { color: var(--text-soft); font-weight: 600; }
 
@@ -89,7 +91,7 @@
 }
 
 .habit-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.habit-stats span { display: grid; gap: 2px; padding: 8px; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.03); text-align: center; }
+.habit-stats span { display: grid; gap: 2px; padding: 8px; border-radius: var(--radius-sm); background: var(--surface-1); text-align: center; }
 .habit-stats strong { font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
 .habit-stats small { color: var(--text-soft); font-size: var(--fs-xs); }
 
@@ -114,24 +116,27 @@
 .habit-day.unplanned { border-style: dashed; opacity: 0.7; }
 .habit-day.today { border-color: var(--habit-color); }
 .habit-day.partial { background: color-mix(in srgb, var(--habit-color) 22%, transparent); }
-.habit-day.done { background: var(--habit-color); border-color: var(--habit-color); color: #000; opacity: 1; }
-.habit-day.done small { color: rgba(0, 0, 0, 0.7); }
+.habit-day.done { background: var(--habit-color); border-color: var(--habit-color); color: var(--on-accent); opacity: 1; }
+.habit-day.done small { color: var(--on-accent); }
 .habit-day:disabled { cursor: default; opacity: 0.4; }
+.habit-day:not(.done):not(.today):hover:not(:disabled) { border-color: var(--border-strong); }
 
 .habit-heatmap { display: flex; gap: 4px; max-width: 100%; overflow: hidden; }
 .habit-heat-days, .habit-heat-col { display: grid; grid-template-rows: repeat(7, 12px); gap: 3px; }
 .habit-heat-days span { color: var(--text-dim); font-size: 9px; line-height: 12px; }
 .habit-heat-grid { display: flex; gap: 3px; min-width: 0; }
 
-.habit-heat-cell { width: 12px; height: 12px; border-radius: 3px; background: rgba(255, 255, 255, 0.06); }
+.habit-heat-cell { width: 12px; height: 12px; border-radius: 3px; background: var(--surface-3); }
 .habit-heat-cell.done { background: var(--habit-color); }
 .habit-heat-cell.partial { background: color-mix(in srgb, var(--habit-color) 45%, transparent); }
-.habit-heat-cell.missed { background: rgba(239, 68, 68, 0.22); }
-.habit-heat-cell.off { background: rgba(255, 255, 255, 0.04); }
-.habit-heat-cell.before, .habit-heat-cell.future { background: transparent; border: 1px solid rgba(255, 255, 255, 0.04); }
+.habit-heat-cell.missed { background: color-mix(in srgb, var(--danger) 22%, transparent); }
+.habit-heat-cell.off { background: var(--bg-soft); }
+.habit-heat-cell.before, .habit-heat-cell.future { background: transparent; border: 1px solid var(--border-subtle); }
 .habit-heat-cell.today { outline: 1px solid var(--text-main); outline-offset: 1px; }
 
 .habit-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+
+.habit-archived li > span { min-width: 0; overflow-wrap: anywhere; }
 
 .habit-archived li {
   display: flex;
@@ -148,8 +153,8 @@
 .habit-emoji-input { width: 64px; text-align: center; font-size: 18px; }
 
 .habit-emoji-pick {
-  width: 36px;
-  height: 36px;
+  width: 42px;
+  height: 42px;
   padding: 0;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -158,7 +163,8 @@
   cursor: pointer;
 }
 
-.habit-emoji-pick.active { border-color: var(--accent); background: rgba(99, 169, 255, 0.16); }
+.habit-emoji-pick:hover { border-color: var(--border-strong); }
+.habit-emoji-pick.active { border-color: var(--accent); background: var(--accent-soft); }
 
 .habit-color-pick {
   width: 30px;
@@ -169,7 +175,7 @@
   cursor: pointer;
 }
 
-.habit-color-pick.active { border-color: var(--text-main); box-shadow: 0 0 0 2px #000 inset; }
+.habit-color-pick.active { border-color: var(--text-main); box-shadow: 0 0 0 2px var(--bg-base) inset; }
 
 @media (max-width: 520px) {
   .habit-today { grid-template-columns: auto minmax(0, 1fr); }

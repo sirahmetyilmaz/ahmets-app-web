@@ -62,8 +62,8 @@ export function CekilisHistoryList({ history, hiddenId, locked, onRestore, onTog
                     onChange={(event) => setDraft(event.target.value)}
                     onKeyDown={(event) => { if (event.key === 'Escape') setEditingId(null); }}
                   />
-                  <button type="submit" className="primary-btn home-btn slim">Kaydet</button>
-                  <button type="button" className="secondary-btn home-btn slim" onClick={() => setEditingId(null)}>Vazgeç</button>
+                  <button type="submit" className="primary-btn home-btn">Kaydet</button>
+                  <button type="button" className="secondary-btn home-btn" onClick={() => setEditingId(null)}>Vazgeç</button>
                 </form>
               ) : (
                 <>

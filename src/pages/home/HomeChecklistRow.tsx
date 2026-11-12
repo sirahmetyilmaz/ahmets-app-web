@@ -82,7 +82,14 @@ export function HomeChecklistRow(props: HomeChecklistRowProps) {
           aria-label={`"${item.text}" ${item.done ? 'tamamlandı (geri almak için işaretini kaldır)' : 'tamamlandı olarak işaretle'}`}
         />
       </label>
-      <button type="button" className="home-task-text" onClick={onEdit} aria-label={`"${item.text}" maddesini düzenle`}>
+      {/* Tapping the text ticks / unticks the item, like the checkbox (Düzenle is an explicit action). */}
+      <button
+        type="button"
+        className="home-task-text"
+        onClick={onToggleDone}
+        aria-pressed={item.done}
+        title={item.done ? 'Tamamlanmadı olarak işaretle' : 'Tamamlandı olarak işaretle'}
+      >
         <span className="home-task-title">{item.text}</span>
         {item.note ? <span className="home-task-note">{item.note}</span> : null}
       </button>
@@ -94,6 +101,19 @@ export function HomeChecklistRow(props: HomeChecklistRowProps) {
         {remaining ? <span className={isOverdue ? 'chip home-chip home-chip-overdue' : 'chip home-chip home-chip-remaining'}>{remaining}</span> : null}
         {isFull && isDeferred ? <span className="chip home-chip home-chip-deferred">Yarına taşındı</span> : null}
       </div>
+      {!isFull ? (
+        <div className="home-task-actions">
+          <button
+            type="button"
+            className="home-icon-btn home-task-edit"
+            onClick={onEdit}
+            aria-label={`"${item.text}" maddesini düzenle`}
+            title="Düzenle"
+          >
+            <span aria-hidden="true">✎</span>
+          </button>
+        </div>
+      ) : null}
       {isFull ? (
         <div className="home-task-actions">
           {item.done ? (

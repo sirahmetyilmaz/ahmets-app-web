@@ -13,19 +13,64 @@ const getLocalDateKey = (timestamp: number) => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
 
-/** Emoji for an OpenWeather-style icon code ("01d", "10n", ...); clear skies show a moon at night. */
-export const getWeatherEmoji = (icon: string, hour?: number) => {
+type WeatherKind = 'sun' | 'moon' | 'partly' | 'cloud' | 'rain' | 'storm' | 'snow' | 'fog';
+
+/** Kind for an OpenWeather-style icon code ("01d", "10n", ...); clear skies show a moon at night. */
+const getWeatherKind = (icon: string, hour?: number): WeatherKind => {
   const code = (icon || '').slice(0, 2);
-  const isNight = icon.endsWith('n') || (typeof hour === 'number' && (hour < 6 || hour >= 20));
-  if (code === '01') return isNight ? '🌙' : '☀️';
-  if (code === '02') return isNight ? '☁️' : '🌤️';
-  if (code === '03') return '⛅';
-  if (code === '09' || code === '10') return '🌧️';
-  if (code === '11') return '⛈️';
-  if (code === '13') return '❄️';
-  if (code === '50') return '🌫️';
-  return '☁️';
+  const isNight = (icon || '').endsWith('n') || (typeof hour === 'number' && (hour < 6 || hour >= 20));
+  if (code === '01') return isNight ? 'moon' : 'sun';
+  if (code === '02') return isNight ? 'cloud' : 'partly';
+  if (code === '03') return 'partly';
+  if (code === '09' || code === '10') return 'rain';
+  if (code === '11') return 'storm';
+  if (code === '13') return 'snow';
+  if (code === '50') return 'fog';
+  return 'cloud';
 };
+
+const CLOUD_PATH = 'M7 18h10.5a3.5 3.5 0 0 0 .4-6.98A5 5 0 0 0 8.2 9.6 4.2 4.2 0 0 0 7 18z';
+
+/**
+ * Themed SVG weather glyph. OS emoji (🌫️, ☁️) render as flat white blobs on Windows, so the
+ * card draws its own icons from the palette instead.
+ */
+function WeatherGlyph({ icon, hour, className }: { icon: string; hour?: number; className?: string }) {
+  const kind = getWeatherKind(icon, hour);
+  const sun = 'var(--accent)';
+  const cloud = 'var(--text-soft)';
+  const wet = 'var(--g-dil)';
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none" strokeLinecap="round" strokeLinejoin="round">
+      {kind === 'sun' ? (
+        <g stroke={sun} strokeWidth="1.8">
+          <circle cx="12" cy="12" r="4.2" fill={sun} />
+          <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" />
+        </g>
+      ) : null}
+      {kind === 'moon' ? <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z" fill={sun} /> : null}
+      {kind === 'partly' ? (
+        <>
+          <g stroke={sun} strokeWidth="1.6">
+            <circle cx="9" cy="8.5" r="3.2" fill={sun} />
+            <path d="M9 2.6v1.3M3.1 8.5h1.3M4.8 4.3l.9.9M13.2 4.3l-.9.9" />
+          </g>
+          <path d={CLOUD_PATH} fill={cloud} transform="translate(1.5 1.5)" />
+        </>
+      ) : null}
+      {kind === 'cloud' || kind === 'fog' ? <path d={CLOUD_PATH} fill={cloud} transform={kind === 'fog' ? 'translate(0 -3)' : undefined} /> : null}
+      {kind === 'fog' ? <path d="M4 18.5h16M6.5 21.5h11" stroke={cloud} strokeWidth="1.8" /> : null}
+      {kind === 'rain' || kind === 'storm' || kind === 'snow' ? <path d={CLOUD_PATH} fill={cloud} transform="translate(0 -4)" /> : null}
+      {kind === 'rain' ? <path d="M8.5 17l-1 3M12.5 17l-1 3M16.5 17l-1 3" stroke={wet} strokeWidth="1.8" /> : null}
+      {kind === 'storm' ? <path d="M12.5 15.5l-2 3.5h3l-2 3.5" stroke={sun} strokeWidth="1.8" /> : null}
+      {kind === 'snow' ? (
+        <g fill={wet}>
+          <circle cx="8" cy="18" r="1.1" /><circle cx="12" cy="20" r="1.1" /><circle cx="16" cy="18" r="1.1" />
+        </g>
+      ) : null}
+    </svg>
+  );
+}
 
 /** The next occurrence of a daily HH:MM-HH:MM window that has not fully passed yet. */
 const getNextOutingWindow = (startMinutes: number, endMinutes: number, now: number) => {
@@ -254,7 +299,7 @@ export function HomeWeatherCard(props: HomeWeatherCardProps) {
       {weather ? (
         <>
           <div className="home-weather-now">
-            <span className="home-weather-emoji" aria-hidden="true">{getWeatherEmoji(weather.icon, new Date().getHours())}</span>
+            <WeatherGlyph icon={weather.icon} hour={new Date().getHours()} className="home-weather-emoji" />
             <div className="home-weather-now-main">
               <strong className="home-weather-temp">{Math.round(weather.temp)}°C</strong>
               <span className="home-weather-desc">{weather.description}</span>
@@ -294,7 +339,7 @@ export function HomeWeatherCard(props: HomeWeatherCardProps) {
               {hourlyStrip.map((item) => (
                 <li key={item.dt} className="home-hourly-item" title={item.description}>
                   <span className="home-hourly-time">{item.time}</span>
-                  <span className="home-hourly-icon" role="img" aria-label={item.description}>{getWeatherEmoji(item.icon, new Date(item.dt).getHours())}</span>
+                  <span className="home-hourly-icon" role="img" aria-label={item.description}><WeatherGlyph icon={item.icon} hour={new Date(item.dt).getHours()} /></span>
                   <strong className="home-hourly-temp">{item.temp}</strong>
                   <span className="home-hourly-rain" aria-label={`Yağış olasılığı yüzde ${Math.round(item.rainProbability * 100)}`}>
                     <ToolIcon name="drop" className="tool-icon" />%{Math.round(item.rainProbability * 100)}

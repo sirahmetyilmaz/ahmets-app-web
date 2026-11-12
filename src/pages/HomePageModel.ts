@@ -5,6 +5,8 @@ import { useAuth } from '../authContext';
 import { collapseBuiltInSpecialDaysForList, resolveBuiltInSpecialDayForSourceId, resolveBuiltInSpecialDaysForYears } from '../builtInSpecialDays';
 import { auth, firebaseEnabled } from '../firebase';
 import type { SyncStorageKey } from '../syncKeys';
+import { isStoredArrayUnreadable } from '../app/storageGuard';
+import { dedupeManagedSpecialEvents } from './TakvimPageModel';
 import {
   tools, ToolIcon, WORKER_BASE_URL, OPENROUTER_MODEL, DEEPL_TRANSLATE_URL, AI_CHAT_API_URL, WEATHER_API_URL, GOOGLE_CALENDAR_API_URL,
   TURKISH_HOLIDAYS_CALENDAR_ID, OMDB_API_URL, CARD_RATES_API_URL, CHATS_STORAGE_KEY, CURRENT_CHAT_ID_KEY, LEARNED_WORDS_KEY, RECENT_SEARCHES_KEY, NOTES_ARRAY_KEY,
@@ -151,7 +153,8 @@ export const buildHomeDefaultManagedSpecialEvents = () =>
 
 export const upgradeHomeManagedSpecialEventRules = (events: HomeManagedSpecialEvent[]) => {
   const seedYear = new Date().getFullYear();
-  return events.map((event) => {
+  // Drop duplicate copies left by older sync merges (see dedupeManagedSpecialEvents).
+  return dedupeManagedSpecialEvents(events).map((event) => {
     if (typeof event.usesBuiltInRule === 'boolean') return event;
     const builtInEvent = resolveBuiltInSpecialDayForSourceId(event.sourceId, seedYear);
     if (!builtInEvent || builtInEvent.title !== event.title) return event;
@@ -188,7 +191,8 @@ export const loadHomeManagedSpecialEvents = (events: HomeManagedSpecialEvent[]) 
 };
 
 export const getHomeEditableBuiltInSpecialEvents = (years: number[]) => {
-  const hasManagedSpecialEvents = localStorage.getItem(SPECIAL_EVENTS_KEY) !== null;
+  // Stored but unreadable: fall through to the defaults below without writing over it.
+  const hasManagedSpecialEvents = localStorage.getItem(SPECIAL_EVENTS_KEY) !== null && !isStoredArrayUnreadable(SPECIAL_EVENTS_KEY);
   const managedEvents = hasManagedSpecialEvents
     ? loadHomeManagedSpecialEvents(loadJson<HomeManagedSpecialEvent[]>(SPECIAL_EVENTS_KEY, []))
     : [];
@@ -365,7 +369,8 @@ export const formatChecklistRemainingTime = (item: WeeklyChecklistItem, language
     const value = Math.floor(remaining / unit.size);
     remaining -= value * unit.size;
     parts.push(`${value} ${value === 1 ? unit.singular : unit.plural}`);
-    if (parts.length === 3) break;
+    // Two units are precise enough ("7 ay 1 hafta") and keep the chip on one line.
+    if (parts.length === 2) break;
   }
 
   const label = parts.join(' ') || `1 ${language === 'en' ? 'minute' : 'dk'}`;

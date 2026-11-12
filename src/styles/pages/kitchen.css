@@ -205,9 +205,14 @@
   line-height: 1;
 }
 
+.kitchen-fav:hover {
+  border-color: var(--border-strong);
+  color: var(--text-main);
+}
+
 .kitchen-fav.active {
-  color: #fcd34d;
-  border-color: rgba(245, 158, 11, 0.45);
+  color: var(--accent-warm);
+  border-color: rgba(242, 169, 59, 0.45);
 }
 
 .ui-modal.kitchen-modal-wide {

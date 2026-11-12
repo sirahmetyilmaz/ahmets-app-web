@@ -29,8 +29,8 @@
   cursor: pointer;
 }
 
-.life-row:hover { border-color: var(--home-active-border); }
-.life-row.active { border-color: var(--home-active-border); background: var(--home-active-bg); }
+.life-row:hover { border-color: rgba(242, 169, 59, 0.45); }
+.life-row.active { border-color: rgba(242, 169, 59, 0.45); background: var(--accent-soft); }
 
 .life-row-main {
   display: grid;
@@ -76,9 +76,9 @@
   grid-template-columns: auto minmax(0, 1fr);
   gap: 2px 10px;
   padding: 8px 10px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
   font-size: 14px;
 }
 
@@ -116,7 +116,7 @@
   gap: 8px;
   min-width: 0;
   padding: 4px 6px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
 }
 
 .life-pack-items label {
@@ -133,7 +133,7 @@
   width: 18px;
   height: 18px;
   flex: none;
-  accent-color: #3b82f6;
+  accent-color: var(--accent);
 }
 
 .life-pack-items li.done span { color: var(--text-dim); text-decoration: line-through; }
@@ -153,7 +153,7 @@
 .life-link {
   font-size: 12px;
   overflow-wrap: anywhere;
-  color: #93c5fd;
+  color: var(--accent-warm);
 }
 
 .life-page .finance-muted.wide { grid-column: 1 / -1; margin: 0; }

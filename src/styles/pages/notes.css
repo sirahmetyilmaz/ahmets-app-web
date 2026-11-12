@@ -3,7 +3,7 @@
 /* ---------- Composer ---------- */
 
 .notes-composer-card.editing {
-  border-color: rgba(99, 169, 255, 0.3);
+  border-color: rgba(242, 169, 59, 0.45);
 }
 
 .notes-composer-head h3 {
@@ -19,9 +19,9 @@
   margin: 0 0 12px;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(245, 173, 68, 0.36);
-  background: rgba(245, 173, 68, 0.08);
-  color: #fde68a;
+  border: 1px solid rgba(242, 169, 59, 0.45);
+  background: var(--accent-soft);
+  color: var(--accent-warm);
   font-size: var(--fs-sm);
   line-height: 1.5;
 }
@@ -41,7 +41,7 @@
   padding: 4px 12px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--bg-soft);
   color: var(--text-soft);
   font-size: 12px;
   font-weight: 700;
@@ -50,9 +50,9 @@
 }
 
 .notes-format-btn:hover {
-  border-color: rgba(99, 169, 255, 0.36);
-  color: #e0f2fe;
-  background: rgba(59, 130, 246, 0.1);
+  border-color: rgba(242, 169, 59, 0.45);
+  color: var(--accent-warm);
+  background: var(--accent-soft);
 }
 
 .notes-format-btn.format-bold {
@@ -93,7 +93,6 @@
   border-radius: 999px;
   border: 2px solid transparent;
   background: var(--swatch, transparent);
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.3);
   cursor: pointer;
   transition: transform 0.14s ease, border-color 0.14s ease;
 }
@@ -103,18 +102,16 @@
 }
 
 .notes-color-swatch.active {
-  border-color: #fff;
+  border-color: var(--text-main);
 }
 
 .notes-color-swatch.none {
-  background:
-    linear-gradient(135deg, transparent 45%, rgba(239, 68, 68, 0.8) 46%, rgba(239, 68, 68, 0.8) 54%, transparent 55%),
-    rgba(255, 255, 255, 0.06);
+  background: var(--surface-3);
   border-color: var(--border-strong);
 }
 
 .notes-color-swatch.none.active {
-  border-color: #fff;
+  border-color: var(--text-main);
 }
 
 .notes-composer-actions {
@@ -159,7 +156,6 @@
     gap: 8px;
     padding: 10px 14px;
     border-radius: 999px;
-    box-shadow: none;
   }
 
   .notes-page .notes-summary-card span {
@@ -237,15 +233,15 @@
   gap: 10px;
   min-width: 0;
   padding: 14px 14px 12px 16px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--surface-2);
   overflow: hidden;
   transition: border-color 0.16s ease, background 0.16s ease;
 }
 
 .notes-card:hover {
-  border-color: rgba(255, 255, 255, 0.14);
+  border-color: var(--border-strong);
 }
 
 .notes-card.has-color::before {
@@ -257,15 +253,12 @@
 }
 
 .notes-card.pinned {
-  border-color: rgba(245, 158, 11, 0.26);
-  background:
-    radial-gradient(circle at top right, rgba(245, 158, 11, 0.12), transparent 30%),
-    rgba(255, 255, 255, 0.035);
+  border-color: rgba(155, 140, 255, 0.4);
+  background: rgba(155, 140, 255, 0.12);
 }
 
 .notes-card.active-edit {
-  border-color: rgba(99, 169, 255, 0.4);
-  box-shadow: inset 0 0 0 1px rgba(99, 169, 255, 0.24);
+  border-color: rgba(242, 169, 59, 0.45);
 }
 
 .notes-card-head {
@@ -301,20 +294,27 @@
 .notes-task-chip {
   display: inline-flex;
   align-items: center;
-  padding: 4px 9px;
+  min-height: 28px;
+  padding: 4px 10px;
   border-radius: 999px;
-  border: 1px solid rgba(99, 169, 255, 0.24);
-  background: rgba(59, 130, 246, 0.1);
-  color: #cfe0fb;
+  border: 1px solid rgba(242, 169, 59, 0.45);
+  background: var(--accent-soft);
+  color: var(--accent-warm);
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
 }
 
+/* Pin badge sits next to the task chip: give both the same height. */
+.notes-card-badges .note-pin-badge {
+  min-height: 28px;
+  padding: 4px 10px;
+}
+
 .notes-task-chip.done {
-  border-color: rgba(34, 197, 94, 0.32);
-  background: rgba(34, 197, 94, 0.1);
-  color: #bbf7d0;
+  border-color: rgba(76, 201, 160, 0.4);
+  background: rgba(76, 201, 160, 0.12);
+  color: var(--success);
 }
 
 .notes-card-foot {
@@ -324,7 +324,7 @@
   flex-wrap: wrap;
   gap: 8px;
   padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .notes-card-date {
@@ -352,15 +352,15 @@
 }
 
 .notes-action-btn:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--surface-3);
   border-color: var(--border-subtle);
   color: var(--text-main);
 }
 
 .notes-action-btn.danger:hover {
-  background: rgba(239, 68, 68, 0.12);
-  border-color: rgba(239, 68, 68, 0.3);
-  color: #fecaca;
+  background: rgba(255, 107, 107, 0.08);
+  border-color: rgba(255, 107, 107, 0.32);
+  color: var(--danger);
 }
 
 .notes-trash-hint {
@@ -417,7 +417,7 @@
 
 .notes-md-heading.level-1 { font-size: 1.22em; }
 .notes-md-heading.level-2 { font-size: 1.1em; }
-.notes-md-heading.level-3 { font-size: 1em; color: #cfe0fb; }
+.notes-md-heading.level-3 { font-size: 1em; color: var(--accent-warm); }
 
 .notes-md-li,
 .notes-md-task {
@@ -436,7 +436,7 @@
 
 .notes-md-task {
   cursor: pointer;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
 .notes-md-task input {
@@ -459,7 +459,7 @@
 
 .notes-md-quote {
   padding: 2px 0 2px 10px;
-  border-left: 3px solid rgba(99, 169, 255, 0.4);
+  border-left: 3px solid var(--border-strong);
   color: var(--text-soft);
 }
 
@@ -473,7 +473,7 @@
 .notes-md code {
   padding: 1px 5px;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-1);
   font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
   font-size: 0.9em;
 }

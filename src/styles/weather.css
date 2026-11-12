@@ -63,8 +63,8 @@
 
 .countdown-custom-preview {
   margin-top: 14px;
-  border: 1px solid rgba(99, 169, 255, 0.22);
-  border-radius: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   padding: 12px 14px;
   background: var(--bg-soft);
   color: var(--text-main);
@@ -102,18 +102,18 @@
 .lang-chip {
   min-width: 44px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.04);
-  color: #b7bdc8;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-3);
+  color: var(--text-soft);
   padding: 6px 10px;
   font-size: 13px;
   font-weight: 700;
 }
 
 .lang-chip.active {
-  background: linear-gradient(135deg, #38bdf8, #0ea5e9);
+  background: var(--accent);
   border-color: transparent;
-  color: #04111b;
+  color: var(--on-accent);
 }
 
 .login-logo-frame {
@@ -127,7 +127,7 @@
   width: 100%;
   height: 100%;
   display: block;
-  background: #fff;
+  background: var(--text-main);
   -webkit-mask-image: url('/recto-logo.png');
   -webkit-mask-repeat: no-repeat;
   -webkit-mask-position: center;
@@ -142,7 +142,6 @@
 
 .auth-title {
   margin: 0;
-  font-family: 'Space Grotesk', 'Manrope', sans-serif;
   font-size: 40px;
   line-height: 0.95;
   letter-spacing: -0.04em;
@@ -169,7 +168,7 @@
 }
 
 .auth-register-btn {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-3);
 }
 
 /* Takvim cells (kept here for load order). */
@@ -182,8 +181,8 @@
 .calendar-cell.today,
 .calendar-time-row.anchor,
 .translation-direction-btn.active {
-  border-color: rgba(99, 169, 255, 0.42);
-  box-shadow: 0 0 0 1px rgba(99, 169, 255, 0.3) inset;
+  border-color: rgba(242, 169, 59, 0.45);
+  box-shadow: 0 0 0 1px rgba(242, 169, 59, 0.3) inset;
 }
 
 .calendar-head,
@@ -194,9 +193,7 @@
 /* ---------- Anasayfa: Hava Durumu kartı ---------- */
 
 .home-weather-card {
-  background:
-    radial-gradient(circle at top right, rgba(47, 126, 247, 0.12), transparent 32%),
-    linear-gradient(180deg, var(--surface-2), var(--surface-1));
+  background: var(--surface-2);
 }
 
 .home-weather-now {
@@ -207,8 +204,9 @@
 }
 
 .home-weather-emoji {
-  font-size: 40px;
-  line-height: 1;
+  width: 48px;
+  height: 48px;
+  display: block;
 }
 
 .home-weather-now-main {
@@ -218,8 +216,8 @@
 }
 
 .home-weather-temp {
-  font-family: 'Space Grotesk', 'Manrope', sans-serif;
   font-size: 40px;
+  font-weight: 800;
   line-height: 1;
   letter-spacing: -0.03em;
 }
@@ -271,9 +269,9 @@
   gap: 4px;
   min-width: 0;
   padding: 10px 12px;
-  border-radius: 16px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-soft);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: var(--surface-1);
 }
 
 .home-weather-tile-label {
@@ -291,7 +289,7 @@
   width: 14px;
   height: 14px;
   flex-shrink: 0;
-  color: #cfe5ff;
+  color: var(--text-dim);
 }
 
 .home-weather-tile strong {
@@ -314,7 +312,7 @@
   height: 16px;
   flex-shrink: 0;
   margin-top: 2px;
-  color: #cfe5ff;
+  color: var(--accent);
 }
 
 .home-hourly-shell {
@@ -357,9 +355,9 @@
   justify-items: center;
   gap: 3px;
   padding: 8px 4px;
-  border-radius: 16px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-soft);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: var(--surface-1);
 }
 
 .home-hourly-time {
@@ -370,8 +368,14 @@
 }
 
 .home-hourly-icon {
-  font-size: 20px;
-  line-height: 1.1;
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+}
+
+.home-hourly-icon svg {
+  width: 100%;
+  height: 100%;
 }
 
 .home-hourly-temp {
@@ -385,7 +389,7 @@
   gap: 2px;
   font-size: 11px;
   font-weight: 700;
-  color: #93c5fd;
+  color: var(--g-dil);
   font-variant-numeric: tabular-nums;
 }
 
@@ -434,9 +438,9 @@
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 8px;
   padding: 12px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: var(--surface-2);
+  background: var(--surface-1);
 }
 
 .home-weather-settings-actions {
@@ -453,10 +457,10 @@
   flex-wrap: wrap;
   gap: 8px 12px;
   padding: 10px 12px;
-  border-radius: 16px;
-  border: 1px solid rgba(248, 113, 113, 0.35);
-  background: rgba(127, 29, 29, 0.18);
-  color: #fecaca;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(255, 107, 107, 0.32);
+  background: rgba(255, 107, 107, 0.08);
+  color: #ffb3b3;
   font-size: 13px;
   line-height: 1.45;
 }
@@ -468,7 +472,7 @@
 
 .home-weather-skeleton .weather-skeleton-item {
   min-height: 56px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
 }
 
 .home-weather-skeleton .home-weather-skeleton-hero {
@@ -497,7 +501,7 @@
 .home-outing-result {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-soft);
   font-size: 13px;
@@ -526,7 +530,7 @@
 
 .weather-skeleton-item {
   min-height: 78px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.03) 0%, rgba(255, 255, 255, 0.08) 50%, rgba(255, 255, 255, 0.03) 100%);
+  background: linear-gradient(90deg, rgba(236, 234, 228, 0.03) 0%, rgba(236, 234, 228, 0.07) 50%, rgba(236, 234, 228, 0.03) 100%);
   background-size: 200% 100%;
   animation: weather-skeleton-shimmer 1.4s ease-in-out infinite;
 }

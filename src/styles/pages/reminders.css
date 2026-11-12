@@ -1,15 +1,15 @@
 /* Page styles: Su & İlaç (builds on finance.css and habits.css action rows). */
 
-.reminders-page { --rem-water: #38bdf8; }
+.reminders-page { --rem-water: var(--g-dil); }
 
 .rem-water-progress {
   height: 14px;
   overflow: hidden;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-3);
 }
 
-.rem-water-progress span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #0ea5e9, var(--rem-water)); transition: width 0.2s ease; }
+.rem-water-progress span { display: block; height: 100%; border-radius: inherit; background: var(--rem-water); transition: width 0.2s ease; }
 
 .rem-water-total { margin: 0; }
 .rem-water-total strong { font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
@@ -19,8 +19,8 @@
 
 .rem-bars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; align-items: end; }
 .rem-bar { display: grid; justify-items: center; gap: 4px; min-width: 0; }
-.rem-bar-track { display: flex; align-items: flex-end; width: 100%; max-width: 28px; height: 70px; overflow: hidden; border-radius: 6px; background: rgba(255, 255, 255, 0.05); }
-.rem-bar-track span { display: block; width: 100%; background: rgba(56, 189, 248, 0.55); }
+.rem-bar-track { display: flex; align-items: flex-end; width: 100%; max-width: 28px; height: 70px; overflow: hidden; border-radius: var(--radius-sm); background: var(--surface-3); }
+.rem-bar-track span { display: block; width: 100%; background: color-mix(in srgb, var(--rem-water) 55%, transparent); }
 .rem-bar.met .rem-bar-track span { background: var(--rem-water); }
 .rem-bar small { color: var(--text-soft); font-size: 10px; }
 .rem-bar.today small { color: var(--text-main); font-weight: 800; }
@@ -38,21 +38,21 @@
   background: var(--bg-soft);
 }
 
-.rem-dose.taken { border-color: rgba(34, 197, 94, 0.5); }
+.rem-dose.taken { border-color: color-mix(in srgb, var(--success) 50%, transparent); }
 .rem-dose.skipped { opacity: 0.7; }
-.rem-dose.late { border-color: rgba(245, 158, 11, 0.55); }
+.rem-dose.late { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
 .rem-dose-time { font-weight: 800; font-variant-numeric: tabular-nums; }
 .rem-dose-info { display: grid; gap: 2px; min-width: 0; }
 .rem-dose-info strong { overflow-wrap: anywhere; }
 .rem-dose-actions { display: flex; gap: 6px; }
 
 .rem-adherence { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
-.rem-adh-day { display: grid; justify-items: center; gap: 2px; min-width: 0; padding: 6px 0; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.04); }
+.rem-adh-day { display: grid; justify-items: center; gap: 2px; min-width: 0; padding: 6px 0; border-radius: var(--radius-sm); background: var(--surface-1); }
 .rem-adh-day small { color: var(--text-soft); font-size: 10px; }
 .rem-adh-day strong { font-size: 12px; font-variant-numeric: tabular-nums; }
-.rem-adh-day.full { background: rgba(34, 197, 94, 0.22); }
-.rem-adh-day.part { background: rgba(245, 158, 11, 0.2); }
-.rem-adh-day.miss { background: rgba(239, 68, 68, 0.18); }
+.rem-adh-day.full { background: color-mix(in srgb, var(--success) 22%, transparent); }
+.rem-adh-day.part { background: var(--accent-soft); }
+.rem-adh-day.miss { background: color-mix(in srgb, var(--danger) 18%, transparent); }
 
 .rem-med {
   display: grid;

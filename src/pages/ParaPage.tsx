@@ -1120,7 +1120,7 @@ function CategoriesDialog({ money, planner, onClose, onAdd, onRename, onDelete }
   );
 
   return (
-    <Modal open title="Kategoriler" onClose={onClose} actions={<button type="button" className="primary-btn home-btn" onClick={onClose}>Tamam</button>}>
+    <Modal open title="Kategoriler" onClose={onClose} className="money-categories-modal" actions={<button type="button" className="primary-btn home-btn" onClick={onClose}>Tamam</button>}>
       <p className="finance-muted">Kategoriler Para ve Borç Hesaplayıcı’da ortaktır. Kullanılan bir kategoriyi silersen kayıtları “Diğer” altında görünür; hiçbir kayıt silinmez.</p>
       <form className="money-inline-edit" onSubmit={(event) => { event.preventDefault(); add(); }}>
         <input className="text-input home-input" value={newName} maxLength={40} onChange={(event) => setNewName(event.target.value)} placeholder="Yeni kategori" aria-label="Yeni kategori adı" />

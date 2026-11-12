@@ -1,9 +1,9 @@
 ﻿/* Page styles: chat (loaded after the shared styles). Look follows the Anasayfa cards. */
 
 .gpt-page {
-  --gpt-active-bg: rgba(59, 130, 246, 0.16);
-  --gpt-active-border: rgba(99, 169, 255, 0.42);
-  --gpt-active-text: #e0f2fe;
+  --gpt-active-bg: var(--accent-soft);
+  --gpt-active-border: rgba(242, 169, 59, 0.45);
+  --gpt-active-text: var(--accent-warm);
 }
 
 .gpt-shell {
@@ -13,7 +13,7 @@
 
 /* ---------- Sidebar ---------- */
 .gpt-sidebar {
-  background: linear-gradient(180deg, var(--surface-2), var(--surface-1));
+  background: var(--surface-2);
   border-color: var(--border-subtle);
   align-content: start;
 }
@@ -40,7 +40,7 @@
   height: 22px;
   padding: 0 7px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-3);
   font-size: 11px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
@@ -48,7 +48,7 @@
 
 .gpt-new-btn {
   min-height: 42px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
 }
 
 .gpt-chat-list {
@@ -64,7 +64,7 @@
   align-items: center;
   gap: 4px;
   padding: 4px 4px 4px 0;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
 }
 
@@ -83,7 +83,7 @@
   min-width: 0;
   padding: 8px 10px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-main);
   text-align: left;
@@ -116,7 +116,7 @@
   align-items: center;
   justify-content: center;
   padding: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-soft);
@@ -141,8 +141,8 @@
 }
 
 .gpt-row-icon.danger:hover {
-  border-color: rgba(248, 113, 113, 0.5);
-  color: #fca5a5;
+  border-color: rgba(255, 107, 107, 0.5);
+  color: var(--danger);
 }
 
 /* ---------- Main panel ---------- */
@@ -154,9 +154,7 @@
   min-width: 0;
   padding: 0;
   overflow: hidden;
-  background:
-    radial-gradient(circle at top right, rgba(47, 126, 247, 0.08), transparent 32%),
-    linear-gradient(180deg, var(--surface-2), var(--surface-1));
+  background: var(--surface-2);
 }
 
 .gpt-main-head {
@@ -218,9 +216,8 @@
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  background: linear-gradient(135deg, #2f7ef7, #6d5bf5);
-  color: #fff;
-  font-family: 'Space Grotesk', 'Manrope', sans-serif;
+  background: var(--accent);
+  color: var(--on-accent);
   font-size: 14px;
   font-weight: 800;
 }
@@ -258,7 +255,7 @@
   max-width: min(78%, 760px);
   min-width: 0;
   padding: 10px 14px;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   overflow-wrap: anywhere;
   line-height: 1.55;
   font-size: 15px;
@@ -266,14 +263,15 @@
 
 .gpt-bubble.user {
   border-bottom-right-radius: 6px;
-  background: linear-gradient(180deg, #2a6fd9, #1f5bc4);
-  color: #fff;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .gpt-bubble.bot {
   border-bottom-left-radius: 6px;
   border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-3);
+  color: var(--text-main);
 }
 
 .gpt-bubble-text {
@@ -294,7 +292,7 @@
 }
 
 .gpt-bubble.user .gpt-bubble-meta small {
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(26, 18, 6, 0.72);
 }
 
 .gpt-copy-btn {
@@ -369,7 +367,7 @@
 
 .gpt-example {
   padding: 12px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-soft);
   color: var(--text-main);
@@ -391,7 +389,7 @@
   padding: 6px 14px;
   border-radius: 999px;
   border: 1px solid var(--gpt-active-border);
-  background: #0f1d33;
+  background: var(--surface-3);
   color: var(--gpt-active-text);
   font-size: 12px;
   box-shadow: var(--shadow-md);
@@ -403,12 +401,12 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  margin: 0 18px;
+  margin: 0 14px;
   padding: 8px 12px;
-  border-radius: 14px;
-  border: 1px solid rgba(248, 113, 113, 0.35);
-  background: rgba(127, 29, 29, 0.18);
-  color: #fecaca;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(255, 107, 107, 0.35);
+  background: rgba(255, 107, 107, 0.12);
+  color: var(--danger);
   font-size: 13px;
 }
 
@@ -430,14 +428,14 @@
   gap: 10px;
   margin: 0 14px 14px;
   padding: 8px 8px 8px 14px;
-  border-radius: 20px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
-  background: rgba(3, 8, 17, 0.72);
+  background: var(--surface-1);
 }
 
 .gpt-input-bar:focus-within {
-  border-color: rgba(99, 169, 255, 0.42);
-  box-shadow: 0 0 0 4px rgba(47, 126, 247, 0.12);
+  border-color: rgba(242, 169, 59, 0.45);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .gpt-input {
@@ -462,7 +460,7 @@
 .gpt-send-btn {
   min-height: 40px;
   padding: 8px 18px;
-  border-radius: 14px;
+  border-radius: var(--radius-sm);
 }
 
 .gpt-modal-text {
@@ -522,23 +520,24 @@
 
 .md-inline-code {
   padding: 1px 6px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
   font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
   font-size: 0.9em;
 }
 
 .md-link {
-  color: var(--accent);
+  color: var(--accent-warm);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .md-code-block {
   min-width: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: #07090d;
+  background: var(--surface-1);
   overflow: hidden;
 }
 
@@ -558,7 +557,7 @@
 .md-code-copy {
   min-height: 26px;
   padding: 3px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-soft);
   color: var(--text-soft);
@@ -577,6 +576,32 @@
   font-size: 13px;
   line-height: 1.5;
   white-space: pre;
+}
+
+/* Inside the saffron user bubble: keep links/code readable on the accent fill. */
+.gpt-bubble.user .md-link {
+  color: var(--on-accent);
+}
+
+.gpt-bubble.user .md-inline-code {
+  background: rgba(26, 18, 6, 0.14);
+  border-color: rgba(26, 18, 6, 0.28);
+  color: var(--on-accent);
+}
+
+.gpt-bubble.user .md-code-block {
+  background: rgba(26, 18, 6, 0.14);
+  border-color: rgba(26, 18, 6, 0.28);
+}
+
+.gpt-bubble.user .md-code-head,
+.gpt-bubble.user .md-code-copy {
+  color: var(--on-accent);
+}
+
+.gpt-bubble.user .md-body blockquote {
+  border-left-color: rgba(26, 18, 6, 0.5);
+  color: var(--on-accent);
 }
 
 @media (max-width: 1100px) {

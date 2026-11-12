@@ -441,7 +441,7 @@ function PackingCard({ trip, disabled, onChange, onDelete, onUncheckAll, onTempl
         <select className="text-input home-input" value={category} onChange={(event) => setCategory(event.target.value as PackCategory)} aria-label="Kategori" disabled={disabled}>
           {PACK_CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
-        <button type="submit" className="primary-btn home-btn slim" disabled={disabled || !name.trim()}>Ekle</button>
+        <button type="submit" className="primary-btn home-btn" disabled={disabled || !name.trim()}>Ekle</button>
       </form>
       {error ? <span className="finance-field-error" role="alert">{error}</span> : null}
 

@@ -7,6 +7,7 @@ import { appendArchiveItems, createArchiveItem, loadArchiveItems, saveArchiveIte
 import { isStoredArrayUnreadable, mutateStoredArray, usePersistOnChange } from '../app/storageGuard';
 import { notifyStorageRestored, useStorageRestoreListener } from '../app/storageRestoreEvent';
 import { useToast } from '../components/Toast';
+import { HorizontalScroller } from '../components/HorizontalScroller';
 import { Modal } from '../components/Modal';
 import { BookCard, statusClassName, type BookCardHandlers } from './kitaplik/BookCard';
 import { BookFormModal, clearFormDraft, inputValueToTimestamp, loadKitaplikDraft, timestampToInputValue, type BookFormTarget, type BookFormValues } from './kitaplik/BookFormModal';
@@ -711,7 +712,7 @@ export function KitaplikPage() {
             </label>
           </div>
           {categoryChips.length ? (
-            <div className="kt-chip-scroll" role="group" aria-label="Kategori filtresi">
+            <HorizontalScroller className="kt-chip-scroll" role="group" aria-label="Kategori filtresi">
               <button type="button" className={categoryFilter === 'Tümü' ? 'kt-chip active' : 'kt-chip'} aria-pressed={categoryFilter === 'Tümü'} onClick={() => setCategoryFilter('Tümü')}>
                 Tüm türler <span className="kt-count">{liveCounts.categoryTotal}</span>
               </button>
@@ -723,7 +724,7 @@ export function KitaplikPage() {
                   </button>
                 );
               })}
-            </div>
+            </HorizontalScroller>
           ) : null}
           <div className="kt-result-row">
             <span className="kt-help" role="status">{filtered.length} kitap</span>

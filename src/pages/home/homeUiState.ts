@@ -8,7 +8,7 @@ import type { CountdownItem, WeeklyChecklistItem } from '../../app/shared';
 export const HOME_UI_KEY = '@WebUi:home';
 
 /** Sections that can be collapsed on phones (the header strip and the Bugün card cannot). */
-export type HomeSectionId = 'weather' | 'countdowns' | 'events' | 'recommendations';
+export type HomeSectionId = 'daily' | 'weather' | 'countdowns' | 'events' | 'recommendations';
 
 /** Composer state while an existing checklist item is being edited (survives a remount). */
 export type HomeEditingSnapshot = {
@@ -46,7 +46,7 @@ export const createDefaultHomeUiState = (): HomeUiState => ({
   editing: null,
 });
 
-const SECTION_IDS: HomeSectionId[] = ['weather', 'countdowns', 'events', 'recommendations'];
+const SECTION_IDS: HomeSectionId[] = ['daily', 'weather', 'countdowns', 'events', 'recommendations'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

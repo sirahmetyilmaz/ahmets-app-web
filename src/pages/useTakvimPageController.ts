@@ -28,6 +28,7 @@ import type {
 } from '../app/shared';
 import { appendArchiveItems, createArchiveItem, loadArchiveItems, saveArchiveItems } from '../archive';
 import { useToast } from '../components/Toast';
+import { isStoredArrayUnreadable, usePersistOnChange } from '../app/storageGuard';
 
 import {
   formatCalendarDateInput, parseCalendarDateInput, formatCalendarMonthDayInput, parseCalendarMonthDayInput,
@@ -298,19 +299,36 @@ export function useTakvimPageController() {
     showToast({ message: status.message, tone: status.type });
   };
 
-  useEffect(() => saveJson(CUSTOM_EVENTS_KEY, customEvents), [customEvents]);
-  useEffect(() => saveJson(FIXED_ANNUAL_EVENTS_KEY, fixedAnnualEvents), [fixedAnnualEvents]);
-  useEffect(() => saveJson(SPECIAL_EVENTS_KEY, managedSpecialEvents), [managedSpecialEvents]);
+  // Only user changes are written: opening Takvim never writes (and so never syncs) these lists,
+  // and a stored value that cannot be read as a list is never overwritten.
+  const [customEventsUnreadable] = useState(() => isStoredArrayUnreadable(CUSTOM_EVENTS_KEY));
+  const [fixedEventsUnreadable] = useState(() => isStoredArrayUnreadable(FIXED_ANNUAL_EVENTS_KEY));
+  const [specialEventsUnreadable] = useState(() => isStoredArrayUnreadable(SPECIAL_EVENTS_KEY));
+  const markCustomEventsSaved = usePersistOnChange(CUSTOM_EVENTS_KEY, customEvents, customEventsUnreadable);
+  const markFixedEventsSaved = usePersistOnChange(FIXED_ANNUAL_EVENTS_KEY, fixedAnnualEvents, fixedEventsUnreadable);
+  usePersistOnChange(SPECIAL_EVENTS_KEY, managedSpecialEvents, specialEventsUnreadable);
+  useEffect(() => {
+    if (customEventsUnreadable || fixedEventsUnreadable || specialEventsUnreadable) {
+      showToast({ message: 'Kayıtlı takvim verilerinin bir kısmı okunamadı; üzerine yazılmaması için o bölümdeki değişiklikler kaydedilmeyecek.', tone: 'error' });
+    }
+    // Once per page open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => saveTakvimUiPrefs(uiPrefs), [uiPrefs]);
   // A write that bypassed this page's state (toast undo after a remount, another instance): reload lists.
   useEffect(() => {
     const reloadFromStorage = () => {
-      setCustomEvents(readArrayFromStorage<CustomEvent>(CUSTOM_EVENTS_KEY).map(normalizeCustomEventForWeb));
-      setFixedAnnualEvents(readArrayFromStorage<FixedAnnualEvent>(FIXED_ANNUAL_EVENTS_KEY));
+      const nextCustom = readArrayFromStorage<CustomEvent>(CUSTOM_EVENTS_KEY).map(normalizeCustomEventForWeb);
+      const nextFixed = readArrayFromStorage<FixedAnnualEvent>(FIXED_ANNUAL_EVENTS_KEY);
+      // Already in storage: record them so reloading does not write them back.
+      markCustomEventsSaved(nextCustom);
+      markFixedEventsSaved(nextFixed);
+      setCustomEvents(nextCustom);
+      setFixedAnnualEvents(nextFixed);
     };
     window.addEventListener(TAKVIM_EXTERNAL_CHANGE_EVENT, reloadFromStorage);
     return () => window.removeEventListener(TAKVIM_EXTERNAL_CHANGE_EVENT, reloadFromStorage);
-  }, []);
+  }, [markCustomEventsSaved, markFixedEventsSaved]);
   // The draft is only the ADD form's unsaved input (editing an existing event never overwrites it).
   const isAddFormOpen = calendarAction === 'event' && !panelEditingId && !pendingSeriesEdit;
   useEffect(() => {

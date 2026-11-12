@@ -3,6 +3,7 @@ import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-r
 import { RRule, RRuleSet, type Options as RRuleOptions, type Weekday as RRuleWeekday } from 'rrule';
 import { useAuth } from '../authContext';
 import { collapseBuiltInSpecialDaysForList, resolveBuiltInSpecialDayForSourceId, resolveBuiltInSpecialDaysForYears } from '../builtInSpecialDays';
+import { isStoredArrayUnreadable } from '../app/storageGuard';
 import { transactManagedJsonValue } from '../cloudSync';
 import { firebaseEnabled } from '../firebase';
 import type { SyncStorageKey } from '../syncKeys';
@@ -598,9 +599,38 @@ export const buildDefaultManagedSpecialEvents = () => {
   } satisfies ManagedSpecialEvent));
 };
 
+/**
+ * One entry per sourceId. Older sync merges matched these entries by content (they have no `id`),
+ * so the list could hold the same special day twice or more. A user-customised copy
+ * (usesBuiltInRule !== true) beats a default one; otherwise the newest updatedAt wins.
+ * Entries without a sourceId are kept untouched. Same logic in HomePageModel and the mobile app.
+ */
+export const dedupeManagedSpecialEvents = <T extends { sourceId?: unknown; updatedAt?: unknown; usesBuiltInRule?: unknown }>(events: T[]): T[] => {
+  const indexBySourceId = new Map<string, number>();
+  const result: T[] = [];
+  const rank = (event: T) => [event.usesBuiltInRule === true ? 0 : 1, Number(event.updatedAt) || 0];
+  events.forEach((event) => {
+    const sourceId = event && typeof event.sourceId === 'string' ? event.sourceId : null;
+    if (sourceId === null) {
+      result.push(event);
+      return;
+    }
+    const at = indexBySourceId.get(sourceId);
+    if (at === undefined) {
+      indexBySourceId.set(sourceId, result.length);
+      result.push(event);
+      return;
+    }
+    const [customNew, timeNew] = rank(event);
+    const [customOld, timeOld] = rank(result[at]);
+    if (customNew > customOld || (customNew === customOld && timeNew > timeOld)) result[at] = event;
+  });
+  return result;
+};
+
 export const upgradeManagedSpecialEventRules = (events: ManagedSpecialEvent[]) => {
   const seedYear = new Date().getFullYear();
-  return events.map((event) => {
+  return dedupeManagedSpecialEvents(events).map((event) => {
     if (typeof event.usesBuiltInRule === 'boolean') return event;
     const builtInEvent = resolveBuiltInSpecialDayForSourceId(event.sourceId, seedYear);
     if (!builtInEvent || builtInEvent.title !== event.title) return event;
@@ -625,6 +655,8 @@ export const mergeNewDefaultManagedSpecialEvents = (events: ManagedSpecialEvent[
 };
 
 export const loadManagedSpecialEvents = () => {
+  // Stored but unreadable: show the defaults and never write over it (it may be recoverable).
+  if (isStoredArrayUnreadable(SPECIAL_EVENTS_KEY)) return buildDefaultManagedSpecialEvents();
   const shouldMergeNewDefaults = localStorage.getItem(SPECIAL_EVENTS_DEFAULT_MERGE_KEY) !== SPECIAL_EVENTS_DEFAULT_MERGE_VERSION;
   if (localStorage.getItem(SPECIAL_EVENTS_KEY) !== null) {
     const storedEvents = loadJson<ManagedSpecialEvent[]>(SPECIAL_EVENTS_KEY, []);

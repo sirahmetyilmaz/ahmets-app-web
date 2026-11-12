@@ -27,7 +27,7 @@
     margin: 0 -14px;
     padding: 10px 14px;
     padding-top: max(10px, env(safe-area-inset-top));
-    background: rgba(0, 0, 0, 0.88);
+    background: rgba(17, 19, 26, 0.9);
     -webkit-backdrop-filter: blur(12px);
     backdrop-filter: blur(12px);
     border-bottom: 1px solid var(--border-subtle);
@@ -44,7 +44,6 @@
   .mobile-topbar-title {
     flex: 1;
     min-width: 0;
-    font-family: 'Space Grotesk', 'Manrope', sans-serif;
     font-size: 17px;
     font-weight: 700;
     white-space: nowrap;
@@ -62,9 +61,9 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    border-radius: 12px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border-subtle);
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--surface-2);
     color: var(--text-main);
   }
 
@@ -82,7 +81,7 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: #f5ad44;
+    background: var(--accent);
   }
 
   .sidebar {
@@ -97,7 +96,6 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     border-left: 0;
-    border-radius: 0 22px 22px 0;
     padding-top: max(16px, env(safe-area-inset-top));
     padding-bottom: max(14px, env(safe-area-inset-bottom));
     content-visibility: visible;
@@ -126,14 +124,17 @@
     right: 12px;
   }
 
-  .brand {
-    justify-content: flex-start;
-    padding: 0 0 0 4px;
+  .content {
+    padding: 0 0 28px;
   }
 
-  .brand-mark {
-    width: 52px;
-    height: 52px;
+  /* Leave room for the absolute close button; the rail toggle is desktop-only. */
+  .brand {
+    padding-right: 52px;
+  }
+
+  .sidebar-collapse-btn {
+    display: none;
   }
 
   .sidebar-search-btn kbd {
@@ -141,16 +142,7 @@
   }
 
   .nav-link {
-    padding: 9px 12px;
-  }
-
-  .nav-link-description {
-    display: none;
-  }
-
-  .page-banner {
-    flex-direction: column;
-    align-items: stretch;
+    padding: 9px 10px;
   }
 
   .two-col {
@@ -222,11 +214,6 @@
     width: 42px;
   }
 
-  .page-banner {
-    padding: 20px;
-    border-radius: 22px;
-  }
-
   .brand {
     align-items: center;
   }
@@ -248,7 +235,7 @@
   }
 
   .auth-card {
-    border-radius: 24px;
+    border-radius: var(--radius-lg);
     padding: 22px;
   }
 }

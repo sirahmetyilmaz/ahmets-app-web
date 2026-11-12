@@ -4,7 +4,8 @@ import { formatDateRangeTurkish, getSourceChipClassName, getSourceChipLabel } fr
 import type { UpcomingMonthlyEvent } from '../../app/shared';
 import { HomeCard } from './HomeCard';
 
-const INITIAL_VISIBLE_EVENTS = 7;
+// The card sits near the top of the side column, so it starts short; "Tümünü göster" opens the rest.
+const INITIAL_VISIBLE_EVENTS = 4;
 
 const toUtcDay = (isoDate: string) => {
   const [year, month, day] = isoDate.split('-').map(Number);

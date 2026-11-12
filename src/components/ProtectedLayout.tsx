@@ -1,4 +1,4 @@
-﻿import { Suspense, useEffect, useRef, useState } from 'react';
+﻿import { Suspense, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from '../authContext';
 import { tools, ToolIcon, HOME_USER_NAME_KEY, mapFirebaseAuthError } from '../app/shared';
@@ -41,7 +41,7 @@ const TtsPage = lazyPage(() => import('../pages/TtsPage'), 'TtsPage');
 
 // Synced storage keys each page reads (key prefixes). Routes not listed remount on any change.
 const ROUTE_DATA_KEY_PREFIXES: Record<string, string[]> = {
-  '/home': ['@HomeScreen:', '@TakvimScreen:', '@Settings:', '@Sinema:list', '@Kitaplik:books'],
+  '/home': ['@HomeScreen:', '@TakvimScreen:', '@Settings:', '@Sinema:list', '@Kitaplik:books', '@Habits:', '@Reminders:', '@Money:'],
   '/yedekler': [],
   '/ayarlar': [],
   '/takvim': ['@TakvimScreen:', '@Settings:'],
@@ -83,6 +83,27 @@ const navSections = [
   { label: 'Diğer', items: tools.filter((tool) => !tool.group || !NAV_GROUPS.includes(tool.group)) },
 ].filter((section) => section.items.length > 0);
 
+// Each group's colour token (base.css). Drives the section dot and the item icons.
+const GROUP_COLOR_VAR: Record<string, string> = {
+  'Günlük': 'var(--g-gunluk)',
+  'Yaşam': 'var(--g-yasam)',
+  'Medya': 'var(--g-medya)',
+  'Dil': 'var(--g-dil)',
+  'Hesap': 'var(--g-hesap)',
+  'Veri': 'var(--g-veri)',
+};
+const groupStyle = (group?: string) => ({ '--g': (group && GROUP_COLOR_VAR[group]) || 'var(--accent)' }) as CSSProperties;
+
+// Desktop-only rail mode. A device-local UI preference (never synced); written only when the user toggles it.
+const SIDEBAR_COLLAPSED_KEY = 'ui:sidebarCollapsed';
+const readSidebarCollapsed = () => {
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
 const isMacPlatform = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
 const matchesCompactLayout = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(COMPACT_LAYOUT_QUERY).matches;
 // Shared Modal plus the pages' own inline dialogs (Takvim panels, date pickers, countdown picker).
@@ -115,6 +136,20 @@ export function ProtectedLayout() {
   const [isCompact, setIsCompact] = useState(matchesCompactLayout);
   const [navOpen, setNavOpen] = useState(false);
   const drawerActive = isCompact && navOpen;
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
+  // The drawer (compact layout) always shows the full menu.
+  const railMode = sidebarCollapsed && !isCompact;
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((value) => {
+      const next = !value;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0');
+      } catch {
+        // Storage blocked: the toggle still works for this visit.
+      }
+      return next;
+    });
+  };
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const drawerCloseRef = useRef<HTMLButtonElement | null>(null);
 
@@ -137,18 +172,17 @@ export function ProtectedLayout() {
     const canPin = tool.path !== '/home';
     const pinned = favoriteSet.has(slug);
     return (
-      <div key={tool.path} className="nav-item">
+      <div key={tool.path} className="nav-item" style={groupStyle(tool.group)}>
         <Link
           to={tool.path}
           className={active ? 'nav-link active' : 'nav-link'}
           aria-current={active ? 'page' : undefined}
+          aria-label={railMode ? tool.title : undefined}
+          title={railMode ? tool.title : tool.description}
           onClick={() => setNavOpen(false)}
         >
-          <span className="nav-link-head">
-            <span className="nav-link-icon"><ToolIcon name={tool.icon} className="tool-icon" /></span>
-            <span className="nav-link-title">{tool.title}</span>
-          </span>
-          <span className="nav-link-description">{tool.description}</span>
+          <span className="nav-link-icon"><ToolIcon name={tool.icon} className="tool-icon" /></span>
+          <span className="nav-link-title">{tool.title}</span>
         </Link>
         {canPin ? (
           <button
@@ -293,7 +327,7 @@ export function ProtectedLayout() {
   const syncNeedsAttention = Boolean(syncError) || !isOnline;
 
   return (
-    <div className={drawerActive ? 'app-shell nav-open' : 'app-shell'}>
+    <div className={`app-shell${drawerActive ? ' nav-open' : ''}${railMode ? ' sidebar-collapsed' : ''}`}>
       <header className="mobile-topbar" inert={drawerActive || undefined}>
         <Link to="/home" className="mobile-topbar-logo" aria-label="Anasayfaya git">
           <span className="sidebar-logo" aria-hidden="true" />
@@ -315,18 +349,29 @@ export function ProtectedLayout() {
         </button>
       </header>
       {drawerActive ? <div className="sidebar-backdrop" aria-hidden="true" onClick={() => closeNav(true)} /> : null}
-      <aside id="app-sidebar" className={navOpen ? 'sidebar open' : 'sidebar'} aria-label="Gezinme menüsü">
+      <aside id="app-sidebar" className={`sidebar${navOpen ? ' open' : ''}${railMode ? ' collapsed' : ''}`} aria-label="Gezinme menüsü">
         <button ref={drawerCloseRef} type="button" className="sidebar-close-btn" aria-label="Menüyü kapat" onClick={() => closeNav(true)}>
           <ToolIcon name="close" className="tool-icon" />
         </button>
         <div className="brand">
           <Link to="/home" className="brand-home-link" aria-label="Anasayfaya git" onClick={() => setNavOpen(false)}>
-            <div className="logo-frame brand-mark">
+            <span className="logo-frame brand-mark">
               <span className="sidebar-logo" role="img" aria-label="Logo" />
-            </div>
+            </span>
+            <span className="brand-name">{APP_TITLE}</span>
           </Link>
+          <button
+            type="button"
+            className="sidebar-collapse-btn"
+            aria-label={railMode ? 'Menüyü genişlet' : 'Menüyü daralt'}
+            title={railMode ? 'Menüyü genişlet' : 'Menüyü daralt'}
+            aria-pressed={railMode}
+            onClick={toggleSidebarCollapsed}
+          >
+            <span aria-hidden="true">{railMode ? '»' : '«'}</span>
+          </button>
         </div>
-        <button type="button" className="sidebar-search-btn" onClick={openPalette}>
+        <button type="button" className="sidebar-search-btn" onClick={openPalette} aria-label="Araç ara" title={railMode ? 'Araç ara' : undefined}>
           <ToolIcon name="search" className="tool-icon" />
           <span>Araç ara</span>
           <kbd>{isMacPlatform ? '⌘ K' : 'Ctrl K'}</kbd>
@@ -334,17 +379,39 @@ export function ProtectedLayout() {
         <nav className="sidebar-nav" aria-label="Araçlar">
           {favoriteTools.length > 0 ? (
             <div className="sidebar-nav-group" role="group" aria-label="Favoriler">
-              <div className="sidebar-section-label" aria-hidden="true">Favoriler</div>
+              <div className="sidebar-section-label" aria-hidden="true">
+                <span className="sidebar-section-dot" />
+                <span className="sidebar-section-text">Favoriler</span>
+              </div>
               {favoriteTools.map(renderNavItem)}
             </div>
           ) : null}
           {sortedNavSections.map((section) => (
-            <div key={section.label} className="sidebar-nav-group" role="group" aria-label={section.label}>
-              <div className="sidebar-section-label" aria-hidden="true">{section.label}</div>
+            <div key={section.label} className="sidebar-nav-group" role="group" aria-label={section.label} style={groupStyle(section.label)}>
+              <div className="sidebar-section-label" aria-hidden="true">
+                <span className="sidebar-section-dot" />
+                <span className="sidebar-section-text">{section.label}</span>
+              </div>
               {section.items.map(renderNavItem)}
             </div>
           ))}
         </nav>
+        {railMode ? (
+          <div className="sidebar-mini-footer">
+            <Link
+              to="/yedekler"
+              className={syncNeedsAttention ? 'sidebar-mini-btn warning' : 'sidebar-mini-btn'}
+              aria-label={isOnline ? (pendingSyncCount > 0 ? `${pendingSyncCount} değişiklik bekliyor` : 'Bulutla güncel') : 'Çevrimdışı'}
+              title={isOnline ? (pendingSyncCount > 0 ? `${pendingSyncCount} değişiklik bekliyor` : 'Bulutla güncel') : 'Çevrimdışı'}
+            >
+              <ToolIcon name="cloud" className="tool-icon" />
+              <span className="sync-status-dot" />
+            </Link>
+            <Link to="/ayarlar" className="sidebar-mini-btn" aria-label="Ayarlar" title="Ayarlar">
+              <ToolIcon name="settings" className="tool-icon" />
+            </Link>
+          </div>
+        ) : null}
         <div className="sidebar-footer">
           <div className="sidebar-actions">
             <button onClick={() => syncNow()} className="secondary-btn" disabled={syncing}>
@@ -386,7 +453,7 @@ export function ProtectedLayout() {
       <main className="content" inert={drawerActive || undefined}>
         <div className="content-inner">
           {location.pathname !== '/home' ? (
-            <div className="page-banner">
+            <div className="page-banner" style={groupStyle(currentTool.group)}>
               <div className="page-banner-icon"><ToolIcon name={currentTool.icon} className="tool-icon" /></div>
               <div>
                 <h1 className="page-banner-title">{currentTool.title}</h1>

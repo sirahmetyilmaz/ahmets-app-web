@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { HorizontalScroller } from '../../components/HorizontalScroller';
 import {
   SINEMA_LIST_KEY,
   loadJson,
@@ -137,7 +138,7 @@ export function CekilisCinemaImport({ existingKeys, disabled, onImport, onClose 
               </button>
             )) : null}
           </div>
-          <div className="ck-chip-row ck-chip-scroll" role="group" aria-label="Tür filtresi">
+          <HorizontalScroller className="ck-chip-row ck-chip-scroll" role="group" aria-label="Tür filtresi">
             {Object.keys(genreCounts).map((genre) => (
               <button
                 key={genre}
@@ -149,7 +150,7 @@ export function CekilisCinemaImport({ existingKeys, disabled, onImport, onClose 
                 {genre} <span className="home-filter-count">{genreCounts[genre] || 0}</span>
               </button>
             ))}
-          </div>
+          </HorizontalScroller>
           <p className="muted ck-import-preview">
             {pool.length === 0
               ? 'Bu filtrede kayıt yok.'

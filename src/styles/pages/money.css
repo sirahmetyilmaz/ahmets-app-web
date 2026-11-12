@@ -12,6 +12,7 @@
   align-items: center;
   gap: 6px;
   text-decoration: none;
+  font-size: 12px;
 }
 
 .money-link-btn .tool-icon {
@@ -42,8 +43,12 @@
   font-size: 14px;
 }
 
+.money-bar-head strong {
+  white-space: nowrap;
+}
+
 .money-bar-head small {
-  color: var(--text-muted, #8b93a7);
+  color: var(--text-dim);
   font-weight: 500;
   margin-left: 4px;
 }
@@ -52,7 +57,7 @@
   height: 8px;
   margin-top: 4px;
   border-radius: 999px;
-  background: var(--finance-track, rgba(148, 163, 184, 0.18));
+  background: var(--surface-3);
   overflow: hidden;
 }
 
@@ -60,7 +65,7 @@
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: var(--accent, #6d8cff);
+  background: var(--accent);
 }
 
 .money-entries li.money-upcoming {
@@ -80,8 +85,29 @@
   min-width: 0;
 }
 
+/* Slim pill button next to a 42px field: same height and corner as the field. */
+.money-inline-edit .home-btn.slim {
+  min-height: 42px;
+  padding: 8px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+}
+
 .money-categories {
   margin-bottom: 10px;
+}
+
+.money-categories-modal .ui-modal-body {
+  display: grid;
+  gap: 12px;
+}
+
+.money-categories-modal .ui-modal-body > .finance-subtitle {
+  margin-top: 4px;
+}
+
+.ui-modal.money-import-modal {
+  width: min(760px, 100%);
 }
 
 .money-import {
@@ -97,7 +123,11 @@
   gap: 10px;
 }
 
+/* A <label> styled as a button: needs flex display for the slim button's height to apply. */
 .money-file-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }
 

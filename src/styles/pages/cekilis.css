@@ -1,18 +1,18 @@
-﻿/* Page styles: cekilis (loaded after the shared styles).
+/* Page styles: cekilis (loaded after the shared styles).
    Çekiliş (CekilisPage.tsx + pages/cekilis/*). Follows the Anasayfa vocabulary:
-   cards 22px, inner panels 16px, pills 999px; blue = active, amber = winner. */
+   cards radius-lg, inner panels radius-md, pills 999px; saffron = active and winner. */
 
 .ck-page {
-  --home-active-bg: rgba(59, 130, 246, 0.16);
-  --home-active-border: rgba(99, 169, 255, 0.42);
-  --home-active-text: #e0f2fe;
-  --home-overdue-border: rgba(248, 113, 113, 0.42);
-  --home-overdue-text: #fecaca;
-  --ck-panel: rgba(255, 255, 255, 0.03);
-  --ck-panel-border: rgba(255, 255, 255, 0.07);
-  --ck-winner: #fbbf24;
-  --ck-winner-soft: rgba(251, 191, 36, 0.12);
-  --ck-winner-border: rgba(251, 191, 36, 0.42);
+  --home-active-bg: var(--accent-soft);
+  --home-active-border: rgba(242, 169, 59, 0.45);
+  --home-active-text: var(--accent-warm);
+  --home-overdue-border: rgba(255, 107, 107, 0.42);
+  --home-overdue-text: var(--danger);
+  --ck-panel: var(--surface-1);
+  --ck-panel-border: var(--border-subtle);
+  --ck-winner: var(--accent);
+  --ck-winner-soft: var(--accent-soft);
+  --ck-winner-border: rgba(242, 169, 59, 0.45);
   display: grid;
   gap: 16px;
   min-width: 0;
@@ -52,7 +52,7 @@
   align-content: start;
   min-width: 0;
   padding: 18px;
-  border-radius: 22px;
+  border-radius: var(--radius-lg);
 }
 
 .ck-card-head {
@@ -89,6 +89,15 @@
   height: 15px;
 }
 
+/* Icon buttons beside a pill: same 34px height and round, so the row reads as one set. */
+.ck-card-actions .home-icon-btn,
+.ck-history-actions .home-icon-btn {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  border-radius: 999px;
+}
+
 .ck-hint {
   margin: 0;
   color: var(--text-soft);
@@ -99,7 +108,7 @@
 .ck-hint code {
   padding: 1px 6px;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--surface-3);
   color: var(--text-main);
   font-size: 12px;
 }
@@ -121,16 +130,16 @@
   grid-auto-columns: minmax(0, 1fr);
   gap: 4px;
   padding: 4px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--ck-panel-border);
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--surface-1);
 }
 
 .ck-segmented button {
   min-height: 42px;
   padding: 8px 12px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-soft);
   font-size: 14px;
@@ -141,7 +150,7 @@
 
 .ck-segmented button:hover:not(:disabled):not(.active) {
   color: var(--text-main);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--bg-soft);
 }
 
 .ck-segmented button.active {
@@ -201,8 +210,8 @@
 }
 
 .ck-list-meta .ck-meta-warn {
-  border-color: rgba(251, 191, 36, 0.3);
-  color: #fde68a;
+  border-color: rgba(242, 169, 59, 0.4);
+  color: var(--accent-warm);
 }
 
 .ck-notice {
@@ -211,10 +220,10 @@
   flex-wrap: wrap;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 16px;
-  border: 1px solid rgba(251, 191, 36, 0.28);
-  background: rgba(251, 191, 36, 0.07);
-  color: #fde68a;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(242, 169, 59, 0.45);
+  background: var(--accent-soft);
+  color: var(--accent-warm);
   font-size: 12.5px;
   line-height: 1.45;
 }
@@ -228,7 +237,7 @@
   display: grid;
   gap: 10px;
   padding: 14px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--ck-panel-border);
   background: var(--ck-panel);
 }
@@ -256,9 +265,13 @@
   gap: 6px;
 }
 
+/* Genre strip: one row inside a HorizontalScroller (no native scrollbar). */
 .ck-chip-scroll {
-  max-height: 92px;
-  overflow: auto;
+  flex-wrap: nowrap;
+}
+
+.ck-chip-scroll .home-filter-chip {
+  flex: none;
 }
 
 .ck-import-actions {
@@ -290,7 +303,7 @@
   align-items: center;
   gap: 10px;
   padding: 6px 6px 6px 12px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--ck-panel-border);
   background: var(--ck-panel);
 }
@@ -316,7 +329,7 @@
 .ck-weight-bar {
   height: 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--surface-3);
   overflow: hidden;
 }
 
@@ -324,7 +337,7 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #3b82f6, #63a9ff);
+  background: var(--accent);
 }
 
 .ck-weight-percent {
@@ -339,9 +352,9 @@
 .ck-stepper {
   display: inline-flex;
   align-items: center;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--surface-1);
   overflow: hidden;
 }
 
@@ -358,7 +371,7 @@
 }
 
 .ck-stepper button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--surface-3);
 }
 
 .ck-stepper button:disabled {
@@ -392,7 +405,7 @@
   display: grid;
   gap: 12px;
   padding: 12px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--ck-panel-border);
   background: var(--ck-panel);
 }
@@ -429,9 +442,9 @@
 .ck-warning {
   margin: 0;
   padding: 8px 10px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--home-overdue-border);
-  background: rgba(127, 29, 29, 0.3);
+  background: rgba(255, 107, 107, 0.12);
   color: var(--home-overdue-text);
   font-size: 12.5px;
   font-weight: 700;
@@ -440,7 +453,7 @@
 .ck-primary {
   width: 100%;
   min-height: 54px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   font-size: 16px;
   font-weight: 900;
   letter-spacing: 0.01em;
@@ -465,9 +478,9 @@
   width: min(100%, 460px);
   min-height: 56px;
   padding: 8px 18px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02));
+  background: var(--surface-1);
   transition: border-color 0.2s ease, background 0.2s ease;
 }
 
@@ -477,7 +490,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-soft);
-  font-family: 'Space Grotesk', 'Manrope', sans-serif;
   font-size: 18px;
   font-weight: 700;
   letter-spacing: -0.01em;
@@ -494,7 +506,7 @@
 }
 
 .ck-ticker.is-winner .ck-ticker-text {
-  color: #fde68a;
+  color: var(--accent-warm);
   font-size: 22px;
 }
 
@@ -514,7 +526,6 @@
   height: 100%;
   border-radius: 50%;
   will-change: transform;
-  filter: drop-shadow(0 18px 40px rgba(0, 0, 0, 0.45));
 }
 
 .ck-wheel-svg {
@@ -525,8 +536,8 @@
 }
 
 .ck-wheel-rim {
-  fill: #0d1118;
-  stroke: rgba(255, 255, 255, 0.12);
+  fill: var(--surface-1);
+  stroke: var(--border-strong);
   stroke-width: 3;
 }
 
@@ -562,14 +573,14 @@
 }
 
 .ck-wheel-peg {
-  fill: #e8edf5;
+  fill: var(--text-main);
   stroke: rgba(0, 0, 0, 0.4);
   stroke-width: 2;
 }
 
 .ck-wheel-hub-ring {
-  fill: #0d1118;
-  stroke: rgba(255, 255, 255, 0.14);
+  fill: var(--surface-2);
+  stroke: var(--border-strong);
   stroke-width: 4;
 }
 
@@ -583,14 +594,13 @@
   min-height: 56px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
-  border: 3px solid rgba(255, 255, 255, 0.85);
-  background: radial-gradient(circle at 35% 30%, #4f8ff7, #1f5bc4);
-  color: #fff;
+  border: 3px solid var(--surface-2);
+  background: var(--accent);
+  color: var(--on-accent);
   font-size: clamp(11px, 1.6vw, 14px);
   font-weight: 900;
   letter-spacing: 0.06em;
   cursor: pointer;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
   transition: transform 0.15s ease, filter 0.15s ease;
 }
 
@@ -615,8 +625,7 @@
   height: 40px;
   transform: translateX(-50%);
   clip-path: polygon(0 0, 100% 0, 50% 100%);
-  background: linear-gradient(180deg, #fde68a, #f59e0b);
-  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.5));
+  background: var(--accent);
 }
 
 .ck-wheel.is-spinning .ck-wheel-pointer {
@@ -658,15 +667,15 @@
   width: 8px;
   height: 14px;
   border-radius: 2px;
-  background: #3b82f6;
+  background: var(--accent);
   opacity: 0;
   transform: rotate(var(--ck-r, 0deg));
   animation: ck-confetti-fall 1.9s ease-out var(--ck-d, 0s) forwards;
 }
 
-.ck-confetti span:nth-child(4n + 1) { background: #f59e0b; }
-.ck-confetti span:nth-child(4n + 2) { background: #10b981; }
-.ck-confetti span:nth-child(4n + 3) { background: #ef4444; }
+.ck-confetti span:nth-child(4n + 1) { background: var(--g-medya); }
+.ck-confetti span:nth-child(4n + 2) { background: var(--success); }
+.ck-confetti span:nth-child(4n + 3) { background: var(--g-dil); }
 
 @keyframes ck-confetti-fall {
   0% { opacity: 0; transform: translate3d(0, 0, 0) rotate(var(--ck-r, 0deg)); }
@@ -678,7 +687,7 @@
 
 .ck-result {
   padding: 16px;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   border: 1px dashed var(--border-strong);
   background: transparent;
 }
@@ -686,9 +695,7 @@
 .ck-result.has-result {
   border-style: solid;
   border-color: var(--ck-winner-border);
-  background:
-    radial-gradient(circle at top left, rgba(251, 191, 36, 0.12), transparent 55%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.015));
+  background: var(--surface-1);
 }
 
 .ck-result-empty {
@@ -735,8 +742,7 @@
 }
 
 .ck-result-list li {
-  color: #fff;
-  font-family: 'Space Grotesk', 'Manrope', sans-serif;
+  color: var(--text-main);
   font-size: clamp(24px, 3.2vw, 34px);
   font-weight: 700;
   line-height: 1.15;
@@ -767,7 +773,7 @@
   border-radius: 999px;
   background: var(--ck-winner-soft);
   border: 1px solid var(--ck-winner-border);
-  color: #fde68a;
+  color: var(--accent-warm);
   font-size: 12px;
   font-weight: 900;
   font-family: 'Manrope', sans-serif;
@@ -826,14 +832,14 @@
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--ck-panel-border);
   background: var(--ck-panel);
 }
 
 .ck-history-row.is-saved {
-  border-color: rgba(251, 191, 36, 0.28);
-  background: rgba(251, 191, 36, 0.05);
+  border-color: rgba(242, 169, 59, 0.45);
+  background: var(--accent-soft);
 }
 
 .ck-history-mode {
@@ -841,15 +847,15 @@
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: 10px;
-  background: rgba(59, 130, 246, 0.14);
-  color: #9cc7ff;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-warm);
   font-size: 15px;
 }
 
 .ck-history-mode.wheel {
-  background: rgba(16, 185, 129, 0.14);
-  color: #8ff0c8;
+  background: rgba(76, 201, 160, 0.14);
+  color: var(--success);
 }
 
 .ck-history-main {
@@ -887,7 +893,7 @@
 .ck-history-actions .home-icon-btn.active {
   border-color: var(--ck-winner-border);
   background: var(--ck-winner-soft);
-  color: #fde68a;
+  color: var(--accent-warm);
 }
 
 .ck-history-rename {
@@ -907,7 +913,7 @@
 @media (max-width: 640px) {
   .card.ck-card {
     padding: 14px;
-    border-radius: 18px;
+    border-radius: var(--radius-lg);
   }
 
   .ck-entries {

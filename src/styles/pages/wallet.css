@@ -1,15 +1,15 @@
 /* Page styles: Altın & Döviz cüzdanı (builds on finance.css). */
 
 .wallet-page {
-  --wallet-gold: #f5c451;
-  --wallet-gold-bg: rgba(245, 196, 81, 0.14);
-  --wallet-gold-border: rgba(245, 196, 81, 0.4);
-  --wallet-currency: #7dd3a8;
-  --wallet-currency-bg: rgba(52, 211, 153, 0.12);
-  --wallet-currency-border: rgba(52, 211, 153, 0.36);
-  --wallet-silver: #cbd5e1;
-  --wallet-silver-bg: rgba(203, 213, 225, 0.12);
-  --wallet-silver-border: rgba(203, 213, 225, 0.34);
+  --wallet-gold: var(--accent);
+  --wallet-gold-bg: var(--accent-soft);
+  --wallet-gold-border: rgba(242, 169, 59, 0.45);
+  --wallet-currency: var(--g-hesap);
+  --wallet-currency-bg: rgba(76, 201, 160, 0.12);
+  --wallet-currency-border: rgba(76, 201, 160, 0.36);
+  --wallet-silver: var(--text-soft);
+  --wallet-silver-bg: var(--surface-3);
+  --wallet-silver-border: var(--border-strong);
 }
 
 .wallet-share-bar {
@@ -66,7 +66,7 @@
 
 .wallet-badge.gold {
   border-color: var(--wallet-gold-border);
-  background: radial-gradient(circle at 35% 30%, rgba(253, 230, 138, 0.32), var(--wallet-gold-bg));
+  background: var(--wallet-gold-bg);
   color: var(--wallet-gold);
 }
 
@@ -189,6 +189,7 @@
   color: var(--text-main);
   font-size: var(--fs-xl);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .wallet-sale-basis {
@@ -203,6 +204,13 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
+}
+
+/* "Tümü" pill beside the 42px amount field: same height and corner as the field. */
+.wallet-amount-row .home-pill {
+  align-self: stretch;
+  min-height: 42px;
+  border-radius: var(--radius-sm);
 }
 
 /* Value history chart */
@@ -246,7 +254,7 @@
   width: 10px;
   height: 10px;
   margin: -5px 0 0 -5px;
-  border: 2px solid var(--bg-soft, #111);
+  border: 2px solid var(--surface-2);
   border-radius: 50%;
   background: var(--wallet-gold);
   pointer-events: none;
