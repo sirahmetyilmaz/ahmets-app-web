@@ -24,6 +24,7 @@ const MAX_AI_MESSAGE_CHARS = 8000;
 const MAX_AI_TOTAL_CHARS = 30000;
 const MAX_AI_BODY_BYTES = 65536;
 const MAX_DEEPL_BODY_BYTES = 65536;
+const MAX_DEEPL_TEXTS = 50;
 // Only the public Turkish holidays calendar is used by the apps; the key is not a generic proxy.
 const ALLOWED_CALENDAR_IDS = new Set(['tr.turkish#holiday@group.v.calendar.google.com']);
 
@@ -167,7 +168,9 @@ const ensureFirebaseAuth = async (request, env) => {
     verifiedAuthPayloads.set(request, payload);
     return null;
   } catch (error) {
-    return withCors(json({ message: (error && error.message) || 'Oturum dogrulanamadi.' }, { status: 401 }), request, env);
+    // Details (expired, bad signature, wrong audience…) go to the logs only, not to the client.
+    console.warn('Firebase token rejected:', (error && error.message) || String(error));
+    return withCors(json({ message: 'Oturum doğrulanamadı.' }, { status: 401 }), request, env);
   }
 };
 
@@ -265,6 +268,27 @@ const handleDeepL = async (request, env) => {
   if (new TextEncoder().encode(bodyText).length > MAX_DEEPL_BODY_BYTES) {
     return withCors(json({ message: 'Çevrilecek metin çok uzun.' }, { status: 413 }), request, env);
   }
+  // Forward only the parameters the apps send (text, target_lang, source_lang); anything else
+  // (glossary_id, tag_handling, …) is dropped so the shared key cannot be used for other features.
+  const incoming = new URLSearchParams(bodyText);
+  const texts = incoming.getAll('text').filter((value) => value.trim());
+  if (texts.length === 0) {
+    return withCors(json({ message: 'Çevrilecek metin boş.' }, { status: 400 }), request, env);
+  }
+  if (texts.length > MAX_DEEPL_TEXTS) {
+    return withCors(json({ message: 'Tek seferde çok fazla metin gönderildi.' }, { status: 413 }), request, env);
+  }
+  const langPattern = /^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$/;
+  const targetLang = String(incoming.get('target_lang') || '').trim();
+  const sourceLang = String(incoming.get('source_lang') || '').trim();
+  if (!langPattern.test(targetLang) || (sourceLang && !langPattern.test(sourceLang))) {
+    return withCors(json({ message: 'Geçersiz dil seçimi.' }, { status: 400 }), request, env);
+  }
+  const forwarded = new URLSearchParams();
+  texts.forEach((value) => forwarded.append('text', value));
+  forwarded.set('target_lang', targetLang);
+  if (sourceLang) forwarded.set('source_lang', sourceLang);
+  const forwardedBody = forwarded.toString();
   const deeplUrls = deeplApiKey.endsWith(':fx')
     ? ['https://api-free.deepl.com/v2/translate', 'https://api.deepl.com/v2/translate']
     : ['https://api.deepl.com/v2/translate', 'https://api-free.deepl.com/v2/translate'];
@@ -280,7 +304,7 @@ const handleDeepL = async (request, env) => {
           'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
           Authorization: `DeepL-Auth-Key ${deeplApiKey}`,
         },
-        body: bodyText,
+        body: forwardedBody,
       });
       const payloadText = await response.text();
       let payload;
@@ -324,9 +348,20 @@ const handleAiChat = async (request, env) => {
     return withCors(json({ message: 'İstek içeriği çok büyük.' }, { status: 413 }), request, env);
   }
 
+  // Content-Length can be missing (chunked); the real byte length is checked on the text.
+  let bodyText;
+  try {
+    bodyText = await request.text();
+  } catch {
+    return withCors(json({ message: 'İstek içeriği okunamadı.' }, { status: 400 }), request, env);
+  }
+  if (new TextEncoder().encode(bodyText).length > MAX_AI_BODY_BYTES) {
+    return withCors(json({ message: 'İstek içeriği çok büyük.' }, { status: 413 }), request, env);
+  }
+
   let body;
   try {
-    body = await request.json();
+    body = JSON.parse(bodyText);
   } catch {
     return withCors(json({ message: 'JSON body okunamadı.' }, { status: 400 }), request, env);
   }
@@ -395,6 +430,12 @@ const handleAiChat = async (request, env) => {
 
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
+      // OpenRouter 401/403 means OUR API key is rejected, not the user's session: report it as an
+      // upstream (502) error so the apps do not treat it as a sign-in problem.
+      if (response.status === 401 || response.status === 403) {
+        console.warn('OpenRouter rejected the API key', response.status, payload?.error?.message || '');
+        return withCors(json({ message: 'Yapay zekâ servisi şu an kullanılamıyor (sunucu anahtarı reddedildi).' }, { status: 502 }), request, env);
+      }
       return withCors(json({ message: payload?.error?.message || `OpenRouter isteği başarısız (${response.status})` }, { status: response.status }), request, env);
     }
 
@@ -742,6 +783,12 @@ const handleTmdbDetails = async (request, env) => {
       runtime: mediaType === 'movie' && Number(data.runtime) > 0 ? Number(data.runtime) : undefined,
       seasons: mediaType === 'tv' && Number(data.number_of_seasons) > 0 ? Number(data.number_of_seasons) : undefined,
       episodes: mediaType === 'tv' && Number(data.number_of_episodes) > 0 ? Number(data.number_of_episodes) : undefined,
+      seasonEpisodes: mediaType === 'tv' && Array.isArray(data.seasons)
+        ? data.seasons
+          .map((entry) => ({ season: Number(entry?.season_number), episodes: Number(entry?.episode_count) }))
+          .filter((entry) => Number.isInteger(entry.season) && entry.season > 0 && Number.isInteger(entry.episodes) && entry.episodes > 0)
+          .slice(0, 99)
+        : undefined,
       episodeRuntime: Number.isFinite(episodeRuntime) && episodeRuntime > 0 ? episodeRuntime : undefined,
       genres: (Array.isArray(data.genres) ? data.genres : []).map((genre) => String(genre?.name || '')).filter(Boolean),
       cast: castSource.slice(0, 5).map((person) => ({
@@ -961,13 +1008,15 @@ const TCMB_TODAY_XML_URL = 'https://www.tcmb.gov.tr/kurlar/today.xml';
 const MARKET_FETCH_TIMEOUT_MS = 8000;
 // Per-isolate memory cache: repeated page opens do not hit the upstream feed every time.
 const MARKET_RATES_CACHE_MS = 2 * 60 * 1000;
+/** force=1 (manual refresh) only skips the cache when the cached copy is at least this old. */
+const MARKET_RATES_FORCE_MIN_AGE_MS = 30 * 1000;
 // JPY is left out on purpose: the Truncgil feed quotes it 100× off.
 const MARKET_CURRENCY_CODES = ['USD', 'EUR', 'GBP', 'CHF', 'CAD', 'AUD', 'SAR', 'AED', 'RUB'];
 const MARKET_GOLD_CODES = [
   'GRA', 'HAS', 'CEYREKALTIN', 'YARIMALTIN', 'TAMALTIN', 'CUMHURIYETALTINI', 'ATAALTIN', 'RESATALTIN',
   'IKIBUCUKALTIN', 'BESLIALTIN', 'GREMSEALTIN', 'YIA', '18AYARALTIN', '14AYARALTIN', 'GUMUS',
 ];
-let marketRatesCache = { expiresAt: 0, payload: null };
+let marketRatesCache = { expiresAt: 0, cachedAt: 0, payload: null };
 
 const readMarketNumber = (value) => {
   const number = typeof value === 'number' ? value : Number(String(value ?? '').trim().replace(',', '.'));
@@ -1044,7 +1093,9 @@ const handleMarketRates = async (request, env) => {
   }
   const now = Date.now();
   const force = new URL(request.url).searchParams.get('force') === '1';
-  if (!force && marketRatesCache.payload && marketRatesCache.expiresAt > now) {
+  const cacheFresh = Boolean(marketRatesCache.payload && marketRatesCache.expiresAt > now);
+  const forceAllowed = force && now - marketRatesCache.cachedAt >= MARKET_RATES_FORCE_MIN_AGE_MS;
+  if (cacheFresh && !forceAllowed) {
     return withCors(json(marketRatesCache.payload, { status: 200 }), request, env);
   }
   const parsed = await loadMarketRates();
@@ -1054,7 +1105,7 @@ const handleMarketRates = async (request, env) => {
     return withCors(json({ message: 'Kur verisi şu an alınamadı. Biraz sonra tekrar dene.' }, { status: 502 }), request, env);
   }
   const payload = { ...parsed, fetchedAt: new Date(now).toISOString() };
-  marketRatesCache = { expiresAt: now + MARKET_RATES_CACHE_MS, payload };
+  marketRatesCache = { expiresAt: now + MARKET_RATES_CACHE_MS, cachedAt: now, payload };
   return withCors(json(payload, { status: 200 }), request, env);
 };
 

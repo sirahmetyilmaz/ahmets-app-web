@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Modal } from '../../components/Modal';
 import {
-  TTS_LIBRARY_MAX_BYTES, TTS_LIBRARY_WARN_BYTES, countWords, formatKilobytes, getProgressPercent,
+  TTS_LIBRARY_MAX_BYTES, TTS_LIBRARY_WARN_BYTES, countWords, formatKilobytes, formatSpeed, getProgressPercent, normalizeSpeed,
   type TtsBookmark, type TtsLibraryItem,
 } from './ttsCore';
 import { BookmarkIcon } from './TtsIcons';
@@ -19,6 +19,10 @@ type TtsLibraryPanelProps = {
   onSaveCurrent: () => void;
   onSaveAsNew: () => void;
   onOpen: (id: string) => void;
+  /** Opens the item (if needed) from the very beginning and forgets its saved position. */
+  onRestartItem: (id: string) => void;
+  /** Live reading position of the open, linked text. */
+  livePosition?: number;
   onRename: (id: string, title: string) => void;
   onDelete: (id: string) => void;
   onJumpBookmark: (position: number) => void;
@@ -34,7 +38,7 @@ const formatDate = (timestamp: number) => {
 };
 
 export function TtsLibraryPanel(props: TtsLibraryPanelProps) {
-  const { items, writable, sizeBytes, activeId, saveState, bookmarks, onSaveCurrent, onSaveAsNew, onOpen, onRename, onDelete, onJumpBookmark, onDeleteBookmark } = props;
+  const { items, writable, sizeBytes, activeId, saveState, bookmarks, onSaveCurrent, onSaveAsNew, onOpen, onRestartItem, livePosition, onRename, onDelete, onJumpBookmark, onDeleteBookmark } = props;
   const [renameId, setRenameId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const sortedItems = [...items].sort((left, right) => right.updatedAt - left.updatedAt);
@@ -74,18 +78,33 @@ export function TtsLibraryPanel(props: TtsLibraryPanelProps) {
           <ul className="tts-library-list">
             {sortedItems.map((item) => {
               const isActive = item.id === activeId;
-              const percent = getProgressPercent(item.lastPosition || 0, item.text.length);
+              const isOpenLinked = isActive && saveState === 'linked';
+              // The open text's live position is newer than the stored one (stored on pause/stop/switch).
+              const itemPosition = isOpenLinked && livePosition !== undefined ? livePosition : (item.lastPosition || 0);
+              const percent = getProgressPercent(itemPosition, item.text.length);
+              const hasResume = itemPosition > 0 && itemPosition < item.text.length;
+              const itemSpeed = typeof item.speed === 'number' && Number.isFinite(item.speed) ? formatSpeed(normalizeSpeed(item.speed)) : '';
               return (
                 <li key={item.id} className={isActive ? 'tts-library-item active' : 'tts-library-item'}>
-                  <button type="button" className="tts-library-open" onClick={() => onOpen(item.id)} disabled={isActive && saveState === 'linked'}>
+                  <button
+                    type="button"
+                    className="tts-library-open"
+                    onClick={() => onOpen(item.id)}
+                    disabled={isOpenLinked}
+                    title={hasResume && !isOpenLinked ? 'Kaldığın yerden devam et' : undefined}
+                  >
                     <strong>{item.title}</strong>
+                    {hasResume ? <span className="tts-resume-chip">%{percent} · kaldığın yer</span> : null}
                     <small>
-                      {countWords(item.text)} kelime · %{percent} · {formatDate(item.updatedAt)}
+                      {countWords(item.text)} kelime{hasResume ? '' : ` · %${percent}`}{itemSpeed ? ` · ${itemSpeed}` : ''} · {formatDate(item.updatedAt)}
                       {isActive ? ' · açık' : ''}
                     </small>
                     <span className="tts-mini-progress" aria-hidden="true"><span style={{ width: `${percent}%` }} /></span>
                   </button>
                   <div className="tts-library-actions">
+                    {hasResume ? (
+                      <button type="button" className="home-text-btn" onClick={() => onRestartItem(item.id)}>Baştan başla</button>
+                    ) : null}
                     <button
                       type="button"
                       className="home-text-btn"

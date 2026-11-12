@@ -4,15 +4,18 @@ import { formatTry, parseLocaleNumber } from '../app/numberFormat';
 import { usePersistOnChange } from '../app/storageGuard';
 import { notifyStorageRestored, useStorageRestoreListener } from '../app/storageRestoreEvent';
 import { Modal } from '../components/Modal';
+import { AmountInput } from '../components/AmountInput';
 import { useToast } from '../components/Toast';
 import { Field, FinanceCard, Kpi, Note } from './finance/FinanceUi';
 import { useMarketRates } from './wallet/marketRates';
 import {
+  HISTORY_RANGES,
   MARKET_WATCH_CODES,
   WALLET_ASSETS,
   WALLET_KEY,
   assetToTry,
   createLotId,
+  createSaleId,
   formatAssetAmount,
   formatChangePercent,
   formatFeedTime,
@@ -20,17 +23,28 @@ import {
   formatTrNumber,
   formatUnitPrice,
   getWalletAsset,
+  historyChartGeometry,
+  historyInRange,
+  historyStats,
+  nearestPointIndex,
   normalizeWallet,
+  previewSaleProfit,
+  recordWalletSnapshot,
   roundAssetAmount,
   summarizeWallet,
   todayIso,
   tryToAsset,
   unitLabel,
+  wouldOversell,
+  type HistoryRange,
   type HoldingSummary,
   type MarketPrice,
   type MarketRates,
+  type SaleResult,
   type WalletAsset,
+  type WalletHistoryPoint,
   type WalletLot,
+  type WalletSale,
   type WalletState,
 } from './wallet/walletCore';
 
@@ -66,6 +80,36 @@ const badgeText = (asset: WalletAsset) => {
   return asset.code.slice(0, 2);
 };
 
+const OVERSELL_MESSAGE = 'Bu değişiklikle satılan miktar elindekini aşar. Önce ilgili satışı sil.';
+
+const upsertLot = (state: WalletState, lot: WalletLot): WalletState => ({
+  ...state,
+  lots: state.lots.some((item) => item.id === lot.id) ? state.lots.map((item) => (item.id === lot.id ? lot : item)) : [...state.lots, lot],
+});
+
+const withoutEntries = (state: WalletState, lotIds: Set<string>, saleIds: Set<string>): WalletState => ({
+  ...state,
+  lots: state.lots.filter((lot) => !lotIds.has(lot.id)),
+  sales: state.sales.filter((sale) => !saleIds.has(sale.id)),
+});
+
+type Removed<T> = { item: T; index: number }[];
+
+/** Puts deleted lots/sales back at their old positions (skips ids that are already there). */
+const restoreEntries = (state: WalletState, lots: Removed<WalletLot>, sales: Removed<WalletSale>): WalletState => {
+  const lotIds = new Set(state.lots.map((lot) => lot.id));
+  const saleIds = new Set(state.sales.map((sale) => sale.id));
+  const nextLots = [...state.lots];
+  lots.forEach(({ item, index }) => {
+    if (!lotIds.has(item.id)) nextLots.splice(Math.min(index, nextLots.length), 0, item);
+  });
+  const nextSales = [...state.sales];
+  sales.forEach(({ item, index }) => {
+    if (!saleIds.has(item.id)) nextSales.splice(Math.min(index, nextSales.length), 0, item);
+  });
+  return { ...state, lots: nextLots, sales: nextSales };
+};
+
 const sourceLabel = (rates: MarketRates) => (rates.source === 'tcmb' ? 'TCMB kurları (altın fiyatı yok)' : 'Serbest piyasa (Truncgil)');
 
 export function AltinDovizPage() {
@@ -74,8 +118,11 @@ export function AltinDovizPage() {
   const [unreadable] = useState(isWalletUnreadable);
   const [wallet, setWallet] = useState<WalletState>(loadWallet);
   const [dialog, setDialog] = useState<{ lot: WalletLot | null; asset?: string } | null>(null);
+  const [saleFor, setSaleFor] = useState<string | null>(null);
   const [confirmHolding, setConfirmHolding] = useState<HoldingSummary | null>(null);
   const mountedRef = useRef(true);
+  const walletRef = useRef(wallet);
+  walletRef.current = wallet;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -109,36 +156,72 @@ export function AltinDovizPage() {
 
   const summary = useMemo(() => summarizeWallet(wallet, market.rates), [wallet, market.rates]);
 
+  // The one automatic write: today's value snapshot for the chart, at most once a day, only from
+  // fresh prices (< 1 hour, not stale) while something is held; merged into the live state.
+  useEffect(() => {
+    if (unreadable || !market.rates) return;
+    const rates = market.rates;
+    setWallet((current) => recordWalletSnapshot(current, rates, new Date()));
+  }, [market.rates, unreadable, wallet]);
+
   const saveLot = (lot: WalletLot, isNew: boolean) => {
-    setWallet((current) => ({
-      ...current,
-      lots: current.lots.some((item) => item.id === lot.id) ? current.lots.map((item) => (item.id === lot.id ? lot : item)) : [...current.lots, lot],
-    }));
+    if (wouldOversell(walletRef.current, upsertLot(walletRef.current, lot))) {
+      showToast({ message: OVERSELL_MESSAGE, tone: 'error' });
+      return;
+    }
+    setWallet((current) => upsertLot(current, lot));
     setDialog(null);
     const asset = getWalletAsset(lot.asset);
     showToast({ message: isNew ? `${formatAssetAmount(asset, lot.amount)} ${asset.short} eklendi.` : 'Alım güncellendi.', tone: 'success' });
   };
 
-  const deleteLots = (ids: Set<string>, message: string) => {
-    const removed = wallet.lots.map((lot, index) => ({ lot, index })).filter(({ lot }) => ids.has(lot.id));
-    if (!removed.length) return;
-    setWallet((current) => ({ ...current, lots: current.lots.filter((lot) => !ids.has(lot.id)) }));
+  const saveSale = (sale: WalletSale) => {
+    const current = walletRef.current;
+    if (wouldOversell(current, { ...current, sales: [...current.sales, sale] })) {
+      showToast({ message: 'Elindekinden fazlasını satamazsın.', tone: 'error' });
+      return;
+    }
+    setWallet((state) => (wouldOversell(state, { ...state, sales: [...state.sales, sale] }) ? state : { ...state, sales: [...state.sales, sale] }));
+    setSaleFor(null);
+    const asset = getWalletAsset(sale.asset);
+    showToast({ message: `${formatAssetAmount(asset, sale.amount)} ${asset.short} satışı kaydedildi.`, tone: 'success' });
+  };
+
+  const deleteEntries = (lotIds: Set<string>, saleIds: Set<string>, message: string) => {
+    const current = walletRef.current;
+    if (wouldOversell(current, withoutEntries(current, lotIds, saleIds))) {
+      showToast({ message: OVERSELL_MESSAGE, tone: 'error' });
+      return;
+    }
+    const removedLots = current.lots.map((item, index) => ({ item, index })).filter(({ item }) => lotIds.has(item.id));
+    const removedSales = current.sales.map((item, index) => ({ item, index })).filter(({ item }) => saleIds.has(item.id));
+    if (!removedLots.length && !removedSales.length) return;
+    setWallet((state) => withoutEntries(state, lotIds, saleIds));
     showToast({
       message,
       action: {
         label: 'Geri al',
-        onAction: () =>
-          applyUpdate((current) => {
-            const existing = new Set(current.lots.map((lot) => lot.id));
-            const lots = [...current.lots];
-            removed.forEach(({ lot, index }) => {
-              if (!existing.has(lot.id)) lots.splice(Math.min(index, lots.length), 0, lot);
-            });
-            return { ...current, lots };
-          }),
+        onAction: () => {
+          if (mountedRef.current) {
+            const live = walletRef.current;
+            if (wouldOversell(live, restoreEntries(live, removedLots, removedSales))) {
+              showToast({ message: 'Geri alınamadı: alımlar değiştiği için satılan miktar elindekini aşar.', tone: 'error' });
+              return;
+            }
+          }
+          applyUpdate((state) => {
+            const restored = restoreEntries(state, removedLots, removedSales);
+            return wouldOversell(state, restored) ? state : restored;
+          });
+        },
       },
     });
   };
+
+  const deleteLots = (ids: Set<string>, message: string) => deleteEntries(ids, new Set(), message);
+  const deleteHolding = (holding: HoldingSummary) =>
+    deleteEntries(new Set(holding.lots.map((lot) => lot.id)), new Set(holding.sales.map((sale) => sale.id)), `${holding.asset.label} silindi.`);
+  const saleHolding = saleFor ? summary.holdings.find((holding) => holding.asset.code === saleFor) || null : null;
 
   const rates = market.rates;
   const dayBase = summary.dayChange !== null ? summary.totalValue - summary.dayChange : 0;
@@ -160,7 +243,7 @@ export function AltinDovizPage() {
           value={formatTry(summary.totalValue)}
           tone="accent"
           sub={wallet.lots.length
-            ? `${summary.holdings.length} varlık · bozdurma fiyatıyla${summary.unpricedCount ? ` · ${summary.unpricedCount} varlığın fiyatı yok` : ''}`
+            ? `${summary.heldCount} varlık · bozdurma fiyatıyla${summary.unpricedCount ? ` · ${summary.unpricedCount} varlığın fiyatı yok` : ''}`
             : 'Henüz varlık eklenmedi'}
         />
         <Kpi
@@ -170,13 +253,23 @@ export function AltinDovizPage() {
           sub={summary.dayChange !== null && dayBase > 0 ? `${formatChangePercent((summary.dayChange / dayBase) * 100)} · önceki kapanışa göre` : 'Önceki kapanışa göre'}
         />
         <Kpi
-          label="Kâr / zarar"
+          label={summary.salesCount ? 'Kâr / zarar (eldeki)' : 'Kâr / zarar'}
           value={summary.totalProfit !== null ? signedTry(summary.totalProfit) : '--'}
           tone={toneOf(summary.totalProfit)}
           sub={summary.totalProfit !== null && summary.profitPercent !== null
             ? `${formatChangePercent(summary.profitPercent)} · maliyet ${formatTry(summary.totalCost)}`
             : 'Alış fiyatını girdiğin alımlar için hesaplanır'}
         />
+        {summary.salesCount ? (
+          <Kpi
+            label="Gerçekleşen kâr / zarar"
+            value={summary.realizedProfit !== null ? signedTry(summary.realizedProfit) : '--'}
+            tone={toneOf(summary.realizedProfit)}
+            sub={summary.realizedProfit !== null
+              ? `${summary.salesCount} satış · ortalama maliyete göre`
+              : `${summary.salesCount} satış · alış fiyatı olmadan hesaplanmaz`}
+          />
+        ) : null}
         <Kpi
           label="Dağılım"
           value={shares.length ? `%${formatTrNumber(shares[0].percent, 0)} ${GROUP_LABELS[shares[0].group].toLocaleLowerCase('tr-TR')}` : '--'}
@@ -209,14 +302,18 @@ export function AltinDovizPage() {
                 holding={holding}
                 disabled={unreadable}
                 onAdd={() => setDialog({ lot: null, asset: holding.asset.code })}
+                onSell={() => setSaleFor(holding.asset.code)}
                 onEditLot={(lot) => setDialog({ lot })}
                 onDeleteLot={(lot) => deleteLots(new Set([lot.id]), `${formatAssetAmount(holding.asset, lot.amount)} ${holding.asset.short} silindi.`)}
-                onDeleteAll={() => (holding.lots.length > 1 ? setConfirmHolding(holding) : deleteLots(new Set(holding.lots.map((lot) => lot.id)), `${holding.asset.label} silindi.`))}
+                onDeleteSale={(sale) => deleteEntries(new Set(), new Set([sale.id]), `${formatAssetAmount(holding.asset, sale.amount)} ${holding.asset.short} satışı silindi.`)}
+                onDeleteAll={() => (holding.lots.length + holding.sales.length > 1 ? setConfirmHolding(holding) : deleteHolding(holding))}
               />
             ))}
           </ul>
         )}
       </FinanceCard>
+
+      {wallet.history.length || summary.heldCount ? <HistoryCard history={wallet.history} /> : null}
 
       <div className="finance-layout">
         <MarketCard rates={rates} onAdd={(code) => setDialog({ lot: null, asset: code })} disabled={unreadable} />
@@ -238,7 +335,7 @@ export function AltinDovizPage() {
               type="button"
               className="danger-btn home-btn"
               onClick={() => {
-                if (confirmHolding) deleteLots(new Set(confirmHolding.lots.map((lot) => lot.id)), `${confirmHolding.asset.label} silindi.`);
+                if (confirmHolding) deleteHolding(confirmHolding);
                 setConfirmHolding(null);
               }}
             >
@@ -247,8 +344,16 @@ export function AltinDovizPage() {
           </>
         )}
       >
-        <p>{confirmHolding?.asset.label} için {confirmHolding?.lots.length} alım ({confirmHolding ? formatAssetAmount(confirmHolding.asset, confirmHolding.amount) : ''}) silinecek. Hemen ardından “Geri al” ile geri alabilirsin.</p>
+        <p>
+          {confirmHolding?.asset.label} için {confirmHolding?.lots.length} alım
+          {confirmHolding?.sales.length ? ` ve ${confirmHolding.sales.length} satış` : ''} silinecek
+          {confirmHolding && confirmHolding.amount > 0 ? ` (elde ${formatAssetAmount(confirmHolding.asset, confirmHolding.amount)})` : ''}. Hemen ardından “Geri al” ile geri alabilirsin.
+        </p>
       </Modal>
+
+      {saleHolding ? (
+        <SaleDialog holding={saleHolding} onClose={() => setSaleFor(null)} onSave={saveSale} />
+      ) : null}
 
       {dialog ? (
         <LotDialog
@@ -284,19 +389,23 @@ type HoldingRowProps = {
   holding: HoldingSummary;
   disabled: boolean;
   onAdd: () => void;
+  onSell: () => void;
   onEditLot: (lot: WalletLot) => void;
   onDeleteLot: (lot: WalletLot) => void;
+  onDeleteSale: (sale: WalletSale) => void;
   onDeleteAll: () => void;
 };
 
-function HoldingRow({ holding, disabled, onAdd, onEditLot, onDeleteLot, onDeleteAll }: HoldingRowProps) {
+function HoldingRow({ holding, disabled, onAdd, onSell, onEditLot, onDeleteLot, onDeleteSale, onDeleteAll }: HoldingRowProps) {
   const [open, setOpen] = useState(false);
+  const [salesOpen, setSalesOpen] = useState(false);
   const { asset, price } = holding;
   const changeTone = toneOf(price?.change ?? null);
   const sortedLots = useMemo(
     () => [...holding.lots].sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt),
     [holding.lots],
   );
+  const sortedSales = useMemo(() => [...holding.saleResults].reverse(), [holding.saleResults]);
   return (
     <li className="wallet-holding">
       <div className="wallet-holding-main">
@@ -304,7 +413,9 @@ function HoldingRow({ holding, disabled, onAdd, onEditLot, onDeleteLot, onDelete
         <div className="wallet-holding-info">
           <strong>{asset.label}</strong>
           <span className="finance-muted">
-            {formatAssetAmount(asset, holding.amount)} · {price ? `alış ${formatUnitPrice(price.buying)}` : 'güncel fiyat yok'}
+            {holding.amount > 0 ? formatAssetAmount(asset, holding.amount) : 'Tamamı satıldı'}
+            {holding.soldAmount > 0 && holding.amount > 0 ? ` (${formatAssetAmount(asset, holding.soldAmount)} satıldı)` : ''}
+            {' · '}{price ? `alış ${formatUnitPrice(price.buying)}` : 'güncel fiyat yok'}
           </span>
         </div>
         <div className="wallet-holding-value">
@@ -317,17 +428,45 @@ function HoldingRow({ holding, disabled, onAdd, onEditLot, onDeleteLot, onDelete
           Kâr/zarar: <strong>{signedTry(holding.profit)}</strong>
           {holding.profitPercent !== null ? ` (${formatChangePercent(holding.profitPercent)})` : ''}
           <span className="finance-muted">
-            {' '}· maliyet {formatTry(holding.cost)}{holding.costedAmount < holding.amount ? ` · ${formatAssetAmount(asset, holding.costedAmount)} için` : ''}
+            {' '}· maliyet {formatTry(holding.cost)}
+            {holding.avgCost !== null ? ` (ort. ${formatUnitPrice(holding.avgCost)})` : ''}
+            {holding.costedAmount < holding.amount - 1e-6 ? ` · ${formatAssetAmount(asset, holding.costedAmount)} için` : ''}
           </span>
+        </div>
+      ) : null}
+      {holding.realizedProfit !== null ? (
+        <div className={`wallet-pl${toneOf(holding.realizedProfit) ? ` ${toneOf(holding.realizedProfit)}` : ''}`}>
+          Gerçekleşen: <strong>{signedTry(holding.realizedProfit)}</strong>
+          <span className="finance-muted"> · {holding.sales.length} satış</span>
         </div>
       ) : null}
       <div className="wallet-holding-actions">
         <button type="button" className="home-text-btn" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
           {open ? 'Alımları gizle' : `Alımlar (${holding.lots.length})`}
         </button>
+        {holding.sales.length ? (
+          <button type="button" className="home-text-btn" onClick={() => setSalesOpen((value) => !value)} aria-expanded={salesOpen}>
+            {salesOpen ? 'Satışları gizle' : `Satışlar (${holding.sales.length})`}
+          </button>
+        ) : null}
         <button type="button" className="home-text-btn" onClick={onAdd} disabled={disabled}>+ Alım ekle</button>
+        <button type="button" className="home-text-btn" onClick={onSell} disabled={disabled || holding.amount <= 0}>Sat</button>
         <button type="button" className="home-text-btn danger-text" onClick={onDeleteAll} disabled={disabled}>Sil</button>
       </div>
+      {salesOpen && holding.sales.length ? (
+        <div className="finance-table-wrap">
+          <table className="finance-table compact finance-stack-table">
+            <thead>
+              <tr><th>Tarih</th><th>Miktar</th><th>Satış fiyatı</th><th>Tutar</th><th>Kâr/zarar</th><th><span className="sr-only">İşlem</span></th></tr>
+            </thead>
+            <tbody>
+              {sortedSales.map((result) => (
+                <SaleRow key={result.sale.id} asset={asset} result={result} disabled={disabled} onDelete={() => onDeleteSale(result.sale)} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
       {open ? (
         <div className="finance-table-wrap">
           <table className="finance-table compact finance-stack-table">
@@ -362,6 +501,246 @@ function HoldingRow({ holding, disabled, onAdd, onEditLot, onDeleteLot, onDelete
         </div>
       ) : null}
     </li>
+  );
+}
+
+function SaleRow({ asset, result, disabled, onDelete }: { asset: WalletAsset; result: SaleResult; disabled: boolean; onDelete: () => void }) {
+  const { sale, profit } = result;
+  const tone = toneOf(profit);
+  return (
+    <tr>
+      <th scope="row">
+        {formatIsoDateShort(sale.date) || 'Tarihsiz'}
+        {sale.note ? <small>{sale.note}</small> : null}
+      </th>
+      <td data-label="Miktar">{formatAssetAmount(asset, sale.amount)}</td>
+      <td data-label="Satış fiyatı">{sale.unitPrice !== undefined ? formatUnitPrice(sale.unitPrice) : '—'}</td>
+      <td data-label="Tutar">{result.proceeds !== null ? formatTry(result.proceeds) : '—'}</td>
+      <td data-label="Kâr/zarar" className={tone ? `finance-tone-${tone}` : undefined}>
+        {profit !== null ? signedTry(profit) : '—'}
+        {profit !== null && result.avgCost !== null ? <small className="wallet-sale-basis">ort. maliyet {formatUnitPrice(result.avgCost)}{result.partial ? ' · kısmi' : ''}</small> : null}
+      </td>
+      <td className="finance-line-actions">
+        <button type="button" className="home-text-btn danger-text" onClick={onDelete} disabled={disabled}>Sil</button>
+      </td>
+    </tr>
+  );
+}
+
+const CHART_W = 600;
+const CHART_H = 180;
+
+function HistoryCard({ history }: { history: WalletHistoryPoint[] }) {
+  const [range, setRange] = useState<HistoryRange>('3M');
+  const [active, setActive] = useState<number | null>(null);
+  const today = todayIso();
+  const points = useMemo(() => historyInRange(history, range, today), [history, range, today]);
+  const stats = historyStats(points);
+  const geometry = useMemo(() => historyChartGeometry(points, CHART_W, CHART_H, 10), [points]);
+  const activeIndex = active !== null && active < points.length ? active : null;
+  const shown = activeIndex !== null ? points[activeIndex] : stats?.last;
+  const shownChange = shown && stats ? shown.value - stats.first.value : null;
+  const shownPercent = shownChange !== null && stats && stats.first.value > 0 ? (shownChange / stats.first.value) * 100 : null;
+  const markerIndex = activeIndex ?? points.length - 1;
+
+  const pickAt = (clientX: number, element: Element) => {
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    setActive(nearestPointIndex(geometry.xs, ((clientX - rect.left) / rect.width) * CHART_W));
+  };
+
+  return (
+    <FinanceCard title="Değer geçmişi" icon="trend">
+      <div className="home-pill-row" role="radiogroup" aria-label="Zaman aralığı">
+        {HISTORY_RANGES.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            role="radio"
+            aria-checked={range === item.key}
+            className={`home-pill${range === item.key ? ' active' : ''}`}
+            onClick={() => {
+              setRange(item.key);
+              setActive(null);
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {points.length < 2 || !stats || !shown ? (
+        <p className="finance-muted">
+          {history.length
+            ? 'Bu aralıkta grafik için yeterli gün yok. Değer her gün güncel fiyatlarla bir kez kaydedilir.'
+            : 'Toplam değerin her gün güncel fiyatlarla bir kez kaydedilir; birkaç gün sonra grafik burada görünür.'}
+        </p>
+      ) : (
+        <>
+          <div className="wallet-chart-readout" aria-live="polite">
+            <strong>{formatTry(shown.value)}</strong>
+            <span className="finance-muted">{formatIsoDateShort(shown.date)}{activeIndex === null ? ' · son kayıt' : ''}</span>
+            {shownChange !== null ? (
+              <span className={`wallet-change${toneOf(shownChange) ? ` ${toneOf(shownChange)}` : ''}`}>
+                {signedTry(shownChange)}{shownPercent !== null ? ` (${formatChangePercent(shownPercent)})` : ''}
+              </span>
+            ) : null}
+          </div>
+          <div
+            className="wallet-chart"
+            role="img"
+            tabIndex={0}
+            aria-label={`Toplam değer ${formatIsoDateShort(stats.first.date)} tarihinde ${formatTry(stats.first.value)}, ${formatIsoDateShort(stats.last.date)} tarihinde ${formatTry(stats.last.value)}. Ok tuşlarıyla günler arasında gezin.`}
+            onPointerMove={(event) => pickAt(event.clientX, event.currentTarget)}
+            onPointerDown={(event) => pickAt(event.clientX, event.currentTarget)}
+            onPointerLeave={(event) => {
+              if (event.pointerType === 'mouse') setActive(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+              event.preventDefault();
+              const from = activeIndex ?? points.length - 1;
+              setActive(Math.max(0, Math.min(points.length - 1, from + (event.key === 'ArrowLeft' ? -1 : 1))));
+            }}
+            onBlur={() => setActive(null)}
+          >
+            <svg viewBox={`0 0 ${CHART_W} ${CHART_H}`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
+              <defs>
+                <linearGradient id="wallet-chart-fill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--wallet-gold)" stopOpacity="0.32" />
+                  <stop offset="100%" stopColor="var(--wallet-gold)" stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              <path d={geometry.area} fill="url(#wallet-chart-fill)" />
+              <path d={geometry.line} fill="none" stroke="var(--wallet-gold)" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" />
+              {activeIndex !== null ? (
+                <line x1={geometry.xs[activeIndex]} x2={geometry.xs[activeIndex]} y1="0" y2={CHART_H} stroke="var(--text-soft)" strokeWidth="1" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+              ) : null}
+            </svg>
+            <span
+              className="wallet-chart-dot"
+              style={{ left: `${(geometry.xs[markerIndex] / CHART_W) * 100}%`, top: `${(geometry.ys[markerIndex] / CHART_H) * 100}%` }}
+              aria-hidden="true"
+            />
+          </div>
+          <div className="wallet-chart-legend">
+            <span>En düşük <strong>{formatTry(stats.min.value)}</strong> <small>{formatIsoDateShort(stats.min.date)}</small></span>
+            <span>En yüksek <strong>{formatTry(stats.max.value)}</strong> <small>{formatIsoDateShort(stats.max.date)}</small></span>
+            <span>
+              Aralık başına göre{' '}
+              <strong className={toneOf(stats.change) ? `finance-tone-${toneOf(stats.change)}` : undefined}>
+                {signedTry(stats.change)}{stats.changePercent !== null ? ` (${formatChangePercent(stats.changePercent)})` : ''}
+              </strong>
+            </span>
+          </div>
+          <p className="finance-muted">Günlük kayıtlar bozdurma fiyatıyla toplam değerdir; alım ve satışlar da değeri değiştirir.</p>
+        </>
+      )}
+    </FinanceCard>
+  );
+}
+
+function SaleDialog({ holding, onClose, onSave }: { holding: HoldingSummary; onClose: () => void; onSave: (sale: WalletSale) => void }) {
+  const { asset, price } = holding;
+  const [amount, setAmount] = useState('');
+  const [unitPrice, setUnitPrice] = useState(price ? formatTrNumber(price.buying, price.buying < 10 ? 4 : 2) : '');
+  const [date, setDate] = useState(todayIso());
+  const [note, setNote] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+
+  const amountValue = parseLocaleNumber(amount);
+  const amountError = !amount.trim()
+    ? 'Miktar gerekli.'
+    : !Number.isFinite(amountValue) || amountValue <= 0
+      ? 'Geçerli bir miktar gir.'
+      : asset.decimals === 0 && !Number.isInteger(amountValue)
+        ? 'Adet tam sayı olmalı.'
+        : roundAssetAmount(asset, amountValue) > holding.amount + 1e-9
+          ? `Elinde ${formatAssetAmount(asset, holding.amount)} var; daha fazlasını satamazsın.`
+          : undefined;
+  const priceValue = parseLocaleNumber(unitPrice);
+  const priceError = !unitPrice.trim()
+    ? 'Satış fiyatı gerekli.'
+    : !Number.isFinite(priceValue) || priceValue <= 0 || priceValue > 1e9
+      ? 'Geçerli bir fiyat gir (örn. 10.500).'
+      : undefined;
+  const dateError = !date
+    ? 'Tarih gerekli.'
+    : !/^\d{4}-\d{2}-\d{2}$/.test(date)
+      ? 'Geçerli bir tarih seç.'
+      : date > todayIso()
+        ? 'Gelecek bir tarih olamaz.'
+        : undefined;
+  const preview = !amountError && !priceError ? previewSaleProfit(holding, roundAssetAmount(asset, amountValue), priceValue) : null;
+
+  const submit = () => {
+    setSubmitted(true);
+    if (amountError || priceError || dateError) return;
+    const sale: WalletSale = {
+      id: createSaleId(),
+      asset: asset.code,
+      amount: roundAssetAmount(asset, amountValue),
+      unitPrice: Math.round(priceValue * 10000) / 10000,
+      date,
+      createdAt: Date.now(),
+    };
+    const trimmedNote = note.trim().slice(0, 200);
+    if (trimmedNote) sale.note = trimmedNote;
+    onSave(sale);
+  };
+
+  return (
+    <Modal
+      open
+      title={`${asset.short} sat (bozdur)`}
+      onClose={onClose}
+      disableBackdropClose
+      actions={(
+        <>
+          <button type="button" className="secondary-btn home-btn" onClick={onClose}>Vazgeç</button>
+          <button type="button" className="primary-btn home-btn" onClick={submit}>Satışı kaydet</button>
+        </>
+      )}
+    >
+      <form className="finance-form-grid two" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+        <Field
+          label={asset.unit === 'currency' ? `Tutar (${asset.code})` : asset.unit === 'gr' ? 'Miktar (gram)' : 'Adet'}
+          error={submitted || amount ? amountError : undefined}
+          hint={`Elinde ${formatAssetAmount(asset, holding.amount)}`}
+        >
+          <div className="wallet-amount-row">
+            <AmountInput className="text-input home-input" maxDecimals={asset.decimals} value={amount} onValueChange={setAmount} placeholder={asset.unit === 'adet' ? 'Örn: 1' : 'Örn: 5'} autoFocus />
+            <button type="button" className="home-pill" onClick={() => setAmount(formatTrNumber(holding.amount, asset.decimals))}>Tümü</button>
+          </div>
+        </Field>
+        <Field label="Satış tarihi" error={submitted ? dateError : undefined}>
+          <input className="text-input home-input" type="date" value={date} max={todayIso()} onChange={(event) => setDate(event.target.value)} />
+        </Field>
+        <Field
+          label={asset.unit === 'gr' ? 'Gram satış fiyatı (TL)' : asset.unit === 'adet' ? 'Adet satış fiyatı (TL)' : 'Satış kuru (TL)'}
+          error={submitted || unitPrice ? priceError : undefined}
+          hint={price ? `Güncel alış (bozdurma) fiyatı ${formatUnitPrice(price.buying)}` : 'Güncel fiyat yok; aldığın fiyatı yaz.'}
+          wide
+        >
+          <AmountInput className="text-input home-input" maxDecimals={4} value={unitPrice} onValueChange={setUnitPrice} placeholder="Örn: 10.500" />
+        </Field>
+        <div className="finance-field wide">
+          {!amountError && !priceError ? (
+            <div className="wallet-convert-result" aria-live="polite">
+              <strong>{formatTry(roundAssetAmount(asset, amountValue) * priceValue)}</strong>
+              <span className="finance-muted">
+                {preview !== null
+                  ? `Gerçekleşen kâr/zarar ≈ ${signedTry(preview)} (ortalama maliyet ${formatUnitPrice(holding.avgCost as number)})`
+                  : 'Alış fiyatı girilmediği için kâr/zarar hesaplanmaz.'}
+              </span>
+            </div>
+          ) : null}
+        </div>
+        <Field label="Not (opsiyonel)" wide>
+          <input className="text-input home-input" value={note} maxLength={200} onChange={(event) => setNote(event.target.value)} placeholder="Örn: Kuyumcuda bozdurdum" />
+        </Field>
+        <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+      </form>
+    </Modal>
   );
 }
 
@@ -442,7 +821,7 @@ function ConverterCard({ rates }: { rates: MarketRates | null }) {
           <AssetSelect value={code} onChange={setCode} />
         </Field>
         <Field label={mode === 'toTry' ? `Miktar (${unitLabel(asset)})` : 'Tutar (TL)'} error={text && !valid ? 'Geçerli bir sayı gir.' : undefined}>
-          <input className="text-input home-input" inputMode="decimal" value={text} onChange={(event) => setText(event.target.value)} placeholder={mode === 'toTry' ? 'Örn: 3' : 'Örn: 25.000'} />
+          <AmountInput className="text-input home-input" maxDecimals={3} value={text} onValueChange={setText} placeholder={mode === 'toTry' ? 'Örn: 3' : 'Örn: 25.000'} />
         </Field>
       </div>
       {result ? (
@@ -553,7 +932,7 @@ function LotDialog({ initial, initialAsset, rates, onClose, onSave }: {
           error={submitted || amount ? amountError : undefined}
           hint={price && !amountError ? `Şu an ≈ ${formatTry(assetToTry(amountValue, price))}` : undefined}
         >
-          <input className="text-input home-input" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder={asset.unit === 'adet' ? 'Örn: 2' : 'Örn: 12,5'} autoFocus />
+          <AmountInput className="text-input home-input" maxDecimals={3} value={amount} onValueChange={setAmount} placeholder={asset.unit === 'adet' ? 'Örn: 2' : 'Örn: 12,5'} autoFocus />
         </Field>
         <Field label="Alış tarihi (opsiyonel)" error={dateError}>
           <input className="text-input home-input" type="date" value={date} max={todayIso()} onChange={(event) => setDate(event.target.value)} />
@@ -578,11 +957,11 @@ function LotDialog({ initial, initialAsset, rates, onClose, onSave }: {
               </button>
             ) : null}
           </div>
-          <input
+          <AmountInput
             className="text-input home-input"
-            inputMode="decimal"
+            maxDecimals={4}
             value={cost}
-            onChange={(event) => setCost(event.target.value)}
+            onValueChange={setCost}
             placeholder={costMode === 'total' ? 'Örn: 21.500 (TL)' : 'Örn: 10.650 (TL)'}
             aria-label={costMode === 'total' ? 'Toplam ödenen tutar (TL)' : 'Birim fiyat (TL)'}
             aria-invalid={costError ? true : undefined}

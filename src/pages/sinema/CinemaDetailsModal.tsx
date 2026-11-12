@@ -5,14 +5,25 @@ import type { CinemaItem } from '../../app/shared';
 import { InlineNoteEditor } from './InlineNoteEditor';
 import { statusClassName } from './CinemaCard';
 import {
+  CINEMA_PROGRESS_MAX_EPISODE,
+  CINEMA_PROGRESS_MAX_SEASON,
   CinemaServiceError,
   cinemaMetaLine,
   fetchTmdbDetails,
   formatCinemaDate,
+  formatCinemaProgress,
   formatCinemaRating,
   formatTmdbLength,
   isDisplayableCover,
+  advanceEpisodeProgress,
+  hasNextCinemaSeason,
+  knownSeasonEpisodes,
+  nextSeasonProgress,
+  seasonEpisodesFromDetails,
+  normalizeProgressNumber,
+  readCinemaProgress,
   searchTmdb,
+  type CinemaProgress,
   type CinemaProvider,
   type CinemaTmdbDetails,
   type TmdbSearchResult,
@@ -26,7 +37,12 @@ export type CinemaDetailsModalProps = {
   onNoteUnmountCommit: (id: string, note: string) => void;
   onEdit: (item: CinemaItem) => void;
   onCycleStatus: (item: CinemaItem) => void;
+  /** Series episode progress (undefined clears it). */
+  onSetProgress: (item: CinemaItem, progress: CinemaProgress | undefined, message?: string) => void;
 };
+
+/** A safe external link: https only (TMDb data is not trusted to carry other schemes). */
+const safeHttpsUrl = (value?: string) => (typeof value === 'string' && /^https:\/\//i.test(value.trim()) ? value.trim() : undefined);
 
 type DetailsState =
   | { phase: 'idle' }
@@ -51,10 +67,24 @@ function ProviderRow({ label, providers }: { label: string; providers: CinemaPro
   );
 }
 
-export function CinemaDetailsModal({ item, onClose, onPatch, onNoteUnmountCommit, onEdit, onCycleStatus }: CinemaDetailsModalProps) {
+export function CinemaDetailsModal({ item, onClose, onPatch, onNoteUnmountCommit, onEdit, onCycleStatus, onSetProgress }: CinemaDetailsModalProps) {
   const [state, setState] = useState<DetailsState>({ phase: 'idle' });
   const [ratingDraft, setRatingDraft] = useState('');
   const [ratingError, setRatingError] = useState('');
+  const [seasonDraft, setSeasonDraft] = useState('');
+  const [episodeDraft, setEpisodeDraft] = useState('');
+  const [progressError, setProgressError] = useState('');
+  const storedProgress = item && item.category === 'Dizi' ? readCinemaProgress(item) : undefined;
+  const storedProgressKey = storedProgress ? `${storedProgress.season}|${storedProgress.episode}` : '';
+  const progressItemId = item?.id;
+
+  // The drafts follow the stored progress (quick buttons, another device, opening another item).
+  useEffect(() => {
+    const [season, episode] = storedProgressKey ? storedProgressKey.split('|') : ['', ''];
+    setSeasonDraft(season);
+    setEpisodeDraft(episode);
+    setProgressError('');
+  }, [progressItemId, storedProgressKey]);
   const [matchOpen, setMatchOpen] = useState(false);
   const [matchQuery, setMatchQuery] = useState('');
   const [matchState, setMatchState] = useState<{ loading: boolean; message: string; results: TmdbSearchResult[] }>({ loading: false, message: '', results: [] });
@@ -127,6 +157,45 @@ export function CinemaDetailsModal({ item, onClose, onPatch, onNoteUnmountCommit
     }
     setRatingError('');
     onPatch(item.id, { personalRating: value }, value === undefined ? 'Puan kaldırıldı.' : 'Puan kaydedildi.');
+  };
+
+  const tvTotals = (): Partial<CinemaProgress> => {
+    const loaded = state.phase === 'ready' && state.details.tmdbType === 'tv' ? state.details : null;
+    if (!loaded) return {};
+    const totalSeasons = normalizeProgressNumber(loaded.seasons, CINEMA_PROGRESS_MAX_SEASON);
+    const totalEpisodes = normalizeProgressNumber(loaded.episodes, CINEMA_PROGRESS_MAX_EPISODE);
+    const seasonEpisodes = seasonEpisodesFromDetails(loaded);
+    return { ...(totalSeasons ? { totalSeasons } : {}), ...(totalEpisodes ? { totalEpisodes } : {}), ...(seasonEpisodes ? { seasonEpisodes } : {}) };
+  };
+
+  const effectiveProgress = (): CinemaProgress | undefined => (storedProgress ? { ...storedProgress, ...tvTotals() } : undefined);
+
+  const saveProgress = (next: CinemaProgress | null, message: string) => {
+    if (!next) {
+      setProgressError('Bu değer üst sınırı aşıyor.');
+      return;
+    }
+    setProgressError('');
+    onSetProgress(item, { ...next, ...tvTotals() }, message);
+  };
+
+  const commitProgressDraft = () => {
+    const season = normalizeProgressNumber(seasonDraft, CINEMA_PROGRESS_MAX_SEASON);
+    const episode = normalizeProgressNumber(episodeDraft, CINEMA_PROGRESS_MAX_EPISODE);
+    if (!season || !episode) {
+      setProgressError(`Sezon 1–${CINEMA_PROGRESS_MAX_SEASON}, bölüm 1–${CINEMA_PROGRESS_MAX_EPISODE} arasında tam sayı olmalı.`);
+      return;
+    }
+    const known = knownSeasonEpisodes({ season, episode, ...tvTotals() }, season) ?? knownSeasonEpisodes(storedProgress, season);
+    if (known && episode > known) {
+      setProgressError(`${season}. sezon ${known} bölüm.`);
+      return;
+    }
+    if (storedProgress && storedProgress.season === season && storedProgress.episode === episode) {
+      setProgressError('');
+      return;
+    }
+    saveProgress({ season, episode }, `İlerleme kaydedildi: ${formatCinemaProgress({ season, episode })}.`);
   };
 
   const runMatchSearch = async () => {
@@ -228,6 +297,100 @@ export function CinemaDetailsModal({ item, onClose, onPatch, onNoteUnmountCommit
           </label>
         </section>
 
+        {item.category === 'Dizi' ? (
+          <section className="sn-details-section" aria-label="Bölüm ilerlemesi">
+            <div className="sn-section-head">
+              <strong>İzleme ilerlemesi</strong>
+              {storedProgress ? <span className="sn-badge sn-progress-badge">{formatCinemaProgress(storedProgress)}</span> : <span className="sn-dim">Henüz yok</span>}
+            </div>
+            <div className="sn-progress-inputs">
+              <label className="sn-field">
+                <span className="sn-label">Sezon</span>
+                <input
+                  className="text-input sn-input sn-input-narrow"
+                  value={seasonDraft}
+                  inputMode="numeric"
+                  placeholder="1"
+                  maxLength={2}
+                  onChange={(event) => setSeasonDraft(event.target.value.replace(/\D/g, ''))}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      commitProgressDraft();
+                    }
+                  }}
+                />
+              </label>
+              <label className="sn-field">
+                <span className="sn-label">Bölüm</span>
+                <input
+                  className="text-input sn-input sn-input-narrow"
+                  value={episodeDraft}
+                  inputMode="numeric"
+                  placeholder="1"
+                  maxLength={4}
+                  onChange={(event) => setEpisodeDraft(event.target.value.replace(/\D/g, ''))}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      commitProgressDraft();
+                    }
+                  }}
+                />
+              </label>
+              <button type="button" className="secondary-btn sn-btn sn-btn-sm" onClick={commitProgressDraft}>Kaydet</button>
+            </div>
+            {progressError ? <div className="sn-error" role="alert">{progressError}</div> : null}
+            <div className="sn-progress-actions">
+              <button
+                type="button"
+                className="secondary-btn sn-btn sn-btn-sm"
+                onClick={() => {
+                  const effective = effectiveProgress();
+                  const result = advanceEpisodeProgress(effective);
+                  if (result.kind === 'finished') {
+                    setProgressError('Dizinin son bölümünü izledin.');
+                    return;
+                  }
+                  const next = result.kind === 'next' ? { ...result.progress, ...(effective ? {} : tvTotals()) } : null;
+                  saveProgress(next, next ? `${formatCinemaProgress(next)} izlendi.` : '');
+                }}
+              >
+                +1 bölüm
+              </button>
+              {storedProgress ? (
+                <button
+                  type="button"
+                  className="secondary-btn sn-btn sn-btn-sm"
+                  disabled={!hasNextCinemaSeason(effectiveProgress())}
+                  onClick={() => {
+                    const next = nextSeasonProgress(effectiveProgress());
+                    saveProgress(next, next ? `Sonraki sezon: ${formatCinemaProgress(next)}.` : '');
+                  }}
+                >
+                  Sonraki sezon
+                </button>
+              ) : null}
+              {storedProgress ? (
+                <button type="button" className="sn-ghost-btn sn-btn sn-btn-sm danger" onClick={() => onSetProgress(item, undefined, 'Bölüm ilerlemesi silindi.')}>İlerlemeyi sil</button>
+              ) : null}
+            </div>
+            <span className="sn-hint">
+              İzlediğin son bölümü gir.
+              {(() => {
+                const totals = { ...storedProgress, ...tvTotals() };
+                const parts = [totals.totalSeasons ? `${totals.totalSeasons} sezon` : '', totals.totalEpisodes ? `${totals.totalEpisodes} bölüm` : ''].filter(Boolean);
+                return parts.length ? ` Toplam: ${parts.join(' · ')}.` : '';
+              })()}
+              {(() => {
+                const known = storedProgress ? knownSeasonEpisodes({ ...storedProgress, ...tvTotals() }, storedProgress.season) : undefined;
+                return storedProgress && known ? ` Bu sezon: ${storedProgress.episode}/${known}.` : '';
+              })()}
+              {item.status === 'İzleyeceğim' ? ' Kaydedince durum “İzliyorum” olur.' : ''}
+            </span>
+          </section>
+        ) : null}
+
         <section className="sn-details-section" aria-label="TMDb bilgileri" aria-busy={state.phase === 'loading'}>
           <div className="sn-section-head">
             <strong>Hakkında</strong>
@@ -315,7 +478,7 @@ export function CinemaDetailsModal({ item, onClose, onPatch, onNoteUnmountCommit
                     <ProviderRow label="Satın al" providers={details.providers.buy} />
                   </>
                 ) : <span className="sn-muted">Türkiye için yayın bilgisi yok.</span>}
-                {details.providers.link ? <a className="sn-link-btn" href={details.providers.link} target="_blank" rel="noreferrer noopener">TMDb izleme sayfası ↗</a> : null}
+                {safeHttpsUrl(details.providers.link) ? <a className="sn-link-btn" href={safeHttpsUrl(details.providers.link)} target="_blank" rel="noreferrer noopener">TMDb izleme sayfası ↗</a> : null}
                 <span className="sn-dim">Yayın bilgisi: TMDb / JustWatch.</span>
               </div>
               {missingCount > 0 ? (

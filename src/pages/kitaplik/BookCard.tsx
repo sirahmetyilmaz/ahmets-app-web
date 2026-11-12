@@ -1,6 +1,33 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { ToolIcon, formatTimestamp, type BookItem } from '../../app/shared';
-import { BOOK_STATUSES, getBookCategoryKeys, type BookStatus } from './bookCore';
+import { BOOK_QUICK_PAGE_STEP, BOOK_STATUSES, getBookCategoryKeys, getBookReadingProgress, type BookStatus } from './bookCore';
+
+const formatPace = (pagesPerDay: number) => pagesPerDay.toLocaleString('tr-TR', { maximumFractionDigits: pagesPerDay < 10 ? 1 : 0 });
+const formatFinishDate = (value: number) => new Date(value).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
+
+/** "Kaldığım sayfa" input: commits on blur / Enter (empty clears the page). */
+function InlinePageInput({ value, max, onCommit }: { value?: number; max?: number; onCommit: (next: string) => void }) {
+  const [draft, setDraft] = useState(value ? String(value) : '');
+  useEffect(() => { setDraft(value ? String(value) : ''); }, [value]);
+  return (
+    <input
+      className="text-input kt-page-input"
+      inputMode="numeric"
+      placeholder={max ? `1–${max}` : 'Sayfa'}
+      aria-label="Kaldığım sayfa"
+      maxLength={6}
+      value={draft}
+      onChange={(event) => setDraft(event.target.value.replace(/\D/g, ''))}
+      onBlur={() => { if (draft.trim() !== (value ? String(value) : '')) onCommit(draft); }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          event.currentTarget.blur();
+        }
+      }}
+    />
+  );
+}
 
 const NOTE_AUTOSAVE_DELAY_MS = 1200;
 
@@ -91,6 +118,10 @@ export type BookCardHandlers = {
   onOpenDate: (id: string, field: 'startedAt' | 'finishedAt') => void;
   onTogglePreference: (id: string, field: 'isFavorite' | 'wouldRevisit') => void;
   onCommitRating: (id: string, value: string) => void;
+  /** "+10 sayfa". */
+  onAddPages: (id: string, delta: number) => void;
+  /** Page input text (validated by the page; empty clears). */
+  onCommitPage: (id: string, value: string) => void;
   onCommitNote: (id: string, note: string) => void;
   onUnmountNote: (id: string, note: string) => void;
   onDelete: (book: BookItem) => void;
@@ -103,6 +134,11 @@ export const BookCard = memo(function BookCard({ book, expanded, menuOpen, handl
   useEffect(() => setCoverFailed(false), [book.coverUrl]);
   const categories = getBookCategoryKeys(book.category).filter((key) => key !== 'Genel');
   const canRate = book.status !== 'Okuyacağım';
+  const progress = getBookReadingProgress(book);
+  const showProgress = book.status === 'Okuyorum';
+  const progressText = progress.currentPage
+    ? `${progress.currentPage}${progress.pageCount ? ` / ${progress.pageCount}` : ''} sayfa${progress.percent !== undefined ? ` · %${progress.percent}` : ''}`
+    : progress.pageCount ? `${progress.pageCount} sayfa · henüz sayfa girilmedi` : 'Kaldığın sayfayı gir';
   const runMenu = (action: () => void) => {
     handlers.onToggleMenu(book.id);
     action();
@@ -146,6 +182,29 @@ export const BookCard = memo(function BookCard({ book, expanded, menuOpen, handl
             {book.isFavorite ? <span className="kt-meta-chip kt-fav-chip" aria-label="Favori">♥</span> : null}
             {canRate && book.wouldRevisit ? <span className="kt-meta-chip">Tekrar okurum</span> : null}
           </div>
+          {showProgress ? (
+            <div className="kt-progress">
+              {progress.percent !== undefined ? (
+                <div className="kt-progress-bar" role="progressbar" aria-label="Okuma ilerlemesi" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}>
+                  <span style={{ width: `${progress.percent}%` }} />
+                </div>
+              ) : null}
+              <div className="kt-progress-row">
+                <span className="kt-progress-text">{progressText}</span>
+                {!progress.reachedEnd ? (
+                  <button type="button" className="kt-page-btn" onClick={() => handlers.onAddPages(book.id, BOOK_QUICK_PAGE_STEP)} aria-label={`${book.title}: ${BOOK_QUICK_PAGE_STEP} sayfa ekle`}>
+                    +{BOOK_QUICK_PAGE_STEP} sayfa
+                  </button>
+                ) : null}
+              </div>
+              {progress.reachedEnd ? (
+                <div className="kt-progress-done">
+                  <span>Son sayfaya geldin.</span>
+                  <button type="button" className="kt-page-btn" onClick={() => handlers.onSetStatus(book.id, 'Okudum')}>“Okudum” yap</button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {book.note && !expanded ? <p className="kt-card-note">{book.note}</p> : null}
         </div>
       </div>
@@ -182,6 +241,21 @@ export const BookCard = memo(function BookCard({ book, expanded, menuOpen, handl
             {categories.length ? <><dt>Kategori</dt><dd>{book.category}</dd></> : null}
             <dt>Eklendi</dt><dd>{formatTimestamp(book.createdAt)}</dd>
           </dl>
+          {showProgress || progress.currentPage ? (
+            <div className="kt-page-field">
+              <label className="kt-inline-field">
+                <span>Kaldığım sayfa</span>
+                <InlinePageInput value={progress.currentPage} max={progress.pageCount} onCommit={(value) => handlers.onCommitPage(book.id, value)} />
+              </label>
+              {progress.pagesPerDay ? (
+                <span className="kt-progress-pace">
+                  Günde ~{formatPace(progress.pagesPerDay)} sayfa
+                  {progress.estimatedFinishAt ? ` · tahmini bitiş ${formatFinishDate(progress.estimatedFinishAt)}` : ''}
+                </span>
+              ) : null}
+              {!progress.pageCount ? <span className="kt-progress-pace">Sayfa sayısını “Düzenle”den eklersen ilerleme yüzdesi ve tahmini bitiş görünür.</span> : null}
+            </div>
+          ) : null}
           {canRate ? (
             <label className="kt-inline-field">
               <span>Puanım</span>

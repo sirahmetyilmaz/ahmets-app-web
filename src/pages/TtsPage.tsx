@@ -7,7 +7,7 @@ import {
   buildTextBlocks, clampPosition, countWords, deriveTitle, detectTextLanguage, estimateListenMinutes, findItemByText,
   findNextSentenceStart, findPreviousSentenceStart, formatKilobytes, formatSpeed, getActiveItem, getBookmarkOwnerId,
   getFallbackSpeechLang, getLanguageLabel, getProgressPercent, getSentenceStarts, getUtf8ByteLength, getVoicePreviewText,
-  getVoicesForLanguage, getWordRangeAt, langBase, makeSnippet, makeTtsId, parseTtsLibrary, parseTtsSettings,
+  getVoicesForLanguage, getWordRangeAt, langBase, makeSnippet, makeTtsId, normalizeSpeed, parseTtsLibrary, parseTtsSettings,
   resolveBookmarkPosition, resolveVoice, serializeTtsLibrary, type TextLanguage, type TtsBookmark, type TtsLibrary, type TtsLibraryItem,
   type TtsSettings, type VoiceOption,
 } from './tts/ttsCore';
@@ -87,7 +87,21 @@ const getLinkedItem = (library: TtsLibrary, text: string) => {
   return findItemByText(library, text);
 };
 
-const moveCurrentBookmarks = (bookmarks: TtsBookmark[], text: string, toId: string) =>
+/**
+ * Per-item progress: `lastPosition` (core field) plus an optional `speed` (extra field, kept by
+ * parseTtsLibrary like any unknown field). Items without them start at 0 / use the global speed.
+ */
+const getItemSpeed = (item: TtsLibraryItem) =>
+  (typeof item.speed === 'number' && Number.isFinite(item.speed) && item.speed > 0 ? normalizeSpeed(item.speed) : undefined);
+
+/** A speed difference alone triggers a write only after the user changed the speed (`speedChanged`). */
+const itemNeedsUpdate = (item: TtsLibraryItem, position: number, speed: number, speedChanged: boolean) =>
+  (item.lastPosition || 0) !== position || (speedChanged && getItemSpeed(item) !== speed);
+
+const withItemProgress = (item: TtsLibraryItem, position: number, speed: number): TtsLibraryItem =>
+  ({ ...item, lastPosition: position, speed });
+
+const moveCurrentBookmarks =(bookmarks: TtsBookmark[], text: string, toId: string) =>
   bookmarks.map((bookmark) =>
     bookmark.itemId === TTS_CURRENT_TEXT_ID && resolveBookmarkPosition(text, bookmark) !== null ? { ...bookmark, itemId: toId } : bookmark);
 
@@ -143,6 +157,8 @@ export function TtsPage() {
   const persistedAtRef = useRef(Date.now());
   /** Position moved since it was last written into the linked library item. */
   const itemPositionDirtyRef = useRef(false);
+  /** The user changed the speed since the linked item was last written. */
+  const itemSpeedDirtyRef = useRef(false);
   const editSnapshotRef = useRef<{ text: string; position: number } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -227,11 +243,13 @@ export function TtsPage() {
     if (!libraryRef.current.ok) return;
     const library = libraryRef.current.library;
     const linked = getLinkedItem(library, textRef.current);
+    const speedChanged = itemSpeedDirtyRef.current;
     itemPositionDirtyRef.current = false;
-    if (!linked || linked.lastPosition === positionRef.current) return;
+    itemSpeedDirtyRef.current = false;
+    if (!linked || !itemNeedsUpdate(linked, positionRef.current, settingsRef.current.speed, speedChanged)) return;
     commitLibrary({
       ...library,
-      items: library.items.map((item) => (item.id === linked.id ? { ...item, lastPosition: positionRef.current } : item)),
+      items: library.items.map((item) => (item.id === linked.id ? withItemProgress(item, positionRef.current, settingsRef.current.speed) : item)),
     }, { quiet: true });
   };
 
@@ -320,10 +338,10 @@ export function TtsPage() {
         if (itemPositionDirtyRef.current) {
           const stored = readStoredLibrary();
           const linked = stored.ok ? getLinkedItem(stored.library, textRef.current) : null;
-          if (stored.ok && linked && linked.lastPosition !== positionRef.current) {
+          if (stored.ok && linked && itemNeedsUpdate(linked, positionRef.current, settingsRef.current.speed, itemSpeedDirtyRef.current)) {
             localStorage.setItem(TTS_LIBRARY_KEY, serializeTtsLibrary({
               ...stored.library,
-              items: stored.library.items.map((item) => (item.id === linked.id ? { ...item, lastPosition: positionRef.current } : item)),
+              items: stored.library.items.map((item) => (item.id === linked.id ? withItemProgress(item, positionRef.current, settingsRef.current.speed) : item)),
             }));
             flushed.push(TTS_LIBRARY_KEY);
           }
@@ -368,6 +386,7 @@ export function TtsPage() {
     positionRef.current = nextPosition;
     positionDirtyRef.current = false;
     itemPositionDirtyRef.current = false;
+    itemSpeedDirtyRef.current = false;
     setPositionState(nextPosition);
     if (textChanged) {
       editSnapshotRef.current = null;
@@ -489,6 +508,9 @@ export function TtsPage() {
   const handleSpeedChange = (speed: number) => {
     if (speed === settingsRef.current.speed) return;
     updateSettings({ speed });
+    // Remembered per saved text; written with the position on pause/stop/switch/page hide.
+    itemPositionDirtyRef.current = true;
+    itemSpeedDirtyRef.current = true;
     engine.restartIfActive();
   };
 
@@ -579,6 +601,9 @@ export function TtsPage() {
     setStatusText('');
     setText(newText);
     movePosition(clampPosition(options.position ?? 0, newText.length), 'now');
+    // Opening a text is not progress: the opened item's stored position must not be rewritten on mere open.
+    itemPositionDirtyRef.current = false;
+    itemSpeedDirtyRef.current = false;
     if (getUtf8ByteLength(newText) >= LARGE_TEXT_BYTES) {
       showToast({ message: 'Metin oldukça uzun; senkron biraz yavaşlayabilir.', tone: 'info' });
     }
@@ -715,7 +740,7 @@ export function TtsPage() {
     if (!value.trim()) return;
     const now = Date.now();
     const id = makeTtsId();
-    const item: TtsLibraryItem = { id, title: deriveTitle(value), text: value, lastPosition: positionRef.current, createdAt: now, updatedAt: now };
+    const item: TtsLibraryItem = { id, title: deriveTitle(value), text: value, lastPosition: positionRef.current, speed: settingsRef.current.speed, createdAt: now, updatedAt: now };
     const next: TtsLibrary = { ...current, items: [item, ...current.items], bookmarks: moveCurrentBookmarks(current.bookmarks, value, id), activeId: id };
     if (commitLibrary(next)) {
       showToast({ message: `“${item.title}” kaydedildi.`, tone: 'success' });
@@ -750,6 +775,36 @@ export function TtsPage() {
       return;
     }
     replaceText(item.text, { position: item.lastPosition || 0, activeId: item.id, autoSavePrevious: true, message: `“${item.title}” açıldı.` });
+    applyItemSpeed(item);
+  };
+
+  /** Resumes the text at its own speed (items saved before per-item speed keep the global speed). */
+  const applyItemSpeed = (item: TtsLibraryItem) => {
+    const itemSpeed = getItemSpeed(item);
+    if (textRef.current !== item.text || itemSpeed === undefined || itemSpeed === settingsRef.current.speed) return;
+    updateSettings({ speed: itemSpeed });
+  };
+
+  /** "Baştan başla": opens the item at 0 and stores 0 as its position (explicit user action). */
+  const restartItem = (id: string) => {
+    const item = libraryRef.current.library.items.find((entry) => entry.id === id);
+    if (!item) return;
+    if (getLinkedItem(libraryRef.current.library, textRef.current)?.id === id) {
+      if (isActive) startFrom(0);
+      else {
+        engine.stop();
+        movePosition(0, 'now');
+      }
+      itemPositionDirtyRef.current = true;
+      syncItemPosition();
+      setStatusText('Başa dönüldü.');
+      return;
+    }
+    replaceText(item.text, { position: 0, activeId: item.id, autoSavePrevious: true, message: `“${item.title}” baştan açıldı.` });
+    if (textRef.current !== item.text) return;
+    applyItemSpeed(item);
+    itemPositionDirtyRef.current = true;
+    syncItemPosition();
   };
 
   const renameItem = (id: string, title: string) => {
@@ -954,6 +1009,8 @@ export function TtsPage() {
           onSaveCurrent={saveChanges}
           onSaveAsNew={saveAsNew}
           onOpen={openItem}
+          onRestartItem={restartItem}
+          livePosition={position}
           onRename={renameItem}
           onDelete={deleteItem}
           onJumpBookmark={(target) => seekTo(target)}

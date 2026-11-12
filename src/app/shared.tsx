@@ -1,4 +1,4 @@
-import { auth, firebaseEnabled } from '../firebase';
+﻿import { auth, firebaseEnabled } from '../firebase';
 import type { SyncStorageKey } from '../syncKeys';
 
 export type ToolDefinition = {
@@ -8,7 +8,7 @@ export type ToolDefinition = {
   keys: SyncStorageKey[];
   icon: IconName;
   /** Navigation group label (sidebar sections). */
-  group?: 'Günlük' | 'Medya' | 'Dil' | 'Hesap' | 'Veri';
+  group?: 'Günlük' | 'Yaşam' | 'Medya' | 'Dil' | 'Hesap' | 'Veri';
 };
 
 export type IconName =
@@ -45,9 +45,18 @@ export type IconName =
   | 'cash'
   | 'coins'
   | 'dice'
+  | 'wallet'
+  | 'habit'
+  | 'recipe'
+  | 'cart'
+  | 'bell'
+  | 'plane'
+  | 'gift'
+  | 'trend'
   | 'menu'
   | 'search'
-  | 'close';
+  | 'close'
+  | 'settings';
 
 export const tools: ToolDefinition[] = [
   { path: '/home', title: 'Anasayfa', description: 'Günün özeti, yapılacaklar ve sayaçlar', keys: ['@HomeScreen:goal', '@HomeScreen:weeklyChecklist', '@HomeScreen:countdownsArray'], icon: 'home', group: 'Günlük' },
@@ -65,9 +74,18 @@ export const tools: ToolDefinition[] = [
   { path: '/kredi-karti-gecikme', title: 'Kredi Kartı Gecikme', description: 'Gecikme faizini hesapla', keys: [], icon: 'clock', group: 'Hesap' },
   { path: '/taksitli-nakit-avans', title: 'Taksitli Nakit Avans', description: 'Nakit avans taksitlerini hesapla', keys: [], icon: 'cash', group: 'Hesap' },
   { path: '/borc-hesaplayici', title: 'Borç Hesaplayıcı', description: 'Kart borçlarını, asgari ödemeyi ve borç kapanma planını gör', keys: ['@Finance:debtPlanner'], icon: 'target', group: 'Hesap' },
+  { path: '/para', title: 'Para', description: 'Bütçe, abonelikler ve faturalar; kartlarla ortak', keys: ['@Money:state'], icon: 'wallet', group: 'Hesap' },
+  { path: '/yatirim', title: 'Yatırım Hesaplayıcı', description: 'Mevduat ve birikim getirisi hesapla', keys: [], icon: 'trend', group: 'Hesap' },
+  { path: '/aliskanliklar', title: 'Alışkanlıklar', description: 'Günlük alışkanlıklar ve seriler', keys: ['@Habits:state'], icon: 'habit', group: 'Yaşam' },
+  { path: '/hatirlaticilar', title: 'Su & İlaç', description: 'Su içme ve ilaç hatırlatıcıları', keys: ['@Reminders:state'], icon: 'bell', group: 'Yaşam' },
+  { path: '/tarifler', title: 'Tarifler', description: 'Tarif defteri; malzemeleri listeye ekle', keys: ['@Recipes:items'], icon: 'recipe', group: 'Yaşam' },
+  { path: '/alisveris', title: 'Alışveriş Listesi', description: 'Listeler; panoya kopyalayıp paylaş', keys: ['@Shopping:lists'], icon: 'cart', group: 'Yaşam' },
+  { path: '/seyahat', title: 'Seyahat', description: 'Gezi planı ve valiz listesi', keys: ['@Travel:trips'], icon: 'plane', group: 'Yaşam' },
+  { path: '/hediyeler', title: 'Doğum Günleri & Hediyeler', description: 'Takvimdeki doğum günleri ve hediye fikirleri', keys: ['@Gifts:state'], icon: 'gift', group: 'Yaşam' },
   { path: '/altin-doviz', title: 'Altın & Döviz', description: 'Altınların ve dövizlerin güncel kurla kaç TL ediyor', keys: ['@Wallet:holdings'], icon: 'coins', group: 'Hesap' },
   { path: '/arsiv', title: 'Arşiv', description: 'Silinen, tamamlanan ve geçmiş kayıtlar', keys: ['@Archive:items'], icon: 'archive', group: 'Veri' },
   { path: '/yedekler', title: 'Yedekler', description: 'Yedek al ve geri yükle', keys: [], icon: 'cloud', group: 'Veri' },
+  { path: '/ayarlar', title: 'Ayarlar', description: 'Hesap, senkron ve hızlı erişim', keys: [], icon: 'settings', group: 'Veri' },
 ];
 
 export function ToolIcon({ name, className }: { name: IconName; className?: string }) {
@@ -153,12 +171,30 @@ export function ToolIcon({ name, className }: { name: IconName; className?: stri
       return <svg {...commonProps}><rect x="3" y="6.5" width="18" height="11" rx="2" /><circle cx="12" cy="12" r="2.5" /><path d="M6.5 10v4M17.5 10v4" /></svg>;
     case 'coins':
       return <svg {...commonProps}><circle cx="9" cy="9" r="5.5" /><path d="M15.4 9.6a5.5 5.5 0 1 1-5.8 5.8" /><path d="M9 6.8v4.4" /></svg>;
+    case 'wallet':
+      return <svg {...commonProps}><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3" /><rect x="4" y="8" width="16" height="11" rx="2.5" /><path d="M16 13.5h.01" strokeWidth={2.6} /></svg>;
+    case 'habit':
+      return <svg {...commonProps}><circle cx="12" cy="12" r="8.5" /><path d="m8.5 12.2 2.4 2.4 4.6-5" /></svg>;
+    case 'recipe':
+      return <svg {...commonProps}><path d="M6 11h12v1.5a6 6 0 0 1-12 0z" /><path d="M9 7.5c0-1 1-1.5 1-2.5M12.5 7.5c0-1 1-1.5 1-2.5" /><path d="M4.5 11h15" /></svg>;
+    case 'cart':
+      return <svg {...commonProps}><path d="M3.5 5h2l2 10h10l2-7H7" /><circle cx="9.5" cy="19" r="1.2" /><circle cx="16.5" cy="19" r="1.2" /></svg>;
+    case 'bell':
+      return <svg {...commonProps}><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z" /><path d="M10 20h4" /></svg>;
+    case 'plane':
+      return <svg {...commonProps}><path d="m3.5 13 7-1.5L15 4.5c.8-1 2.6-.5 2.4.8L16 11.5l4.5 3-1 1.5-5-1.5-3 4 .5 2-1.5.5-1.5-3.5-3.5-1.5.5-1.5 2 .5" /></svg>;
+    case 'gift':
+      return <svg {...commonProps}><rect x="4" y="9" width="16" height="11" rx="2" /><path d="M3.5 9h17v3.5h-17zM12 9v11" /><path d="M12 9c-1.5-3.5-5-3.5-5-1.5S10 9 12 9c2 0 5 .5 5-1.5S13.5 5.5 12 9" /></svg>;
+    case 'trend':
+      return <svg {...commonProps}><path d="M4 17l5-5 4 3 7-7" /><path d="M15 8h5v5" /></svg>;
     case 'dice':
       return <svg {...commonProps}><rect x="4" y="4" width="16" height="16" rx="3.5" /><path d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01" strokeWidth={2.6} /></svg>;
     case 'menu':
       return <svg {...commonProps}><path d="M4 7h16M4 12h16M4 17h16" /></svg>;
     case 'search':
       return <svg {...commonProps}><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg>;
+    case 'settings':
+      return <svg {...commonProps}><path d="M5 7h9M18 7h1M5 17h1M10 17h9" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></svg>;
     case 'close':
       return <svg {...commonProps}><path d="M6 6l12 12M18 6 6 18" /></svg>;
   }
@@ -758,7 +794,17 @@ export const dedupeBookSuggestions = (items: BookCoverSuggestion[]) => {
 };
 
 export const fetchWithWorkerAuth = async (input: string, init?: RequestInit) => {
-  const isWorker = Boolean(WORKER_BASE_URL && input.startsWith(WORKER_BASE_URL) && firebaseEnabled && auth?.currentUser);
+  // The ID token is only ever attached for the Worker's exact origin (a prefix match would also
+  // accept e.g. "https://worker.dev.evil.com" or "https://worker.dev@evil.com").
+  const isWorkerOrigin = (() => {
+    if (!WORKER_BASE_URL) return false;
+    try {
+      return new URL(input).origin === new URL(WORKER_BASE_URL).origin;
+    } catch {
+      return false;
+    }
+  })();
+  const isWorker = Boolean(isWorkerOrigin && firebaseEnabled && auth?.currentUser);
   const send = async (forceRefresh: boolean) => {
     const headers = new Headers(init?.headers || {});
     if (isWorker && auth?.currentUser) {

@@ -1,0 +1,161 @@
+/* Para (money hub) + statement import. Reuses the finance-* look. */
+.money-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.money-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+}
+
+.money-link-btn .tool-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.finance-page .money-chip {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 11px;
+  width: fit-content;
+}
+
+.money-bars {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.money-bar-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 14px;
+}
+
+.money-bar-head small {
+  color: var(--text-muted, #8b93a7);
+  font-weight: 500;
+  margin-left: 4px;
+}
+
+.money-bar {
+  height: 8px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: var(--finance-track, rgba(148, 163, 184, 0.18));
+  overflow: hidden;
+}
+
+.money-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent, #6d8cff);
+}
+
+.money-entries li.money-upcoming {
+  opacity: 0.75;
+}
+
+.money-inline-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.money-inline-edit .text-input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.money-categories {
+  margin-bottom: 10px;
+}
+
+.money-import {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.money-import-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.money-file-btn {
+  cursor: pointer;
+}
+
+.money-import-text {
+  width: 100%;
+  min-height: 110px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.money-checks {
+  display: grid;
+  gap: 6px;
+  align-content: center;
+}
+
+.money-checks label,
+.money-row-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.money-import .finance-table td {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.money-import-rows {
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.money-import-rows li.money-row-muted {
+  opacity: 0.6;
+}
+
+.money-row-category.text-input {
+  margin-top: 6px;
+  max-width: 220px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+@media (max-width: 520px) {
+  .money-top {
+    align-items: stretch;
+  }
+
+  .money-link-btn {
+    justify-content: center;
+  }
+
+  .money-row-category.text-input {
+    max-width: 100%;
+  }
+}

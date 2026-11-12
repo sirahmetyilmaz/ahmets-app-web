@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CASH_ADVANCE_DRAFT_KEY, CREDIT_CARD_DELAY_DRAFT_KEY, CREDIT_CARD_MIN_DRAFT_KEY, loadJson, saveJson } from '../app/shared';
 import { formatNumberTr, formatTry, parseDecimalNumber, parseIntegerStrict, parseLocaleNumber } from '../app/numberFormat';
+import { AmountInput } from '../components/AmountInput';
 import { useCardRateInfo } from './finance/cardRates';
 import {
   buildPaymentScenarios,
@@ -120,13 +121,13 @@ export function KrediKartiAsgariPage() {
         <FinanceCard title="Kart bilgileri" icon="card">
           <div className="finance-form-grid two">
             <Field label="Dönem borcu (TL)" hint="Ekstredeki toplam dönem borcu." error={debt.error}>
-              <input className="text-input home-input" inputMode="decimal" value={donemBorcu} onChange={(event) => setDonemBorcu(event.target.value)} placeholder="Örn: 15.000,50" />
+              <AmountInput className="text-input home-input" value={donemBorcu} onValueChange={setDonemBorcu} placeholder="Örn: 15.000,50" />
             </Field>
             <Field label="Kart limiti (TL)" hint={`Limit ${formatTry(rule.limitThreshold)} ve altıysa %${formatNumberTr(rule.lowRatePercent)}, üstündeyse %${formatNumberTr(rule.highRatePercent)}.`} error={limit.error}>
-              <input className="text-input home-input" inputMode="decimal" value={kartLimiti} onChange={(event) => setKartLimiti(event.target.value)} placeholder="Örn: 120.000" />
+              <AmountInput className="text-input home-input" value={kartLimiti} onValueChange={setKartLimiti} placeholder="Örn: 120.000" />
             </Field>
             <Field label="Özel ödeme tutarı (opsiyonel)" hint="Ödemeyi düşündüğün tutar; aşağıdaki tabloya eklenir." error={custom.error} wide>
-              <input className="text-input home-input" inputMode="decimal" value={ozelOdeme} onChange={(event) => setOzelOdeme(event.target.value)} placeholder="Örn: 5.000" />
+              <AmountInput className="text-input home-input" value={ozelOdeme} onValueChange={setOzelOdeme} placeholder="Örn: 5.000" />
             </Field>
           </div>
           <div className="home-form-actions">
@@ -284,13 +285,13 @@ export function KrediKartiGecikmePage() {
         <FinanceCard title="Gecikme bilgileri" icon="clock">
           <div className="finance-form-grid two">
             <Field label="Ödenmeyen anapara (TL)" hint="Gecikmeye giren tutar." error={principal.error}>
-              <input className="text-input home-input" inputMode="decimal" value={anapara} onChange={(event) => setAnapara(event.target.value)} placeholder="Örn: 1.000" />
+              <AmountInput className="text-input home-input" value={anapara} onValueChange={setAnapara} placeholder="Örn: 1.000" />
             </Field>
             <Field label="Gecikme gün sayısı" hint="Tam sayı, örn. 15." error={days.error}>
               <input className="text-input home-input" inputMode="numeric" value={gun} onChange={(event) => setGun(event.target.value)} placeholder="Örn: 15" />
             </Field>
             <Field label="Dönem borcu (opsiyonel, TL)" hint="Faiz kademesini seçmek için; boşsa anapara kullanılır." error={statementDebt.error}>
-              <input className="text-input home-input" inputMode="decimal" value={donemBorcu} onChange={(event) => setDonemBorcu(event.target.value)} placeholder="Örn: 45.000" />
+              <AmountInput className="text-input home-input" value={donemBorcu} onValueChange={setDonemBorcu} placeholder="Örn: 45.000" />
             </Field>
             <Field
               label="Aylık gecikme faizi (%)"
@@ -378,7 +379,7 @@ export function TaksitliNakitAvansPage() {
         <FinanceCard title="Nakit avans bilgileri" icon="cash">
           <div className="finance-form-grid two">
             <Field label="Nakit avans tutarı (TL)" error={principal.error}>
-              <input className="text-input home-input" inputMode="decimal" value={tutar} onChange={(event) => setTutar(event.target.value)} placeholder="Örn: 5.000" />
+              <AmountInput className="text-input home-input" value={tutar} onValueChange={setTutar} placeholder="Örn: 5.000" />
             </Field>
             <Field label="Taksit sayısı" hint="Tam sayı (ay)." error={count.error}>
               <input className="text-input home-input" inputMode="numeric" value={taksit} onChange={(event) => setTaksit(event.target.value)} placeholder="Örn: 12" />

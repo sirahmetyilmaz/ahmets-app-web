@@ -2,10 +2,12 @@ import { memo } from 'react';
 import { ToolIcon } from '../../app/shared';
 import type { CinemaItem } from '../../app/shared';
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu';
-import { cinemaMetaLine, formatCinemaDate, formatCinemaRating, isDisplayableCover, CINEMA_STATUSES } from './cinemaModel';
+import { cinemaMetaLine, formatCinemaDate, formatCinemaProgress, formatCinemaRating, isDisplayableCover, readCinemaProgress, CINEMA_STATUSES } from './cinemaModel';
 
 export type CinemaCardActions = {
   onOpenDetails: (item: CinemaItem) => void;
+  /** "+1 bölüm" on a series card (starts at S1 · B1 when there is no progress yet). */
+  onAdvanceEpisode: (item: CinemaItem) => void;
   onEdit: (item: CinemaItem) => void;
   onCycleStatus: (item: CinemaItem) => void;
   onSetStatus: (item: CinemaItem, status: CinemaItem['status']) => void;
@@ -63,6 +65,24 @@ function CinemaCardBase({ item, view, actions }: { item: CinemaItem; view: 'list
     </button>
   );
   const menu = <OverflowMenu label={`${item.title} için işlemler`} items={buildMenuItems(item, actions)} />;
+  const progress = item.category === 'Dizi' ? readCinemaProgress(item) : undefined;
+  // Quick "+1": series being watched, or with progress that is not finished yet.
+  const canAdvance = item.category === 'Dizi' && item.status !== 'İzledim' && (item.status === 'İzliyorum' || Boolean(progress));
+  const progressLabel = progress ? formatCinemaProgress(progress) : '';
+  const advanceButton = canAdvance ? (
+    <button
+      type="button"
+      className="sn-episode-btn"
+      title={progress ? 'Sonraki bölümü izledim' : 'İlk bölümü izledim (S1 · B1)'}
+      aria-label={`${item.title}: bir sonraki bölümü izlendi işaretle`}
+      onClick={(event) => {
+        event.stopPropagation();
+        actions.onAdvanceEpisode(item);
+      }}
+    >
+      +1 bölüm
+    </button>
+  ) : null;
 
   if (view === 'grid') {
     return (
@@ -75,6 +95,12 @@ function CinemaCardBase({ item, view, actions }: { item: CinemaItem; view: 'list
         <div className="sn-tile-body">
           <strong className="sn-tile-title" title={item.title}>{item.title}</strong>
           <span className="sn-muted sn-ellipsis">{cinemaMetaLine(item) || item.category}</span>
+          {progressLabel || advanceButton ? (
+            <div className="sn-tile-progress">
+              {progressLabel ? <span className="sn-progress-badge" title="İzlediğin son bölüm">{progressLabel}</span> : null}
+              {advanceButton}
+            </div>
+          ) : null}
           <div className="sn-tile-foot">
             {statusButton}
             {menu}
@@ -103,6 +129,8 @@ function CinemaCardBase({ item, view, actions }: { item: CinemaItem; view: 'list
         {item.genre ? <div className="sn-dim sn-ellipsis">{item.genre}</div> : null}
         <div className="sn-card-badges">
           {statusButton}
+          {progressLabel ? <span className="sn-badge sn-progress-badge" title="İzlediğin son bölüm">{progressLabel}</span> : null}
+          {advanceButton}
           {rating ? <span className="sn-badge sn-badge-rating" title="Benim puanım">★ {rating}</span> : null}
           {item.imdbRating ? <span className="sn-badge" title="IMDb puanı">IMDb {item.imdbRating}</span> : null}
           {item.wouldRevisit ? <span className="sn-badge">Tekrar izlerim</span> : null}

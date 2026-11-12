@@ -1343,3 +1343,78 @@
     flex: 1 1 auto;
   }
 }
+/* ---------- Series episode progress ---------- */
+
+.sn-progress-badge {
+  border-color: var(--sn-active-border);
+  color: var(--sn-active-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sn-episode-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--sn-active-border);
+  background: var(--sn-active-bg);
+  color: var(--sn-active-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sn-episode-btn:hover {
+  filter: brightness(1.15);
+}
+
+.sn-episode-btn:focus-visible {
+  outline: 2px solid var(--sn-active-border);
+  outline-offset: 2px;
+}
+
+.sn-tile-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sn-tile-progress .sn-progress-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--sn-active-border);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sn-tile-progress .sn-episode-btn {
+  min-height: 26px;
+  padding: 2px 8px;
+}
+
+.sn-progress-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sn-progress-inputs .sn-input-narrow {
+  width: 96px;
+}
+
+.sn-progress-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

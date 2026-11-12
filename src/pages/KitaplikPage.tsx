@@ -16,7 +16,8 @@ import {
   BOOK_CATEGORY_PRESETS, BOOK_STATUSES, KITAPLIK_GOAL_KEY, KITAPLIK_UI_PREFS_KEY, applyBookStatus, bookDatesDropped, bookIdentityKey,
   bookMatchesCategory, bookMatchesSearch, buildBooksJsonExport, clearBookDate, computeBookStats, formatBooksAsText, getBookCategoryKeys,
   getGoalForYear, getGoalPace, getNextStatus, mergeImportedBooks, parseBookGoalState, parseBooksJson, parseBulkBookText, parseUiPrefs,
-  setBookDate, sortBooks, withGoalForYear, type BookSortMode, type BookStatus, type BookSuggestion, type CoverLanguage, type KitaplikUiPrefs,
+  setBookDate, sortBooks, withGoalForYear, BOOK_MAX_PAGE, addBookPages, applyBookCurrentPage, getBookReadingProgress,
+  normalizeBookCurrentPage, readBookCurrentPage, type BookSortMode, type BookStatus, type BookSuggestion, type CoverLanguage, type KitaplikUiPrefs,
 } from './kitaplik/bookCore';
 
 const PAGE_SIZE = 40;
@@ -298,7 +299,60 @@ export function KitaplikPage() {
     ));
   };
 
+  /** Saves a new current page; offers (never forces) "Okudum" when the last page is reached. */
+  const updateCurrentPage = (id: string, transform: (book: BookItem) => BookItem) => {
+    const current = booksRef.current.find((book) => book.id === id);
+    if (!current) return;
+    const next = normalizeBook(transform(current)) || current;
+    if (readBookCurrentPage(next) === readBookCurrentPage(current) && next.status === current.status) return;
+    setBooks((prev) => prev.map((book) => (book.id === id ? next : book)));
+    const before = getBookReadingProgress(current);
+    const after = getBookReadingProgress(next);
+    if (after.reachedEnd && !before.reachedEnd && next.status !== 'Okudum') {
+      showToast({
+        message: `“${next.title}”: son sayfaya geldin. “Okudum” olarak işaretlensin mi?`,
+        tone: 'success',
+        action: {
+          label: 'Okudum yap',
+          onAction: () => {
+            const snapshot = mountedRef.current ? booksRef.current.find((book) => book.id === id) : undefined;
+            applyBooksUpdate((list) => list.map((book) => (book.id === id ? normalizeBook(applyBookStatus(book, 'Okudum')) || book : book)));
+            if (snapshot) {
+              showToast({ message: `“${snapshot.title}” okundu olarak işaretlendi.`, tone: 'success', action: { label: 'Geri al', onAction: () => restoreBookSnapshot(snapshot) } });
+            }
+          },
+        },
+      });
+    } else if (next.status !== current.status) {
+      showToast({ message: `“${next.title}”: durum “${next.status}” yapıldı.`, action: { label: 'Geri al', onAction: () => restoreBookSnapshot(current) } });
+    }
+  };
+
+  const commitPage = (id: string, value: string) => {
+    const book = booksRef.current.find((item) => item.id === id);
+    if (!book) return;
+    const text = value.trim();
+    if (!text) {
+      if (readBookCurrentPage(book) !== undefined || (book as { currentPage?: unknown }).currentPage !== undefined) {
+        updateCurrentPage(id, (item) => applyBookCurrentPage(item, undefined));
+      }
+      return;
+    }
+    const page = normalizeBookCurrentPage(text);
+    if (!page) {
+      showToast({ message: `Sayfa 1 ile ${BOOK_MAX_PAGE} arasında bir tam sayı olmalı.`, tone: 'error' });
+      return;
+    }
+    if (book.pageCount && page > book.pageCount) {
+      showToast({ message: `Bu kitap ${book.pageCount} sayfa; en fazla ${book.pageCount} girilebilir.`, tone: 'error' });
+      return;
+    }
+    updateCurrentPage(id, (item) => applyBookCurrentPage(item, page));
+  };
+
   const cardHandlersImpl: BookCardHandlers = {
+    onAddPages: (id, delta) => updateCurrentPage(id, (book) => addBookPages(book, delta)),
+    onCommitPage: commitPage,
     onToggleExpand: (id) => setExpandedId((current) => (current === id ? null : id)),
     onToggleMenu: (id) => setMenuOpenId((current) => (current === id ? null : id)),
     onCycleStatus: (id) => changeBook(id, (book) => applyBookStatus(book, getNextStatus(book.status))),
@@ -326,6 +380,8 @@ export function KitaplikPage() {
     onOpenDate: (id, field) => cardHandlersRef.current.onOpenDate(id, field),
     onTogglePreference: (id, field) => cardHandlersRef.current.onTogglePreference(id, field),
     onCommitRating: (id, value) => cardHandlersRef.current.onCommitRating(id, value),
+    onAddPages: (id, delta) => cardHandlersRef.current.onAddPages(id, delta),
+    onCommitPage: (id, value) => cardHandlersRef.current.onCommitPage(id, value),
     onCommitNote: (id, note) => cardHandlersRef.current.onCommitNote(id, note),
     onUnmountNote: (id, note) => cardHandlersRef.current.onUnmountNote(id, note),
     onDelete: (book) => cardHandlersRef.current.onDelete(book),

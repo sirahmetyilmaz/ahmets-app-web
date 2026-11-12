@@ -27,7 +27,17 @@ import { TonightPicker } from './sinema/TonightPickerModal';
 import {
   CINEMA_SORT_LABELS,
   CINEMA_STATUSES,
+  applyCinemaProgress,
   buildCinemaJsonExport,
+  formatCinemaProgress,
+  CINEMA_PROGRESS_MAX_EPISODE,
+  CINEMA_PROGRESS_MAX_SEASON,
+  advanceEpisodeProgress,
+  fetchTmdbDetails,
+  normalizeProgressNumber,
+  readCinemaProgress,
+  seasonEpisodesFromDetails,
+  type CinemaProgress,
   buildCinemaTextExport,
   dateInputToTimestamp,
   loadCinemaUiPrefs,
@@ -224,6 +234,70 @@ export function SinemaPage() {
       });
     }
   }, [restoreFields, showToast]);
+
+  /** Series episode progress (undefined clears it). "İzleyeceğim" → "İzliyorum" when progress starts. */
+  const setProgress = useCallback((item: CinemaItem, progress: CinemaProgress | undefined, message?: string) => {
+    const current = itemsRef.current.find((entry) => entry.id === item.id);
+    if (!current) return;
+    const next = applyCinemaProgress(current, progress);
+    if (next === current) return;
+    setItems((prev) => prev.map((entry) => (entry.id === current.id ? next : entry)));
+    const statusNote = next.status !== current.status ? ` Durum: ${next.status}.` : '';
+    if (message || statusNote) {
+      showToast({
+        message: `${message || `“${current.title}”: bölüm ilerlemesi kaydedildi.`}${statusNote}`,
+        tone: 'success',
+        action: { label: 'Geri al', onAction: () => restoreFields(current, ['progress' as keyof CinemaItem, 'status', 'startedAt', 'finishedAt']) },
+      });
+    }
+  }, [restoreFields, showToast]);
+
+  const advancingRef = useRef(false);
+  const advanceEpisode = useCallback(async (item: CinemaItem) => {
+    if (advancingRef.current) return;
+    const current = itemsRef.current.find((entry) => entry.id === item.id);
+    if (!current) return;
+    let fetched: Partial<CinemaProgress> = {};
+    const hasTmdb = Boolean((current.tmdbId && current.tmdbType) || (current.imdbId && /^tt\d{5,12}$/.test(current.imdbId)));
+    if (!readCinemaProgress(current)?.seasonEpisodes && current.category === 'Dizi' && current.tmdbType !== 'movie' && hasTmdb) {
+      advancingRef.current = true;
+      try {
+        const details = await fetchTmdbDetails({ tmdbId: current.tmdbId, tmdbType: current.tmdbType, imdbId: current.imdbId });
+        if (details.tmdbType === 'tv') {
+          const totalSeasons = normalizeProgressNumber(details.seasons, CINEMA_PROGRESS_MAX_SEASON);
+          const totalEpisodes = normalizeProgressNumber(details.episodes, CINEMA_PROGRESS_MAX_EPISODE);
+          const seasonEpisodes = seasonEpisodesFromDetails(details);
+          fetched = {
+            ...(totalSeasons ? { totalSeasons } : {}),
+            ...(totalEpisodes ? { totalEpisodes } : {}),
+            ...(seasonEpisodes ? { seasonEpisodes } : {}),
+          };
+        }
+      } catch {
+        // Counts are optional; fall back to a plain +1.
+      } finally {
+        advancingRef.current = false;
+      }
+    }
+    const latest = itemsRef.current.find((entry) => entry.id === item.id);
+    if (!latest) return;
+    const stored = readCinemaProgress(latest);
+    const result = advanceEpisodeProgress(stored ? { ...stored, ...fetched } : undefined);
+    if (result.kind === 'limit') {
+      showToast({ message: 'Bölüm numarası üst sınıra ulaştı.', tone: 'error' });
+      return;
+    }
+    if (result.kind === 'finished') {
+      showToast({
+        message: 'Dizinin son bölümünü izledin.',
+        tone: 'success',
+        action: { label: 'İzledim yap', onAction: () => setStatus(latest, 'İzledim') },
+      });
+      return;
+    }
+    const next = stored ? result.progress : { ...result.progress, ...fetched };
+    setProgress(latest, next, `“${latest.title}”: ${formatCinemaProgress(next)} izlendi.`);
+  }, [setProgress, setStatus, showToast]);
 
   const removeArchiveEntries = (archiveIds: string[]) => {
     if (archiveIds.length === 0) return;
@@ -493,10 +567,11 @@ export function SinemaPage() {
   };
 
   // Stable card actions (cards are memoized); handlers read the latest list through refs.
-  const handlersRef = useRef({ setStatus, clearDates, openDateModal, deleteItemsWithUndo, patchItem });
-  handlersRef.current = { setStatus, clearDates, openDateModal, deleteItemsWithUndo, patchItem };
+  const handlersRef = useRef({ setStatus, clearDates, openDateModal, deleteItemsWithUndo, patchItem, advanceEpisode });
+  handlersRef.current = { setStatus, clearDates, openDateModal, deleteItemsWithUndo, patchItem, advanceEpisode };
   const cardActions = useMemo<CinemaCardActions>(() => ({
     onOpenDetails: (item) => setDetailsId(item.id),
+    onAdvanceEpisode: (item) => handlersRef.current.advanceEpisode(item),
     onEdit: (item) => setEntry({ open: true, editing: item, prefill: null }),
     onCycleStatus: (item) => handlersRef.current.setStatus(item, nextCinemaStatus(item.status)),
     onSetStatus: (item, status) => handlersRef.current.setStatus(item, status),
@@ -656,6 +731,7 @@ export function SinemaPage() {
           onNoteUnmountCommit={persistNoteToStorage}
           onEdit={(item) => setEntry({ open: true, editing: itemsRef.current.find((entryItem) => entryItem.id === item.id) || item, prefill: null })}
           onCycleStatus={(item) => setStatus(item, nextCinemaStatus(item.status))}
+          onSetProgress={setProgress}
         />
       ) : null}
 

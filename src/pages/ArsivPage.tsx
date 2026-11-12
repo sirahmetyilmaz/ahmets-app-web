@@ -55,7 +55,20 @@ const monthKey = (timestamp: number) => {
   return Number.isNaN(date.getTime()) ? 'none' : `${date.getFullYear()}-${date.getMonth()}`;
 };
 
-const getArchiveSignature = (item: Pick<ArchiveItem, 'source' | 'originalId'>) => `${item.source}:${item.originalId}`;
+/**
+ * Turkish-insensitive search key: tr lowercase (İ→i, I→ı), then ı/ş/ğ/ü/ö/ç and other accents folded,
+ * so "isik" finds "Işık" and "İSTANBUL" finds "istanbul".
+ */
+const TR_FOLD: Record<string, string> = { ı: 'i', ş: 's', ğ: 'g', ü: 'u', ö: 'o', ç: 'c', â: 'a', î: 'i', û: 'u' };
+const foldSearchText = (value: string) =>
+  value
+    .toLocaleLowerCase('tr-TR')
+    .replace(/[ışğüöçâîû]/g, (char) => TR_FOLD[char] || char)
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/\s+/g, ' ');
+
+const getArchiveSignature =(item: Pick<ArchiveItem, 'source' | 'originalId'>) => `${item.source}:${item.originalId}`;
 
 /** True when the stored value is an array, or nothing is stored yet (unreadable data must never be overwritten). */
 const isArrayOrMissing = (key: string, parsed: unknown) => {
@@ -321,9 +334,20 @@ export function ArsivPage() {
     return Array.from(new Map(combined.map((item) => [item.id, item])).values());
   }, [dynamicArchiveItems, storedArchiveItems, storedArchiveSignatures]);
 
-  const query = searchQuery.trim().toLocaleLowerCase('tr-TR');
-  const matchesQuery = (item: ArchiveItem) =>
-    !query || `${item.title || ''} ${item.description || ''}`.toLocaleLowerCase('tr-TR').includes(query);
+  const query = foldSearchText(searchQuery.trim());
+  // Every word must appear in the title or description (in any order).
+  const queryWords = query ? query.split(' ') : [];
+  const matchesQuery = (item: ArchiveItem) => {
+    if (!queryWords.length) return true;
+    const haystack = foldSearchText(`${typeof item.title === 'string' ? item.title : ''} ${typeof item.description === 'string' ? item.description : ''}`);
+    return queryWords.every((word) => haystack.includes(word));
+  };
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setSourceFilter('all');
+    setReasonFilter('all');
+  };
 
   const sourceCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -475,14 +499,22 @@ export function ArsivPage() {
         </div>
       </div>
       <div className="card archive-filter-card">
-        <input
-          className="text-input archive-search-input"
-          type="search"
-          value={searchQuery}
-          onChange={(event) => setSearchQuery(event.target.value)}
-          placeholder="Başlık veya açıklamada ara..."
-          aria-label="Arşivde ara"
-        />
+        <div className="archive-search-row">
+          <input
+            className="text-input archive-search-input"
+            type="search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Başlık veya açıklamada ara..."
+            aria-label="Arşivde ara"
+          />
+          {filtersActive ? (
+            <button type="button" className="secondary-btn archive-small-btn" onClick={clearFilters}>Filtreleri temizle</button>
+          ) : null}
+        </div>
+        <div className="muted archive-result-count" aria-live="polite">
+          {filtersActive ? `${merged.length} sonuç (toplam ${allItems.length})` : `${allItems.length} kayıt`}
+        </div>
         <div className="panel-title">Kaynak</div>
         <div className="chips-row filter-chip-row archive-chip-row">
           {SOURCE_FILTERS.map((filter) => (
@@ -560,8 +592,13 @@ export function ArsivPage() {
           </div>
         </div>
         {merged.length === 0 ? (
-          <div className="empty-state compact">
-            {filtersActive ? 'Filtrelerle eşleşen kayıt yok.' : 'Arşivde gösterilecek kayıt yok.'}
+          <div className="empty-state compact archive-empty">
+            {filtersActive ? (
+              <>
+                <span>{query ? `“${searchQuery.trim()}” için eşleşen kayıt yok.` : 'Filtrelerle eşleşen kayıt yok.'}</span>
+                <button type="button" className="secondary-btn archive-small-btn" onClick={clearFilters}>Filtreleri temizle</button>
+              </>
+            ) : 'Arşivde gösterilecek kayıt yok. Silinen, tamamlanan ve geçmiş öğeler burada görünür.'}
           </div>
         ) : (
           groups.map((group) => (

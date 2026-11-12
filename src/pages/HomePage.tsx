@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+﻿import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ToolIcon, WEATHER_API_URL, GOOGLE_CALENDAR_API_URL, TURKISH_HOLIDAYS_CALENDAR_ID, HOME_DRAFT_KEY, GOAL_KEY, WEEKLY_CHECKLIST_KEY,
   COUNTDOWNS_ARRAY_KEY, CUSTOM_EVENTS_KEY, FIXED_ANNUAL_EVENTS_KEY, SINEMA_LIST_KEY, KITAPLIK_BOOKS_KEY, WEATHER_CITY_KEY,

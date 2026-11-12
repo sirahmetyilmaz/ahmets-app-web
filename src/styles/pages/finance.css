@@ -1,4 +1,4 @@
-﻿/* Page styles: finance (loaded after the shared styles). */
+/* Page styles: finance (loaded after the shared styles). */
 /* Finance pages + Ortalama + Borç Hesaplayıcı. Visual language follows the Anasayfa (.home-*) cards. */
 
 .finance-page {
@@ -934,4 +934,105 @@
 
 .debt-list-head .finance-subtitle {
   margin: 0;
+}
+/* ---------- Borç Hesaplayıcı: kart seçici, özet kutuları, sekmeler ---------- */
+
+.debt-card-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.debt-card-tab {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  min-height: 42px;
+  padding: 8px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-soft);
+  color: var(--text-soft);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.debt-card-tab span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.debt-card-tab .tool-icon { width: 18px; height: 18px; flex: 0 0 auto; }
+
+.debt-card-tab.active {
+  border-color: var(--home-active-border);
+  background: var(--home-active-bg);
+  color: var(--home-active-text);
+}
+
+.debt-hero {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.debt-hero-tile {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+}
+
+.debt-hero-tile > span {
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.debt-hero-tile strong {
+  color: var(--text-main);
+  font-size: clamp(20px, 2.4vw, 26px);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.debt-hero-tile small {
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.debt-hero-tile small b { color: var(--finance-bad); }
+.debt-hero-tile.bad { border-color: var(--finance-bad-border); background: var(--finance-bad-bg); }
+.debt-hero-tile.bad strong { color: var(--finance-bad); }
+.debt-hero-tile.warn { border-color: var(--finance-warn-border); background: var(--finance-warn-bg); }
+.debt-hero-tile.warn strong { color: var(--finance-warn); }
+.debt-hero-tile.good { border-color: var(--finance-good-border); background: var(--finance-good-bg); }
+.debt-hero-tile.good strong { color: var(--finance-good); }
+
+.debt-tabs-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .debt-hero { grid-template-columns: minmax(0, 1fr); }
+  .debt-hero-tile { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: 10px; }
+  .debt-hero-tile > span { grid-column: 1; }
+  .debt-hero-tile strong { grid-column: 2; grid-row: 1 / span 2; text-align: right; }
+  .debt-hero-tile small { grid-column: 1; }
+  .debt-tabs-head .primary-btn { flex: 1 1 100%; }
 }

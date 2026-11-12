@@ -1,17 +1,18 @@
-import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+﻿import { Suspense, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from '../authContext';
 import { tools, ToolIcon, HOME_USER_NAME_KEY, mapFirebaseAuthError } from '../app/shared';
 import type { ToolDefinition } from '../app/shared';
 
+import { recordRecentTool, toggleFavoriteSlug, toolSlug, useQuickAccess } from '../quickAccess';
 import { CalendarReminderHost } from './CalendarReminderHost';
 import { CommandPalette } from './CommandPalette';
-import { Modal } from './Modal';
 import { lazyPage, PageFallback, preloadAllPages, RouteErrorBoundary } from './RouteLoading';
 import { useToast } from './Toast';
 
 // Route pages are code-split; each loads the first time its route is opened.
-const AhmetGptPage = lazyPage(() => import('../pages/AhmetGptPage'), 'AhmetGptPage');
+const AyarlarPage = lazyPage(() => import('../pages/AyarlarPage'), 'AyarlarPage');
+const AhmetGptPage =lazyPage(() => import('../pages/AhmetGptPage'), 'AhmetGptPage');
 const ArsivPage = lazyPage(() => import('../pages/ArsivPage'), 'ArsivPage');
 const BackupsPage = lazyPage(() => import('../pages/BackupsPage'), 'BackupsPage');
 const CeviriPage = lazyPage(() => import('../pages/CeviriPage'), 'CeviriPage');
@@ -23,6 +24,14 @@ const KrediKartiGecikmePage = lazyPage(() => import('../pages/FinancePages'), 'K
 const TaksitliNakitAvansPage = lazyPage(() => import('../pages/FinancePages'), 'TaksitliNakitAvansPage');
 const DebtPlannerPage = lazyPage(() => import('../pages/DebtPlannerPage'), 'DebtPlannerPage');
 const AltinDovizPage = lazyPage(() => import('../pages/AltinDovizPage'), 'AltinDovizPage');
+const ParaPage = lazyPage(() => import('../pages/ParaPage'), 'ParaPage');
+const YatirimPage = lazyPage(() => import('../pages/YatirimPage'), 'YatirimPage');
+const AliskanliklarPage = lazyPage(() => import('../pages/AliskanliklarPage'), 'AliskanliklarPage');
+const HatirlaticilarPage = lazyPage(() => import('../pages/HatirlaticilarPage'), 'HatirlaticilarPage');
+const TariflerPage = lazyPage(() => import('../pages/TariflerPage'), 'TariflerPage');
+const AlisverisPage = lazyPage(() => import('../pages/AlisverisPage'), 'AlisverisPage');
+const SeyahatPage = lazyPage(() => import('../pages/SeyahatPage'), 'SeyahatPage');
+const HediyelerPage = lazyPage(() => import('../pages/HediyelerPage'), 'HediyelerPage');
 const MetinAnalizPage = lazyPage(() => import('../pages/MetinAnalizPage'), 'MetinAnalizPage');
 const NotDefteriPage = lazyPage(() => import('../pages/NotDefteriPage'), 'NotDefteriPage');
 const OrtalamaPage = lazyPage(() => import('../pages/OrtalamaPage'), 'OrtalamaPage');
@@ -34,6 +43,7 @@ const TtsPage = lazyPage(() => import('../pages/TtsPage'), 'TtsPage');
 const ROUTE_DATA_KEY_PREFIXES: Record<string, string[]> = {
   '/home': ['@HomeScreen:', '@TakvimScreen:', '@Settings:', '@Sinema:list', '@Kitaplik:books'],
   '/yedekler': [],
+  '/ayarlar': [],
   '/takvim': ['@TakvimScreen:', '@Settings:'],
   '/ortalama': ['@OrtalamaApp:'],
   '/tts': ['@TtsScreen:'],
@@ -44,8 +54,16 @@ const ROUTE_DATA_KEY_PREFIXES: Record<string, string[]> = {
   '/kredi-karti-asgari': ['@Finance:'],
   '/kredi-karti-gecikme': ['@Finance:'],
   '/taksitli-nakit-avans': ['@Finance:'],
-  '/borc-hesaplayici': ['@Finance:debtPlanner'],
+  '/borc-hesaplayici': ['@Finance:debtPlanner', '@Money:'],
   '/altin-doviz': ['@Wallet:'],
+  '/para': ['@Money:', '@Finance:debtPlanner'],
+  '/yatirim': [],
+  '/aliskanliklar': ['@Habits:'],
+  '/hatirlaticilar': ['@Reminders:'],
+  '/tarifler': ['@Recipes:', '@Shopping:'],
+  '/alisveris': ['@Shopping:', '@Recipes:'],
+  '/seyahat': ['@Travel:'],
+  '/hediyeler': ['@Gifts:', '@TakvimScreen:fixedAnnualEvents'],
   '/ceviri': ['@CeviriScreen:'],
   '/ahmetgpt': ['@AhmetGPT:'],
   '/notdefteri': ['@AhmetApp:notesArray', '@AhmetApp:notesTrash'],
@@ -59,7 +77,7 @@ const REMOUNT_IGNORED_KEYS = new Set(['@HomeScreen:draft', '@AhmetApp:notesDraft
 const APP_TITLE = "Ahmet's Web";
 // Must match the sidebar/drawer breakpoint in responsive.css.
 const COMPACT_LAYOUT_QUERY = '(max-width: 1100px)';
-const NAV_GROUPS: NonNullable<ToolDefinition['group']>[] = ['Günlük', 'Medya', 'Dil', 'Hesap', 'Veri'];
+const NAV_GROUPS: NonNullable<ToolDefinition['group']>[] = ['Günlük', 'Yaşam', 'Medya', 'Dil', 'Hesap', 'Veri'];
 const navSections = [
   ...NAV_GROUPS.map((label) => ({ label, items: tools.filter((tool) => tool.group === label) })),
   { label: 'Diğer', items: tools.filter((tool) => !tool.group || !NAV_GROUPS.includes(tool.group)) },
@@ -71,7 +89,7 @@ const matchesCompactLayout = () => typeof window !== 'undefined' && typeof windo
 const isAnyModalOpen = () => Boolean(document.querySelector('.ui-modal-backdrop, .inline-modal-overlay'));
 
 export function ProtectedLayout() {
-  const { user, loading, logout, resetPassword, syncNow, syncing, dataChange, updateProfileName, lastSyncAt, pendingSyncCount, syncError, isOnline, emailVerified, sendVerificationEmail, refreshEmailVerification } = useAuth();
+  const { user, loading, logout, syncNow, syncing, dataChange, lastSyncAt, pendingSyncCount, syncError, isOnline, emailVerified, sendVerificationEmail, refreshEmailVerification } = useAuth();
   const [verifyBusy, setVerifyBusy] = useState(false);
   const { showToast } = useToast();
   const location = useLocation();
@@ -102,14 +120,54 @@ export function ProtectedLayout() {
 
   const [paletteOpen, setPaletteOpen] = useState(false);
 
-  const [nameDialogOpen, setNameDialogOpen] = useState(false);
-  const [nameDraft, setNameDraft] = useState('');
-  const [nameError, setNameError] = useState('');
-  const [nameSaving, setNameSaving] = useState(false);
-  const nameInputRef = useRef<HTMLInputElement | null>(null);
-
-  const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
-  const [passwordSending, setPasswordSending] = useState(false);
+  // Sidebar: favourites on top (user order); each group sorted by most recently used (device-local list).
+  // The order only changes when the recent list changes, i.e. after a route change, never mid-click.
+  const { favoriteTools, favoriteSet, recentSlugs } = useQuickAccess();
+  const recentRank = new Map(recentSlugs.map((slug, index) => [slug, index]));
+  const sortedNavSections = navSections.map((section) => ({
+    ...section,
+    items: section.items
+      .map((tool, index) => ({ tool, index, rank: tool.path === '/home' ? -1 : (recentRank.get(toolSlug(tool.path)) ?? Infinity) }))
+      .sort((a, b) => (a.rank === b.rank ? a.index - b.index : a.rank - b.rank))
+      .map((entry) => entry.tool),
+  }));
+  const renderNavItem = (tool: ToolDefinition) => {
+    const active = location.pathname === tool.path;
+    const slug = toolSlug(tool.path);
+    const canPin = tool.path !== '/home';
+    const pinned = favoriteSet.has(slug);
+    return (
+      <div key={tool.path} className="nav-item">
+        <Link
+          to={tool.path}
+          className={active ? 'nav-link active' : 'nav-link'}
+          aria-current={active ? 'page' : undefined}
+          onClick={() => setNavOpen(false)}
+        >
+          <span className="nav-link-head">
+            <span className="nav-link-icon"><ToolIcon name={tool.icon} className="tool-icon" /></span>
+            <span className="nav-link-title">{tool.title}</span>
+          </span>
+          <span className="nav-link-description">{tool.description}</span>
+        </Link>
+        {canPin ? (
+          <button
+            type="button"
+            className={pinned ? 'nav-star active' : 'nav-star'}
+            aria-pressed={pinned}
+            aria-label={pinned ? `${tool.title} favorilerden kaldır` : `${tool.title} favorilere ekle`}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              toggleFavoriteSlug(slug);
+            }}
+          >
+            {pinned ? '★' : '☆'}
+          </button>
+        ) : null}
+      </div>
+    );
+  };
 
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent) => {
@@ -137,6 +195,10 @@ export function ProtectedLayout() {
   // New page: start at the top and close the drawer / account menu (not on first load, so a
   // browser reload keeps its restored scroll position).
   const lastPathnameRef = useRef(location.pathname);
+  // Recently used tools: device-local, never synced.
+  useEffect(() => {
+    recordRecentTool(location.pathname);
+  }, [location.pathname]);
   useEffect(() => {
     if (lastPathnameRef.current === location.pathname) return;
     lastPathnameRef.current = location.pathname;
@@ -205,41 +267,10 @@ export function ProtectedLayout() {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [user]);
 
-  // Runs after Modal's own focus handling, so the name field gets focus.
-  useEffect(() => {
-    if (!nameDialogOpen) return;
-    nameInputRef.current?.focus();
-    nameInputRef.current?.select();
-  }, [nameDialogOpen]);
-
   const openPalette = () => {
     setNavOpen(false);
     setAccountMenuOpen(false);
     setPaletteOpen(true);
-  };
-
-  const openPasswordDialog = () => {
-    setAccountMenuOpen(false);
-    if (!user?.email?.trim()) {
-      showToast({ message: 'Şifre değiştirme bağlantısı için oturum e-postası bulunamadı.', tone: 'error' });
-      return;
-    }
-    setPasswordDialogOpen(true);
-  };
-
-  const handlePasswordChange = async () => {
-    const email = user?.email?.trim();
-    if (!email || passwordSending) return;
-    setPasswordSending(true);
-    try {
-      await resetPassword(email);
-      setPasswordDialogOpen(false);
-      showToast({ message: 'Şifre değiştirme bağlantısı e-posta adresinize gönderildi.', tone: 'success' });
-    } catch (error: unknown) {
-      showToast({ message: mapFirebaseAuthError(error), tone: 'error' });
-    } finally {
-      setPasswordSending(false);
-    }
   };
 
   const handleLogout = async () => {
@@ -251,33 +282,6 @@ export function ProtectedLayout() {
     }
   };
 
-  const openNameDialog = () => {
-    setAccountMenuOpen(false);
-    setNameDraft(localStorage.getItem(HOME_USER_NAME_KEY) || user?.displayName || '');
-    setNameError('');
-    setNameDialogOpen(true);
-  };
-
-  const handleProfileNameChange = async (event: FormEvent) => {
-    event.preventDefault();
-    if (nameSaving) return;
-    const normalizedName = nameDraft.trim().replace(/\s+/g, ' ');
-    if (!normalizedName) {
-      setNameError('Ad alanı boş olamaz.');
-      return;
-    }
-
-    setNameSaving(true);
-    try {
-      await updateProfileName(normalizedName);
-      setNameDialogOpen(false);
-      showToast({ message: 'Adınız güncellendi.', tone: 'success' });
-    } catch (error: unknown) {
-      setNameError(error instanceof Error ? error.message : 'Adınız güncellenemedi.');
-    } finally {
-      setNameSaving(false);
-    }
-  };
 
   if (loading) {
     return <div className="centered">Yükleniyor...</div>;
@@ -328,27 +332,16 @@ export function ProtectedLayout() {
           <kbd>{isMacPlatform ? '⌘ K' : 'Ctrl K'}</kbd>
         </button>
         <nav className="sidebar-nav" aria-label="Araçlar">
-          {navSections.map((section) => (
+          {favoriteTools.length > 0 ? (
+            <div className="sidebar-nav-group" role="group" aria-label="Favoriler">
+              <div className="sidebar-section-label" aria-hidden="true">Favoriler</div>
+              {favoriteTools.map(renderNavItem)}
+            </div>
+          ) : null}
+          {sortedNavSections.map((section) => (
             <div key={section.label} className="sidebar-nav-group" role="group" aria-label={section.label}>
               <div className="sidebar-section-label" aria-hidden="true">{section.label}</div>
-              {section.items.map((tool) => {
-                const active = location.pathname === tool.path;
-                return (
-                  <Link
-                    key={tool.path}
-                    to={tool.path}
-                    className={active ? 'nav-link active' : 'nav-link'}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => setNavOpen(false)}
-                  >
-                    <span className="nav-link-head">
-                      <span className="nav-link-icon"><ToolIcon name={tool.icon} className="tool-icon" /></span>
-                      <span className="nav-link-title">{tool.title}</span>
-                    </span>
-                    <span className="nav-link-description">{tool.description}</span>
-                  </Link>
-                );
-              })}
+              {section.items.map(renderNavItem)}
             </div>
           ))}
         </nav>
@@ -382,8 +375,7 @@ export function ProtectedLayout() {
                 <div className="account-menu-panel">
                   <div className="account-menu-name">{localStorage.getItem(HOME_USER_NAME_KEY) || user?.displayName || 'Ad belirlenmedi'}</div>
                   <div className="account-menu-email">{user?.email || 'Oturum açık'}</div>
-                  <button onClick={openNameDialog} className="account-menu-item">Adı Düzenle</button>
-                  <button onClick={openPasswordDialog} className="account-menu-item">Şifre Değiştir</button>
+                  <Link to="/ayarlar" className="account-menu-item" onClick={() => { setAccountMenuOpen(false); setNavOpen(false); }}>Ayarlar</Link>
                   <button onClick={() => void handleLogout()} className="account-menu-item danger">Çıkış Yap</button>
                 </div>
               ) : null}
@@ -443,6 +435,7 @@ export function ProtectedLayout() {
                 <Route path="/" element={<Navigate to="/home" replace />} />
                 <Route path="/home" element={<HomePage />} />
                 <Route path="/yedekler" element={<BackupsPage />} />
+                <Route path="/ayarlar" element={<AyarlarPage />} />
                 <Route path="/takvim" element={<TakvimPage />} />
                 <Route path="/arsiv" element={<ArsivPage />} />
                 <Route path="/ortalama" element={<OrtalamaPage />} />
@@ -456,6 +449,14 @@ export function ProtectedLayout() {
                 <Route path="/taksitli-nakit-avans" element={<TaksitliNakitAvansPage />} />
                 <Route path="/borc-hesaplayici" element={<DebtPlannerPage />} />
                 <Route path="/altin-doviz" element={<AltinDovizPage />} />
+                <Route path="/para" element={<ParaPage />} />
+                <Route path="/yatirim" element={<YatirimPage />} />
+                <Route path="/aliskanliklar" element={<AliskanliklarPage />} />
+                <Route path="/hatirlaticilar" element={<HatirlaticilarPage />} />
+                <Route path="/tarifler" element={<TariflerPage />} />
+                <Route path="/alisveris" element={<AlisverisPage />} />
+                <Route path="/seyahat" element={<SeyahatPage />} />
+                <Route path="/hediyeler" element={<HediyelerPage />} />
                 <Route path="/ceviri" element={<CeviriPage />} />
                 <Route path="/ahmetgpt" element={<AhmetGptPage />} />
                 <Route path="/notdefteri" element={<NotDefteriPage />} />
@@ -469,58 +470,6 @@ export function ProtectedLayout() {
       <CalendarReminderHost />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
 
-      <Modal
-        open={nameDialogOpen}
-        title="Adı Düzenle"
-        onClose={() => {
-          if (!nameSaving) setNameDialogOpen(false);
-        }}
-        disableBackdropClose
-      >
-        <form id="profile-name-form" className="account-dialog-form" onSubmit={(event) => void handleProfileNameChange(event)}>
-          <label className="account-dialog-field">
-            <span>Ana sayfada görünecek adınız</span>
-            <input
-              ref={nameInputRef}
-              type="text"
-              className="text-input"
-              value={nameDraft}
-              maxLength={60}
-              autoComplete="name"
-              onChange={(event) => {
-                setNameDraft(event.target.value);
-                if (nameError) setNameError('');
-              }}
-              aria-invalid={nameError ? true : undefined}
-            />
-          </label>
-          {nameError ? <p className="account-dialog-error" role="alert">{nameError}</p> : null}
-          <div className="ui-modal-actions">
-            <button type="button" className="secondary-btn" onClick={() => setNameDialogOpen(false)} disabled={nameSaving}>Vazgeç</button>
-            <button type="submit" className="primary-btn" disabled={nameSaving}>{nameSaving ? 'Kaydediliyor...' : 'Kaydet'}</button>
-          </div>
-        </form>
-      </Modal>
-
-      <Modal
-        open={passwordDialogOpen}
-        title="Şifre Değiştir"
-        onClose={() => {
-          if (!passwordSending) setPasswordDialogOpen(false);
-        }}
-        actions={
-          <>
-            <button type="button" className="secondary-btn" onClick={() => setPasswordDialogOpen(false)} disabled={passwordSending}>Vazgeç</button>
-            <button type="button" className="primary-btn" onClick={() => void handlePasswordChange()} disabled={passwordSending}>
-              {passwordSending ? 'Gönderiliyor...' : 'Bağlantıyı Gönder'}
-            </button>
-          </>
-        }
-      >
-        <p className="muted">
-          Şifre değiştirme bağlantısı <strong>{user.email}</strong> adresine gönderilecek. E-postadaki bağlantıyla yeni şifreni belirleyebilirsin.
-        </p>
-      </Modal>
     </div>
   );
 }

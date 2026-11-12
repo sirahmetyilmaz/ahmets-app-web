@@ -15,6 +15,29 @@
   flex-wrap: wrap;
 }
 
+.archive-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.archive-search-row .archive-search-input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.archive-result-count {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.archive-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+
 .archive-chip-count {
   display: inline-flex;
   align-items: center;

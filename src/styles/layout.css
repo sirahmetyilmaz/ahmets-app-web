@@ -1052,3 +1052,34 @@ button:disabled {
   align-items: center;
   gap: 10px;
 }
+
+/* Sidebar favourites: star toggle overlaid on each nav item (a button cannot nest inside the link). */
+.nav-item { position: relative; min-width: 0; }
+.nav-item > .nav-link { padding-right: 44px; }
+.nav-star {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #9aa4b2;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
+}
+.nav-item:hover .nav-star,
+.nav-item:focus-within .nav-star,
+.nav-star.active { opacity: 1; }
+.nav-star:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.nav-star.active { color: #f5c542; }
+@media (hover: none) {
+  .nav-star { opacity: 1; width: 36px; height: 36px; top: 6px; right: 6px; }
+}

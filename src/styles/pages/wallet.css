@@ -191,9 +191,94 @@
   font-variant-numeric: tabular-nums;
 }
 
+.wallet-sale-basis {
+  display: block;
+  color: var(--text-soft);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.wallet-amount-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Value history chart */
+.wallet-chart-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.wallet-chart-readout strong {
+  color: var(--text-main);
+  font-size: var(--fs-xl);
+  font-variant-numeric: tabular-nums;
+}
+
+.wallet-chart {
+  position: relative;
+  min-width: 0;
+  height: 180px;
+  border-radius: var(--radius-md);
+  touch-action: pan-y;
+  cursor: crosshair;
+}
+
+.wallet-chart:focus-visible {
+  outline: 2px solid var(--wallet-gold);
+  outline-offset: 2px;
+}
+
+.wallet-chart svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.wallet-chart-dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border: 2px solid var(--bg-soft, #111);
+  border-radius: 50%;
+  background: var(--wallet-gold);
+  pointer-events: none;
+}
+
+.wallet-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--text-soft);
+  font-size: var(--fs-sm);
+}
+
+.wallet-chart-legend strong {
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+
+.wallet-chart-legend strong.finance-tone-good { color: var(--finance-good); }
+.wallet-chart-legend strong.finance-tone-bad { color: var(--finance-bad); }
+
+.wallet-chart-legend small {
+  color: var(--text-dim);
+}
+
 @media (max-width: 560px) {
   .wallet-holding {
     padding: 10px 12px;
+  }
+
+  .wallet-chart {
+    height: 150px;
   }
 
   .wallet-holding-main {

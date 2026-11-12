@@ -349,10 +349,8 @@
 
 .tts-speed-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  padding-bottom: 2px;
 }
 
 .tts-speed-chip {
@@ -529,7 +527,19 @@
 
 .tts-library-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+.tts-resume-chip {
+  justify-self: start;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.14);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .tts-bookmark-item {
