@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Modal } from '../../components/Modal';
 import { normalizeCinemaRating, normalizeDurationByCategory } from '../../app/shared';
 import type { CinemaItem } from '../../app/shared';
@@ -23,11 +23,13 @@ import {
   normalizeProgressNumber,
   readCinemaProgress,
   searchTmdb,
+  type CinemaPersonCredit,
   type CinemaProgress,
   type CinemaProvider,
   type CinemaTmdbDetails,
   type TmdbSearchResult,
 } from './cinemaModel';
+import { CinemaPersonView, type CinemaPersonTarget } from './CinemaPersonView';
 
 export type CinemaDetailsModalProps = {
   item: CinemaItem | null;
@@ -39,6 +41,12 @@ export type CinemaDetailsModalProps = {
   onCycleStatus: (item: CinemaItem) => void;
   /** Series episode progress (undefined clears it). */
   onSetProgress: (item: CinemaItem, progress: CinemaProgress | undefined, message?: string) => void;
+  /** The whole list (to show which of a director's / actor's works are already in it). */
+  allItems: CinemaItem[];
+  /** Opens another item's details (from a director / actor panel). */
+  onOpenItem: (item: CinemaItem) => void;
+  /** Adds a work as "İzleyeceğim" in one tap (undoable by the page). */
+  onQuickAdd: (credit: CinemaPersonCredit) => void;
 };
 
 /** A safe external link: https only (TMDb data is not trusted to carry other schemes). */
@@ -67,8 +75,10 @@ function ProviderRow({ label, providers }: { label: string; providers: CinemaPro
   );
 }
 
-export function CinemaDetailsModal({ item, onClose, onPatch, onNoteUnmountCommit, onEdit, onCycleStatus, onSetProgress }: CinemaDetailsModalProps) {
+export function CinemaDetailsModal({ item, onClose, onPatch, onNoteUnmountCommit, onEdit, onCycleStatus, onSetProgress, allItems, onOpenItem, onQuickAdd }: CinemaDetailsModalProps) {
   const [state, setState] = useState<DetailsState>({ phase: 'idle' });
+  /** Director / actor panel shown in place of the details (back returns to them). */
+  const [person, setPerson] = useState<CinemaPersonTarget | null>(null);
   const [ratingDraft, setRatingDraft] = useState('');
   const [ratingError, setRatingError] = useState('');
   const [seasonDraft, setSeasonDraft] = useState('');
@@ -103,6 +113,7 @@ export function CinemaDetailsModal({ item, onClose, onPatch, onNoteUnmountCommit
     setMatchOpen(false);
     setMatchQuery(itemRef.current?.title || '');
     setMatchState({ loading: false, message: '', results: [] });
+    setPerson(null);
   }, [itemId]);
 
   const loadedRef = useRef<CinemaTmdbDetails | null>(null);
@@ -231,6 +242,46 @@ export function CinemaDetailsModal({ item, onClose, onPatch, onNoteUnmountCommit
     item.startedAt ? `Başladı: ${formatCinemaDate(item.startedAt)}` : '',
     item.finishedAt ? `Bitti: ${formatCinemaDate(item.finishedAt)}` : '',
   ].filter(Boolean).join(' · ');
+
+  if (person) {
+    return (
+      <Modal
+        open
+        title={person.name}
+        onClose={onClose}
+        className="sn-modal sn-details-modal"
+        actions={(
+          <>
+            <button type="button" className="secondary-btn sn-btn" onClick={() => setPerson(null)}>‹ {item.title}</button>
+            <button type="button" className="primary-btn sn-btn" onClick={onClose}>Kapat</button>
+          </>
+        )}
+      >
+        <CinemaPersonView
+          target={person}
+          items={allItems}
+          onOpenItem={(next) => {
+            if (next.id === item.id) setPerson(null);
+            else onOpenItem(next);
+          }}
+          onQuickAdd={onQuickAdd}
+        />
+      </Modal>
+    );
+  }
+
+  const personButton = (entry: { id?: number; name: string }, role: CinemaPersonTarget['role'], children: React.ReactNode, className: string) => (
+    entry.id ? (
+      <button
+        type="button"
+        className={`${className} sn-person-link`}
+        onClick={() => setPerson({ id: entry.id as number, name: entry.name, role })}
+        title={`${entry.name}: listendeki ve diğer işleri`}
+      >
+        {children}
+      </button>
+    ) : <span className={className}>{children}</span>
+  );
 
   return (
     <Modal
@@ -456,17 +507,41 @@ export function CinemaDetailsModal({ item, onClose, onPatch, onNoteUnmountCommit
                 {formatTmdbLength(details) ? <span><span className="sn-label">Süre</span> {formatTmdbLength(details)}</span> : null}
                 {details.genres.length ? <span><span className="sn-label">Tür</span> {details.genres.join(', ')}</span> : null}
               </div>
+              {details.directors.length ? (
+                <div className="sn-cast">
+                  <span className="sn-label">{details.tmdbType === 'tv' ? (details.directors.length > 1 ? 'Yaratıcılar' : 'Yaratıcı') : (details.directors.length > 1 ? 'Yönetmenler' : 'Yönetmen')}</span>
+                  <ul>
+                    {details.directors.map((director) => (
+                      <li key={`${director.id || director.name}`}>
+                        {personButton(director, 'director', (
+                          <>
+                            {director.profileUrl ? <img src={director.profileUrl} alt="" loading="lazy" /> : <span className="sn-cast-fallback" aria-hidden="true">{director.name.slice(0, 1)}</span>}
+                            <span><strong>{director.name}</strong><small>{details.tmdbType === 'tv' ? 'Yaratıcı' : 'Yönetmen'}</small></span>
+                          </>
+                        ), 'sn-cast-entry')}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
               {details.cast.length ? (
                 <div className="sn-cast">
                   <span className="sn-label">Oyuncular</span>
                   <ul>
-                    {details.cast.map((person) => (
-                      <li key={`${person.name}-${person.character || ''}`}>
-                        {person.profileUrl ? <img src={person.profileUrl} alt="" loading="lazy" /> : <span className="sn-cast-fallback" aria-hidden="true">{person.name.slice(0, 1)}</span>}
-                        <span><strong>{person.name}</strong>{person.character ? <small>{person.character}</small> : null}</span>
+                    {details.cast.map((castMember) => (
+                      <li key={`${castMember.name}-${castMember.character || ''}`}>
+                        {personButton(castMember, 'cast', (
+                          <>
+                            {castMember.profileUrl ? <img src={castMember.profileUrl} alt="" loading="lazy" /> : <span className="sn-cast-fallback" aria-hidden="true">{castMember.name.slice(0, 1)}</span>}
+                            <span><strong>{castMember.name}</strong>{castMember.character ? <small>{castMember.character}</small> : null}</span>
+                          </>
+                        ), 'sn-cast-entry')}
                       </li>
                     ))}
                   </ul>
+                  {details.cast.some((castMember) => castMember.id) || details.directors.some((director) => director.id) ? (
+                    <span className="sn-hint">Bir isme dokun: listendeki ve diğer işleri.</span>
+                  ) : null}
                 </div>
               ) : null}
               <div className="sn-providers">

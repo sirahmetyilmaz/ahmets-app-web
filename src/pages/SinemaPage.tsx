@@ -49,6 +49,7 @@ import {
   type CinemaSort,
   type CinemaSuggestion,
   type CinemaUiPrefs,
+  type CinemaPersonCredit,
 } from './sinema/cinemaModel';
 
 const MEDIA_PAGE_SIZE = 40;
@@ -566,6 +567,39 @@ export function SinemaPage() {
     });
   };
 
+  /** One-tap "+ İzleyeceğim" from a director / actor panel; undoable while the item is untouched. */
+  const quickAddCredit = (credit: CinemaPersonCredit) => {
+    const category = credit.tmdbType === 'tv' ? 'Dizi' : 'Film';
+    const existing = findExisting({ title: credit.title, category, year: credit.year, tmdbId: credit.tmdbId, tmdbType: credit.tmdbType } as CinemaSuggestion);
+    if (existing) {
+      showToast({ message: `“${existing.title}” zaten listende (${existing.status}).`, tone: 'info' });
+      return;
+    }
+    const now = Date.now();
+    const added = normalizeCinemaItem({
+      id: `${now}`,
+      createdAt: now,
+      title: credit.title,
+      category,
+      year: credit.year,
+      coverUrl: credit.posterUrl,
+      tmdbId: credit.tmdbId,
+      tmdbType: credit.tmdbType,
+      status: 'İzleyeceğim',
+    });
+    if (!added) return;
+    setItems((prev) => [added, ...prev]);
+    showToast({
+      message: `“${added.title}” İzleyeceğim listesine eklendi.`,
+      tone: 'success',
+      action: {
+        label: 'Geri al',
+        // Only removes it if nothing was changed on it since (never drops later edits).
+        onAction: () => setItems((prev) => prev.filter((entry) => entry.id !== added.id || JSON.stringify(entry) !== JSON.stringify(added))),
+      },
+    });
+  };
+
   // Stable card actions (cards are memoized); handlers read the latest list through refs.
   const handlersRef = useRef({ setStatus, clearDates, openDateModal, deleteItemsWithUndo, patchItem, advanceEpisode });
   handlersRef.current = { setStatus, clearDates, openDateModal, deleteItemsWithUndo, patchItem, advanceEpisode };
@@ -732,6 +766,9 @@ export function SinemaPage() {
           onEdit={(item) => setEntry({ open: true, editing: itemsRef.current.find((entryItem) => entryItem.id === item.id) || item, prefill: null })}
           onCycleStatus={(item) => setStatus(item, nextCinemaStatus(item.status))}
           onSetProgress={setProgress}
+          allItems={items}
+          onOpenItem={(item) => setDetailsId(item.id)}
+          onQuickAdd={quickAddCredit}
         />
       ) : null}
 

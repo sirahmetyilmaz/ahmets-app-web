@@ -792,10 +792,22 @@ const handleTmdbDetails = async (request, env) => {
       episodeRuntime: Number.isFinite(episodeRuntime) && episodeRuntime > 0 ? episodeRuntime : undefined,
       genres: (Array.isArray(data.genres) ? data.genres : []).map((genre) => String(genre?.name || '')).filter(Boolean),
       cast: castSource.slice(0, 5).map((person) => ({
+        id: Number.isInteger(person?.id) && person.id > 0 ? person.id : undefined,
         name: String(person?.name || ''),
         character: String(person?.character || '').trim() || undefined,
         profileUrl: tmdbImageUrl(person?.profile_path, 'w185'),
       })).filter((person) => person.name),
+      // Films: credited directors. Series: creators (TV crews list per-episode directors only).
+      directors: (mediaType === 'tv'
+        ? (Array.isArray(data.created_by) ? data.created_by : [])
+        : (Array.isArray(data.credits?.crew) ? data.credits.crew : []).filter((person) => person?.job === 'Director'))
+        .slice(0, 3)
+        .map((person) => ({
+          id: Number.isInteger(person?.id) && person.id > 0 ? person.id : undefined,
+          name: String(person?.name || ''),
+          profileUrl: tmdbImageUrl(person?.profile_path, 'w185'),
+        }))
+        .filter((person) => person.name),
       posterUrl: tmdbImageUrl(data.poster_path, 'w342'),
       backdropUrl: tmdbImageUrl(data.backdrop_path, 'w780'),
       voteAverage: typeof data.vote_average === 'number' ? data.vote_average : undefined,
@@ -855,6 +867,96 @@ const handleTmdbSearch = async (request, env) => {
       .filter((row) => row && row.tmdbId > 0 && row.title)
       .slice(0, 12);
     return withCors(json({ results }), request, env);
+  } catch {
+    return withCors(json({ message: 'TMDb servisine bağlanılamadı.' }, { status: 502 }), request, env);
+  }
+};
+
+// --- /tmdb/person: one person's filmography (Sinema "director / actor" panel) ---------------------
+// role=director → films they directed + series they created; role=cast → acting roles (talk shows,
+// news and "Self" appearances left out). Deduplicated, most popular first, capped.
+const TMDB_TALK_NEWS_GENRES = new Set([10763, 10767]);
+const PERSON_CREDIT_LIMIT = 150;
+
+const handleTmdbPerson = async (request, env) => {
+  const authError = await ensureAuthorized(request, env);
+  if (authError) return authError;
+  if (request.method !== 'GET') {
+    return withCors(json({ message: 'Method not allowed' }, { status: 405 }), request, env);
+  }
+  if (!String(env.TMDB_API_KEY || '').trim() && !String(env.TMDB_READ_TOKEN || '').trim()) {
+    return withCors(json({ message: 'TMDb API key eksik.' }, { status: 500 }), request, env);
+  }
+  const url = new URL(request.url);
+  const personId = String(url.searchParams.get('id') || '').trim();
+  const role = String(url.searchParams.get('role') || '').trim();
+  if (!TMDB_ID_PATTERN.test(personId)) {
+    return withCors(json({ message: 'id parametresi geçersiz.' }, { status: 400 }), request, env);
+  }
+  if (role !== 'director' && role !== 'cast') {
+    return withCors(json({ message: 'role parametresi director veya cast olmalı.' }, { status: 400 }), request, env);
+  }
+  try {
+    const result = await tmdbGetJson(env, `/person/${personId}`, { language: 'tr-TR', append_to_response: 'combined_credits' });
+    if (!result.ok) {
+      if (result.status === 404) {
+        return withCors(json({ message: 'Kişi bulunamadı.', notFound: true }, { status: 404 }), request, env);
+      }
+      return tmdbUpstreamError(result, request, env);
+    }
+    const data = result.payload || {};
+    const credits = data.combined_credits || {};
+    const source = role === 'director'
+      ? (Array.isArray(credits.crew) ? credits.crew : []).filter((row) => (
+        (row?.media_type === 'movie' && row?.job === 'Director') || (row?.media_type === 'tv' && (row?.job === 'Creator' || row?.job === 'Director'))
+      ))
+      : (Array.isArray(credits.cast) ? credits.cast : []).filter((row) => {
+        if (row?.media_type !== 'movie' && row?.media_type !== 'tv') return false;
+        const genres = Array.isArray(row?.genre_ids) ? row.genre_ids : [];
+        if (genres.some((genre) => TMDB_TALK_NEWS_GENRES.has(genre))) return false;
+        return !/\b(self|himself|herself|kendisi)\b/i.test(String(row?.character || ''));
+      });
+
+    const byKey = new Map();
+    source.forEach((row) => {
+      const mediaType = row.media_type;
+      const id = Number(row.id);
+      if (!Number.isInteger(id) || id <= 0) return;
+      const key = `${mediaType}:${id}`;
+      const date = String((mediaType === 'tv' ? row.first_air_date : row.release_date) || '');
+      const existing = byKey.get(key);
+      const label = String((role === 'director' ? row.job : row.character) || '').trim().slice(0, 80) || undefined;
+      if (existing) {
+        if (label && !existing.roles.includes(label) && existing.roles.length < 3) existing.roles.push(label);
+        return;
+      }
+      byKey.set(key, {
+        tmdbId: id,
+        tmdbType: mediaType,
+        title: String((mediaType === 'tv' ? row.name : row.title) || '').slice(0, 200),
+        originalTitle: String((mediaType === 'tv' ? row.original_name : row.original_title) || '').slice(0, 200) || undefined,
+        year: /^\d{4}/.test(date) ? date.slice(0, 4) : undefined,
+        posterUrl: tmdbImageUrl(row.poster_path, 'w185'),
+        voteAverage: typeof row.vote_average === 'number' ? row.vote_average : undefined,
+        popularity: typeof row.popularity === 'number' ? row.popularity : 0,
+        roles: label ? [label] : [],
+      });
+    });
+    const items = [...byKey.values()]
+      .filter((item) => item.title)
+      .sort((a, b) => b.popularity - a.popularity)
+      .slice(0, PERSON_CREDIT_LIMIT);
+
+    return withCors(json({
+      person: {
+        id: Number(personId),
+        name: String(data.name || '').slice(0, 120),
+        profileUrl: tmdbImageUrl(data.profile_path, 'w185'),
+        knownFor: String(data.known_for_department || '').slice(0, 40) || undefined,
+      },
+      role,
+      credits: items,
+    }), request, env);
   } catch {
     return withCors(json({ message: 'TMDb servisine bağlanılamadı.' }, { status: 502 }), request, env);
   }
@@ -1147,6 +1249,10 @@ export default {
 
     if (url.pathname === '/tmdb/search') {
       return handleTmdbSearch(request, env);
+    }
+
+    if (url.pathname === '/tmdb/person') {
+      return handleTmdbPerson(request, env);
     }
 
     if (url.pathname === '/card-rates') {

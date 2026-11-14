@@ -1106,6 +1106,190 @@
   white-space: nowrap;
 }
 
+/* ---------- Director line + clickable cast (opens the person panel) ---------- */
+
+.sn-cast-entry,
+.sn-cast li > .sn-cast-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.sn-cast-entry > span:last-child {
+  display: grid;
+  min-width: 0;
+  font-size: 13px;
+}
+
+button.sn-person-link {
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.sn-person-link:hover {
+  background: var(--surface-3);
+}
+
+button.sn-person-link:hover strong,
+button.sn-director.sn-person-link:hover {
+  color: var(--accent-warm);
+}
+
+.sn-directors {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.sn-director-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.sn-director {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+button.sn-director.sn-person-link {
+  margin: -4px -6px;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+
+/* ---------- Person panel (director / actor filmography) ---------- */
+
+.sn-person {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.sn-person-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sn-person-head img,
+.sn-person-head .sn-cast-fallback {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+}
+
+.sn-person-head strong {
+  font-size: 18px;
+}
+
+.sn-person-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sn-person-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: var(--surface-1);
+  color: var(--text-main);
+  font: inherit;
+  text-align: left;
+}
+
+button.sn-person-row:hover {
+  background: var(--surface-3);
+}
+
+.sn-person-row img,
+.sn-person-row .sn-result-fallback {
+  flex: none;
+  width: 34px;
+  height: 50px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--surface-3);
+}
+
+.sn-person-row-text {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.sn-person-row-text strong {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-person-row-text small {
+  color: var(--text-soft);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sn-person-row-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.sn-status-pill.static {
+  cursor: default;
+}
+
+.sn-status-pill.static::after {
+  content: none;
+}
+
+.sn-person-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-main);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sn-person-chevron {
+  margin-left: auto;
+  color: var(--text-dim);
+}
+
 .sn-providers {
   display: grid;
   gap: 8px;
