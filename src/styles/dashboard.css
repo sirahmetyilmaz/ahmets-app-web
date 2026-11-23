@@ -1972,6 +1972,19 @@ a.home-btn {
 
 .st-block { padding: 14px 18px; }
 .st-block + .st-block { border-top: 1px solid var(--border-subtle); }
+
+.st-delete { display: grid; gap: 12px; }
+.st-delete p { margin: 0; font-size: var(--fs-sm); line-height: 1.55; }
+.st-delete-warn { color: var(--text-main); }
+.st-delete-warn strong { color: var(--danger); }
+.st-delete-hint { color: var(--text-soft); }
+.st-delete-hint a { color: var(--accent); font-weight: 600; }
+.st-delete-check { display: flex; gap: 10px; align-items: flex-start; font-size: var(--fs-sm); cursor: pointer; }
+.st-delete-check input { flex: none; width: 17px; height: 17px; margin: 2px 0 0; accent-color: var(--danger); }
+.st-delete-field { display: grid; gap: 6px; max-width: 320px; font-size: var(--fs-sm); color: var(--text-soft); }
+.st-delete .st-error.st-delete-msg { padding: 0; }
+.st-delete-msg { color: var(--text-soft); }
+.st-delete-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .st-subtitle { margin: 0 0 10px; font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-soft); }
 .st-empty { color: var(--text-soft); font-size: var(--fs-sm); }
 

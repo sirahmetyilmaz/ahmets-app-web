@@ -35,6 +35,7 @@ export function LoginPage() {
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [acceptedLegal, setAcceptedLegal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const location = useLocation();
@@ -51,6 +52,10 @@ export function LoginPage() {
     setInfo('');
     if (mode === 'register' && !userName.trim()) {
       setError('Ana sayfada görünecek adınızı yazın.');
+      return;
+    }
+    if (mode === 'register' && !acceptedLegal) {
+      setError('Kayıt için Aydınlatma Metni ve Kullanım Koşulları onayını işaretleyin.');
       return;
     }
     submittingRef.current = true;
@@ -166,6 +171,16 @@ export function LoginPage() {
                 <button type="button" className="eye-btn" onClick={() => setShowPassword((prev) => !prev)} aria-label={showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}>{eyeIcon}</button>
               </div>
             </div>
+            {!isLogin ? (
+              <label className="auth-consent">
+                <input type="checkbox" checked={acceptedLegal} onChange={(e) => setAcceptedLegal(e.target.checked)} />
+                <span>
+                  <a href={`${import.meta.env.BASE_URL}gizlilik`} target="_blank" rel="noopener noreferrer">Aydınlatma Metni</a>’ni okudum ve{' '}
+                  <a href={`${import.meta.env.BASE_URL}kosullar`} target="_blank" rel="noopener noreferrer">Kullanım Koşulları</a>’nı kabul ediyorum.
+                  Girdiğim verilerin (ilaç gibi sağlıkla ilgili bilgiler dahil) hizmet için yurt dışındaki sunucularda işlenmesine açık rıza veriyorum.
+                </span>
+              </label>
+            ) : null}
             {error ? <div className="error auth-message" role="alert">{error}</div> : null}
             {info ? <div className="ok" role="status">{info}</div> : null}
             <button type="submit" className="primary-btn full auth-submit" disabled={isSubmitting} aria-busy={isSubmitting}>
@@ -173,6 +188,9 @@ export function LoginPage() {
             </button>
             {!isLogin ? <p className="auth-hint">Kayıttan sonra e-postana bir doğrulama bağlantısı gelecek.</p> : null}
           </form>
+          <p className="auth-legal-links">
+            <Link to="/gizlilik">Gizlilik</Link> · <Link to="/kosullar">Kullanım Koşulları</Link>
+          </p>
         </div>
 
         <div className="auth-showcase">

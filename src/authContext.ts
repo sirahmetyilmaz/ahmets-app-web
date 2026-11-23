@@ -23,6 +23,8 @@ export interface AuthContextValue {
   /** Reloads the user and the token; true when the e-mail is now verified. */
   refreshEmailVerification: () => Promise<boolean>;
   logout: () => Promise<void>;
+  /** Re-checks the password, deletes all cloud data + the Firebase account, then wipes this browser. Irreversible. */
+  deleteAccount: (password: string, onProgress?: (deleted: number, total: number) => void) => Promise<void>;
   syncNow: () => Promise<void>;
   updateProfileName: (userName: string) => Promise<void>;
 }

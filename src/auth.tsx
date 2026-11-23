@@ -1,6 +1,9 @@
 import {
+  EmailAuthProvider,
   User,
   createUserWithEmailAndPassword,
+  deleteUser,
+  reauthenticateWithCredential,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -11,6 +14,7 @@ import {
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 
+import { deleteUserCloudData } from './accountDeletionCore';
 import { AuthContext, type AuthContextValue } from './authContext';
 import { collapseBuiltInSpecialDaysForList, resolveBuiltInSpecialDaysForYears } from './builtInSpecialDays';
 import { auth, db, firebaseEnabled } from './firebase';
@@ -25,6 +29,7 @@ import {
   updateCloudBaseHashes,
   fetchCloudValuesForKeys,
   fetchLegacyAppDataSnapshot,
+  getAccountDataLocations,
   fetchModularCloudSnapshot,
   hasSnapshotData,
   hashStorageValue,
@@ -363,6 +368,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Uploads and hydrations run one at a time; an overlapping hydration could otherwise read the
   // cloud before an upload commits and then roll the device back to that older value.
   const syncLockRef = useRef<Promise<unknown>>(Promise.resolve());
+  // While the account is being deleted no sync may start, or it would re-upload the data.
+  const deletingRef = useRef(false);
 
   const withSyncLock = <T,>(task: () => Promise<T>): Promise<T> => {
     const run = syncLockRef.current.then(task, task);
@@ -457,12 +464,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const runManagedSync = (targetUserId?: string, options?: UploadOptions) => {
     const activeUserId = targetUserId ?? userRef.current?.uid;
-    if (!activeUserId) return Promise.resolve(false);
+    if (!activeUserId || deletingRef.current) return Promise.resolve(false);
     return withSyncLock(() => performUpload(activeUserId, options));
   };
 
   const scheduleManagedSync = (reason: string) => {
-    if (!userRef.current || suppressAutoSyncRef.current) return;
+    if (!userRef.current || suppressAutoSyncRef.current || deletingRef.current) return;
     clearAutoSyncTimeout();
     autoSyncTimeoutRef.current = window.setTimeout(() => {
       autoSyncTimeoutRef.current = null;
@@ -559,6 +566,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Concurrent triggers (interval, tab focus, manual button) share one hydration run per account.
   const hydrateLocalFromCloudIfNeeded = (uid: string, options?: { automatic?: boolean }) => {
+    if (deletingRef.current) return Promise.resolve();
     if (hydrationRef.current?.uid === uid) return hydrationRef.current.promise;
     if (options?.automatic && Date.now() - lastHydratedAtRef.current < MIN_AUTO_HYDRATION_INTERVAL_MS) {
       return Promise.resolve();
@@ -743,6 +751,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         }
         await signOut(auth);
+      },
+      deleteAccount: async (password, onProgress) => {
+        const currentUser = auth?.currentUser;
+        if (!auth || !db || !currentUser?.email) throw new Error('Hesap silmek için oturum gerekli.');
+        if (!navigator.onLine) throw new Error('Hesap silmek için internet bağlantısı gerekli.');
+        // Wrong password stops here, before anything is touched.
+        await reauthenticateWithCredential(currentUser, EmailAuthProvider.credential(currentUser.email, password));
+        const firestore = db;
+        deletingRef.current = true;
+        clearAutoSyncTimeout();
+        try {
+          // Waits for a sync already in flight, then deletes.
+          await withSyncLock(() => deleteUserCloudData(firestore, currentUser.uid, getAccountDataLocations(), onProgress));
+          await deleteUser(currentUser);
+        } catch (error) {
+          deletingRef.current = false;
+          // The cloud copy may be partly gone: this device still has everything, so mark it all
+          // pending and upload it back.
+          SYNC_STORAGE_KEYS.forEach((key) => {
+            if (localStorage.getItem(key) !== null) markPendingSyncKey(key);
+          });
+          setPendingSyncCount(readPendingSyncKeys().size);
+          void runManagedSync(currentUser.uid, { reason: 'account-delete-rollback' });
+          throw error;
+        }
+        // Account is gone: wipe this browser's copy too.
+        suppressAutoSyncRef.current = true;
+        try {
+          localStorage.clear();
+        } finally {
+          suppressAutoSyncRef.current = false;
+          deletingRef.current = false;
+        }
+        setPendingSyncCount(0);
+        setLastSyncAt(null);
       },
       syncNow: async () => {
         if (!user) return;

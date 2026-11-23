@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../authContext';
 import { useToast } from '../components/Toast';
 import { HOME_USER_NAME_KEY, mapFirebaseAuthError, ToolIcon, WEATHER_CITY_KEY, WEATHER_DISTRICT_KEY, WEATHER_NEIGHBORHOOD_KEY } from '../app/shared';
+import { LEGAL_CONTROLLER } from '../legal/legalTexts';
 import { moveFavoriteSlug, quickTools, toggleFavoriteSlug, toolSlug, useQuickAccess } from '../quickAccess';
 
 /** One settings card with a title and an optional short description. */
@@ -270,6 +271,120 @@ function QuickAccessSettings() {
   );
 }
 
+/** Gizlilik ve yasal: public legal pages + how to exercise KVKK rights. */
+function LegalSettings() {
+  return (
+    <SettingsCard id="st-legal" title="Gizlilik ve yasal">
+      <SettingsRow label="Aydınlatma Metni" value="Hangi verilerin neden işlendiği ve hakların">
+        <Link to="/gizlilik" className="st-btn">Oku</Link>
+      </SettingsRow>
+      <SettingsRow label="Kullanım Koşulları">
+        <Link to="/kosullar" className="st-btn">Oku</Link>
+      </SettingsRow>
+      <SettingsRow label="Veri talepleri" value={`Verilerinle ilgili talepler için: ${LEGAL_CONTROLLER.email}`}>
+        <a href={`mailto:${LEGAL_CONTROLLER.email}`} className="st-btn">E-posta gönder</a>
+      </SettingsRow>
+    </SettingsCard>
+  );
+}
+
+const describeDeleteError = (error: unknown) => {
+  const code = (error as { code?: string })?.code || '';
+  if (code.includes('auth/invalid-credential') || code.includes('auth/wrong-password')) return 'Şifre hatalı.';
+  if (code.startsWith('auth/')) return mapFirebaseAuthError(error);
+  if (code === 'unavailable') return 'Sunucuya ulaşılamadı; internet bağlantını kontrol edip tekrar dene.';
+  return error instanceof Error && !code ? error.message : 'Hesap silinemedi. Verilerin bu cihazda duruyor ve tekrar buluta yükleniyor; biraz sonra yeniden dene.';
+};
+
+/** Hesabı sil: open panel → backup hint → understand checkbox + password → final confirm. */
+function DeleteAccountSettings() {
+  const { deleteAccount } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [understood, setUnderstood] = useState(false);
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState('');
+  const [error, setError] = useState('');
+
+  const close = () => {
+    setOpen(false);
+    setUnderstood(false);
+    setPassword('');
+    setError('');
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    if (!understood) {
+      setError('Devam etmek için onay kutusunu işaretle.');
+      return;
+    }
+    if (!password) {
+      setError('Şifreni yaz.');
+      return;
+    }
+    if (!window.confirm('Son onay: hesabın ve bütün verilerin kalıcı olarak silinecek. Bu geri alınamaz. Silinsin mi?')) return;
+    setBusy(true);
+    setError('');
+    setProgress('Şifre kontrol ediliyor...');
+    try {
+      await deleteAccount(password, (deleted, total) => setProgress(`Veriler siliniyor... ${deleted}/${total}`));
+      // The auth listener sends the (now signed-out) browser to the login page.
+    } catch (deleteError: unknown) {
+      setError(describeDeleteError(deleteError));
+      setProgress('');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SettingsCard id="st-delete" title="Hesabı sil">
+      {!open ? (
+        <SettingsRow label="Hesabımı sil" value="Hesabın ve buluttaki bütün verilerin kalıcı olarak silinir">
+          <button type="button" className="st-btn st-btn-danger" onClick={() => setOpen(true)}>Hesabımı sil</button>
+        </SettingsRow>
+      ) : (
+        <form className="st-block st-delete" onSubmit={(event) => void submit(event)}>
+          <p className="st-delete-warn">
+            Bu işlem <strong>geri alınamaz</strong>. Notların, takvimin, listelerin, finans kayıtların, ilaç kayıtların, sohbetlerin ve
+            buluttaki yedeklerin dahil her şey silinir; bu tarayıcıdaki kopya da temizlenir. Diğer cihazlarında oturum kapanır.
+          </p>
+          <p className="st-delete-hint">
+            Önce verilerinin bir kopyasını almak istersen <Link to="/yedekler">Yedekler</Link> sayfasından indirebilirsin.
+          </p>
+          <label className="st-delete-check">
+            <input type="checkbox" checked={understood} disabled={busy} onChange={(event) => setUnderstood(event.target.checked)} />
+            <span>Hesabımın ve bütün verilerimin kalıcı olarak silineceğini anlıyorum.</span>
+          </label>
+          <label className="st-delete-field">
+            <span>Şifren</span>
+            <input
+              className="text-input st-input"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              disabled={busy}
+              onChange={(event) => {
+                setPassword(event.target.value);
+                if (error) setError('');
+              }}
+            />
+          </label>
+          {error ? <p className="st-error st-delete-msg" role="alert">{error}</p> : null}
+          {progress && !error ? <p className="st-delete-msg" role="status">{progress}</p> : null}
+          <div className="st-delete-actions">
+            <button type="button" className="st-btn" disabled={busy} onClick={close}>Vazgeç</button>
+            <button type="submit" className="st-btn st-btn-danger" disabled={busy || !understood || !password}>
+              {busy ? 'Siliniyor...' : 'Hesabımı kalıcı olarak sil'}
+            </button>
+          </div>
+        </form>
+      )}
+    </SettingsCard>
+  );
+}
+
 export function AyarlarPage() {
   return (
     <div className="settings-page">
@@ -277,6 +392,8 @@ export function AyarlarPage() {
       <SyncSettings />
       <PersonalSettings />
       <QuickAccessSettings />
+      <LegalSettings />
+      <DeleteAccountSettings />
     </div>
   );
 }
