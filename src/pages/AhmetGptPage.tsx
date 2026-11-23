@@ -39,6 +39,24 @@ const getErrorMessage = (status: number, serverMessage: string) => {
 
 const displayName = (name?: string) => (!name || name === NEW_CHAT_SENTINEL_NAME ? 'Yeni Sohbet' : name);
 
+/** AI service picker: "auto" tries Gemini → Groq → OpenRouter. A per-device choice (never synced). */
+type AiProviderChoice = 'auto' | 'gemini' | 'groq' | 'openrouter';
+const AI_PROVIDER_KEY = 'ui:aiProvider';
+const AI_PROVIDER_OPTIONS: Array<{ id: AiProviderChoice; label: string }> = [
+  { id: 'auto', label: 'Otomatik' },
+  { id: 'gemini', label: 'Gemini' },
+  { id: 'groq', label: 'Groq' },
+  { id: 'openrouter', label: 'OpenRouter' },
+];
+const readAiProvider = (): AiProviderChoice => {
+  try {
+    const stored = localStorage.getItem(AI_PROVIDER_KEY);
+    return AI_PROVIDER_OPTIONS.some((option) => option.id === stored) ? (stored as AiProviderChoice) : 'auto';
+  } catch {
+    return 'auto';
+  }
+};
+
 export function AhmetGptPage() {
   const { showToast } = useToast();
   const [chats, setChats] = useState<Record<string, ChatSession>>(() => loadJson<Record<string, ChatSession>>(CHATS_STORAGE_KEY, {}));
@@ -49,6 +67,31 @@ export function AhmetGptPage() {
     return pickMostRecentChatId(initialChats);
   });
   const [input, setInput] = useState('');
+  const [aiProvider, setAiProvider] = useState<AiProviderChoice>(readAiProvider);
+  // Which services the Worker has keys for (null until known; then unconfigured ones are marked).
+  const [providerAvailability, setProviderAvailability] = useState<Record<string, boolean> | null>(null);
+  useEffect(() => {
+    if (!AI_CHAT_API_URL) return;
+    let alive = true;
+    fetchWithWorkerAuth(AI_CHAT_API_URL, { method: 'GET' })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { providers?: Array<{ id: string; available: boolean }> } | null) => {
+        if (!alive || !Array.isArray(payload?.providers)) return;
+        setProviderAvailability(Object.fromEntries(payload.providers.map((entry) => [entry.id, Boolean(entry.available)])));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const chooseAiProvider = (next: AiProviderChoice) => {
+    setAiProvider(next);
+    try {
+      localStorage.setItem(AI_PROVIDER_KEY, next);
+    } catch {
+      // device-local preference only
+    }
+  };
   // Chat whose reply is loading (one request at a time); "yazıyor…" is shown only there.
   const [loadingChatId, setLoadingChatId] = useState<string | null>(null);
   const isLoading = loadingChatId !== null;
@@ -176,6 +219,7 @@ export function AhmetGptPage() {
         },
         body: JSON.stringify({
           model: OPENROUTER_MODEL,
+          provider: aiProvider,
           messages: buildRequestMessages(messages, HIDDEN_ROLE_PROMPT),
           temperature: 0.7,
           max_tokens: 2048,
@@ -188,7 +232,15 @@ export function AhmetGptPage() {
       }
       const content = String(payload?.content || payload?.choices?.[0]?.message?.content || '').trim();
       if (!content) throw new Error('Boş yanıt döndü. Tekrar dene.');
-      const botMessage: AhmetMessage = { id: `${Date.now()}-gemini`, text: content, sender: 'gemini', timestamp: Date.now() };
+      const botMessage: AhmetMessage = {
+        id: `${Date.now()}-gemini`,
+        text: content,
+        sender: 'gemini',
+        timestamp: Date.now(),
+        ...(typeof payload?.provider === 'string' ? { provider: payload.provider } : {}),
+        ...(typeof payload?.providerLabel === 'string' ? { providerLabel: payload.providerLabel } : {}),
+        ...(typeof payload?.model === 'string' ? { model: payload.model.slice(0, 80) } : {}),
+      };
       setChats((prev) => {
         const current = prev[chatId];
         if (!current) return prev;
@@ -454,12 +506,33 @@ export function AhmetGptPage() {
               <span className="gpt-avatar" aria-hidden="true">A</span>
               <div>
                 <strong>{displayName(currentChat?.name)}</strong>
-                <span>{isWaitingHere ? 'AhmetGPT yazıyor…' : 'AhmetGPT • ücretsiz model'}</span>
+                <span>{isWaitingHere ? 'AhmetGPT yazıyor…' : 'AhmetGPT • ücretsiz modeller'}</span>
               </div>
             </div>
-            {currentChat && currentChat.messages.length > 0 ? (
-              <button type="button" className="gpt-head-btn" onClick={startNewChat}>+ Yeni</button>
-            ) : null}
+            <div className="gpt-head-actions">
+              <label className="gpt-provider">
+                <span className="gpt-provider-label">Servis</span>
+                <select
+                  className="text-input gpt-provider-select"
+                  value={aiProvider}
+                  onChange={(event) => chooseAiProvider(event.target.value as AiProviderChoice)}
+                  aria-label="Yapay zekâ servisi"
+                  title="Otomatik: Gemini → Groq → OpenRouter sırasıyla dener, biri olmazsa sonrakine geçer."
+                >
+                  {AI_PROVIDER_OPTIONS.map((option) => {
+                    const unavailable = option.id !== 'auto' && providerAvailability !== null && providerAvailability[option.id] === false;
+                    return (
+                      <option key={option.id} value={option.id}>
+                        {option.label}{unavailable ? ' (ayarlı değil)' : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+              {currentChat && currentChat.messages.length > 0 ? (
+                <button type="button" className="gpt-head-btn" onClick={startNewChat}>+ Yeni</button>
+              ) : null}
+            </div>
           </div>
           <div className="chat-messages gpt-messages" ref={messagesRef} onScroll={handleMessagesScroll} aria-live="polite">
             {currentMessages.length === 0 && !isWaitingHere ? (
@@ -486,7 +559,12 @@ export function AhmetGptPage() {
                     <ChatMarkdown text={message.text} onCopyCode={(code) => void copyToClipboard(code, 'Kod kopyalandı.')} />
                   )}
                   <div className="gpt-bubble-meta">
-                    <small>{new Date(message.timestamp).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</small>
+                    <small>
+                      {new Date(message.timestamp).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                      {message.sender !== 'user' && message.providerLabel ? (
+                        <span className="gpt-provider-tag" title={message.model || undefined}> · {message.providerLabel}</span>
+                      ) : null}
+                    </small>
                     {message.sender !== 'user' ? (
                       <button type="button" className="gpt-copy-btn" onClick={() => void copyToClipboard(message.text)}>Kopyala</button>
                     ) : null}
@@ -541,6 +619,11 @@ export function AhmetGptPage() {
               </button>
             )}
           </div>
+          <p className="gpt-privacy-note">
+            Yanıtlar ücretsiz yapay zekâ servislerinden (Google Gemini, Groq, OpenRouter) gelir; mesajların bu servislere iletilir
+            ve sağlayıcı tarafından saklanabilir veya model eğitiminde kullanılabilir. Kişisel, sağlık, finans veya başka hassas
+            bilgi yazma. Yanıtlar hatalı olabilir; önemli konularda doğrula.
+          </p>
         </div>
       </div>
       <Modal

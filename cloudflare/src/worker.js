@@ -327,17 +327,97 @@ const handleDeepL = async (request, env) => {
   return withCors(json(lastPayload, { status: lastStatus }), request, env);
 };
 
+// --- AhmetGPT providers -------------------------------------------------------------------------
+// Three free-tier services behind one OpenAI-compatible request shape. "auto" tries them in this
+// order and moves on when one fails (limit reached, busy, rejected key, empty answer). A provider
+// without its key (Worker secret) is simply skipped / reported as not configured. Model names are
+// Worker vars so a retired free model can be swapped without a code change.
+const AI_PROVIDER_ORDER = ['gemini', 'groq', 'openrouter'];
+const AI_PROVIDER_TIMEOUT_MS = 25000;
+
+const getAiProviders = (env) => {
+  const openRouterFallback = String(env.OPENROUTER_MODEL || 'openrouter/free').trim();
+  const openRouterAllowed = String(env.OPENROUTER_ALLOWED_MODELS || openRouterFallback)
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  return {
+    gemini: {
+      id: 'gemini',
+      label: 'Gemini',
+      key: String(env.GEMINI_API_KEY || '').trim(),
+      model: String(env.GEMINI_MODEL || 'gemini-2.5-flash').trim(),
+      url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+      headers: {},
+    },
+    groq: {
+      id: 'groq',
+      label: 'Groq',
+      key: String(env.GROQ_API_KEY || '').trim(),
+      model: String(env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim(),
+      url: 'https://api.groq.com/openai/v1/chat/completions',
+      headers: {},
+    },
+    openrouter: {
+      id: 'openrouter',
+      label: 'OpenRouter',
+      key: String(env.OPENROUTER_API_KEY || '').trim(),
+      model: openRouterAllowed.includes(openRouterFallback) ? openRouterFallback : (openRouterAllowed[0] || ''),
+      url: 'https://openrouter.ai/api/v1/chat/completions',
+      headers: { 'HTTP-Referer': getPrimaryAllowedOrigin(env), 'X-Title': 'Recto' },
+    },
+  };
+};
+
+/** One provider call. Never throws: { ok, content, status, message }. */
+const callAiProvider = async (provider, messages, temperature, maxTokens) => {
+  try {
+    const response = await fetch(provider.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${provider.key}`,
+        'Content-Type': 'application/json',
+        ...provider.headers,
+      },
+      body: JSON.stringify({ model: provider.model, messages, temperature, max_tokens: maxTokens }),
+      signal: AbortSignal.timeout(AI_PROVIDER_TIMEOUT_MS),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      // 401/403 here means OUR key for that service is rejected, never the user's session.
+      if (response.status === 401 || response.status === 403) {
+        console.warn(`${provider.label} rejected the API key`, response.status);
+        return { ok: false, status: 502, message: `${provider.label} şu an kullanılamıyor (sunucu anahtarı reddedildi).` };
+      }
+      const upstream = Array.isArray(payload) ? payload[0]?.error?.message : payload?.error?.message;
+      return { ok: false, status: response.status === 429 ? 429 : response.status >= 500 ? 502 : response.status, message: String(upstream || `${provider.label} isteği başarısız (${response.status})`).slice(0, 300) };
+    }
+    const content = String(payload?.choices?.[0]?.message?.content || '').trim();
+    if (!content) return { ok: false, status: 502, message: `${provider.label} boş yanıt döndürdü.` };
+    return { ok: true, content };
+  } catch (error) {
+    const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    return { ok: false, status: timedOut ? 504 : 502, message: timedOut ? `${provider.label} zamanında yanıt vermedi.` : `${provider.label} servisine bağlanılamadı.` };
+  }
+};
+
 const handleAiChat = async (request, env) => {
   const authError = await ensureAuthorized(request, env);
   if (authError) return authError;
+
+  const providers = getAiProviders(env);
+  // GET: which services are configured (for the app's service picker). No keys are returned.
+  if (request.method === 'GET') {
+    return withCors(json({
+      order: AI_PROVIDER_ORDER,
+      providers: AI_PROVIDER_ORDER.map((id) => ({ id, label: providers[id].label, model: providers[id].model, available: Boolean(providers[id].key && providers[id].model) })),
+    }), request, env);
+  }
   if (request.method !== 'POST') {
     return withCors(json({ message: 'Method not allowed' }, { status: 405 }), request, env);
   }
-
-  const openRouterApiKey = String(env.OPENROUTER_API_KEY || '').trim();
-  const fallbackModel = String(env.OPENROUTER_MODEL || 'openrouter/free').trim();
-  if (!openRouterApiKey) {
-    return withCors(json({ message: 'OpenRouter API key eksik.' }, { status: 500 }), request, env);
+  if (!AI_PROVIDER_ORDER.some((id) => providers[id].key && providers[id].model)) {
+    return withCors(json({ message: 'Yapay zekâ servisi yapılandırılmamış.' }, { status: 500 }), request, env);
   }
 
   const aiRateError = await ensureRateLimit(request, env, 'AI_RATE_LIMITER', 'ai-chat');
@@ -366,11 +446,10 @@ const handleAiChat = async (request, env) => {
     return withCors(json({ message: 'JSON body okunamadı.' }, { status: 400 }), request, env);
   }
 
-  const allowedModels = String(env.OPENROUTER_ALLOWED_MODELS || fallbackModel)
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
-  const model = allowedModels.includes(fallbackModel) ? fallbackModel : allowedModels[0];
+  const requestedProvider = typeof body?.provider === 'string' ? body.provider.trim() : 'auto';
+  if (requestedProvider !== 'auto' && !AI_PROVIDER_ORDER.includes(requestedProvider)) {
+    return withCors(json({ message: 'Geçersiz yapay zekâ servisi.' }, { status: 400 }), request, env);
+  }
   const rawMessages = Array.isArray(body?.messages) ? body.messages : [];
   const normalizedMessages = rawMessages.flatMap((message) => {
     const role = ['system', 'user', 'assistant'].includes(message?.role) ? message.role : null;
@@ -401,9 +480,6 @@ const handleAiChat = async (request, env) => {
   const requestedMaxTokens = typeof body?.max_tokens === 'number' ? body.max_tokens : 1024;
   const maxTokens = Math.min(2048, Math.max(128, Math.round(requestedMaxTokens)));
 
-  if (!model) {
-    return withCors(json({ message: 'İzin verilen bir yapay zekâ modeli yapılandırılmamış.' }, { status: 500 }), request, env);
-  }
   if (messages.length === 0) {
     return withCors(json({ message: 'Mesaj listesi boş.' }, { status: 400 }), request, env);
   }
@@ -411,43 +487,25 @@ const handleAiChat = async (request, env) => {
     return withCors(json({ message: 'Mesaj çok uzun. Lütfen daha kısa bir mesaj yazın.' }, { status: 413 }), request, env);
   }
 
-  try {
-    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${openRouterApiKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': getPrimaryAllowedOrigin(env),
-        'X-Title': 'Recto',
-      },
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature,
-        max_tokens: maxTokens,
-      }),
-    });
-
-    const payload = await response.json().catch(() => null);
-    if (!response.ok) {
-      // OpenRouter 401/403 means OUR API key is rejected, not the user's session: report it as an
-      // upstream (502) error so the apps do not treat it as a sign-in problem.
-      if (response.status === 401 || response.status === 403) {
-        console.warn('OpenRouter rejected the API key', response.status, payload?.error?.message || '');
-        return withCors(json({ message: 'Yapay zekâ servisi şu an kullanılamıyor (sunucu anahtarı reddedildi).' }, { status: 502 }), request, env);
-      }
-      return withCors(json({ message: payload?.error?.message || `OpenRouter isteği başarısız (${response.status})` }, { status: response.status }), request, env);
-    }
-
-    const content = String(payload?.choices?.[0]?.message?.content || '').trim();
-    if (!content) {
-      return withCors(json({ message: 'Model boş yanıt döndürdü.' }, { status: 502 }), request, env);
-    }
-
-    return withCors(json({ content }), request, env);
-  } catch {
-    return withCors(json({ message: 'OpenRouter servisine bağlanılamadı.' }, { status: 502 }), request, env);
+  const candidates = (requestedProvider === 'auto' ? AI_PROVIDER_ORDER : [requestedProvider])
+    .map((id) => providers[id])
+    .filter((provider) => provider.key && provider.model);
+  if (candidates.length === 0) {
+    return withCors(json({ message: `${providers[requestedProvider]?.label || 'Bu servis'} henüz ayarlanmadı. "Otomatik"i seç ya da başka bir servis dene.` }, { status: 503 }), request, env);
   }
+
+  let lastFailure = null;
+  for (const provider of candidates) {
+    const result = await callAiProvider(provider, messages, temperature, maxTokens);
+    if (result.ok) {
+      return withCors(json({ content: result.content, provider: provider.id, providerLabel: provider.label, model: provider.model }), request, env);
+    }
+    lastFailure = result;
+  }
+  const allFailed = candidates.length > 1;
+  return withCors(json({
+    message: allFailed ? 'Tüm yapay zekâ servisleri şu an yanıt vermiyor ya da limitleri doldu. Biraz sonra tekrar dene.' : lastFailure.message,
+  }, { status: allFailed ? 503 : lastFailure.status }), request, env);
 };
 
 const handleWeather = async (request, env) => {

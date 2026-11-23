@@ -224,6 +224,11 @@ export interface AhmetMessage {
   text: string;
   sender: 'user' | 'gemini';
   timestamp: number;
+  /** Which AI service answered (bot messages; absent on older messages). */
+  provider?: string;
+  /** Display name of that service, e.g. "Gemini". */
+  providerLabel?: string;
+  model?: string;
 }
 
 export interface ChatSession {
