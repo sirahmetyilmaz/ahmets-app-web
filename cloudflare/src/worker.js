@@ -335,7 +335,14 @@ const handleDeepL = async (request, env) => {
 const AI_PROVIDER_ORDER = ['gemini', 'groq', 'openrouter'];
 const AI_PROVIDER_TIMEOUT_MS = 25000;
 
+const parseModelList = (value, fallback) => {
+  const models = String(value || fallback).split(',').map((item) => item.trim()).filter(Boolean);
+  return models.length ? models : [fallback];
+};
+
 const getAiProviders = (env) => {
+  const geminiModels = parseModelList(env.GEMINI_MODEL, 'gemini-3.8-flash');
+  const groqModels = parseModelList(env.GROQ_MODEL, 'openai/gpt-oss-120b');
   const openRouterFallback = String(env.OPENROUTER_MODEL || 'openrouter/free').trim();
   const openRouterAllowed = String(env.OPENROUTER_ALLOWED_MODELS || openRouterFallback)
     .split(',')
@@ -346,7 +353,11 @@ const getAiProviders = (env) => {
       id: 'gemini',
       label: 'Gemini',
       key: String(env.GEMINI_API_KEY || '').trim(),
-      model: String(env.GEMINI_MODEL || 'gemini-2.5-flash').trim(),
+      model: geminiModels[0],
+      models: geminiModels,
+      // Gemini 3 models "think" first; that thinking eats max_tokens and time, which left the answer
+      // empty or timed out. Low effort keeps chat replies quick.
+      extraBody: { reasoning_effort: 'low' },
       url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
       headers: {},
     },
@@ -354,7 +365,8 @@ const getAiProviders = (env) => {
       id: 'groq',
       label: 'Groq',
       key: String(env.GROQ_API_KEY || '').trim(),
-      model: String(env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim(),
+      model: groqModels[0],
+      models: groqModels,
       url: 'https://api.groq.com/openai/v1/chat/completions',
       headers: {},
     },
@@ -379,7 +391,7 @@ const callAiProvider = async (provider, messages, temperature, maxTokens) => {
         'Content-Type': 'application/json',
         ...provider.headers,
       },
-      body: JSON.stringify({ model: provider.model, messages, temperature, max_tokens: maxTokens }),
+      body: JSON.stringify({ model: provider.model, messages, temperature, max_tokens: maxTokens, ...(provider.extraBody || {}) }),
       signal: AbortSignal.timeout(AI_PROVIDER_TIMEOUT_MS),
     });
     const payload = await response.json().catch(() => null);
@@ -387,7 +399,7 @@ const callAiProvider = async (provider, messages, temperature, maxTokens) => {
       // 401/403 here means OUR key for that service is rejected, never the user's session.
       if (response.status === 401 || response.status === 403) {
         console.warn(`${provider.label} rejected the API key`, response.status);
-        return { ok: false, status: 502, message: `${provider.label} şu an kullanılamıyor (sunucu anahtarı reddedildi).` };
+        return { ok: false, keyRejected: true, status: 502, message: `${provider.label} şu an kullanılamıyor (sunucu anahtarı reddedildi).` };
       }
       const upstream = Array.isArray(payload) ? payload[0]?.error?.message : payload?.error?.message;
       return { ok: false, status: response.status === 429 ? 429 : response.status >= 500 ? 502 : response.status, message: String(upstream || `${provider.label} isteği başarısız (${response.status})`).slice(0, 300) };
@@ -496,11 +508,19 @@ const handleAiChat = async (request, env) => {
 
   let lastFailure = null;
   for (const provider of candidates) {
-    const result = await callAiProvider(provider, messages, temperature, maxTokens);
-    if (result.ok) {
-      return withCors(json({ content: result.content, provider: provider.id, providerLabel: provider.label, model: provider.model }), request, env);
+    const models = provider.models?.length ? provider.models : [provider.model];
+    for (const model of models) {
+      const result = await callAiProvider({ ...provider, model }, messages, temperature, maxTokens);
+      if (result.ok) {
+        return withCors(json({ content: result.content, provider: provider.id, providerLabel: provider.label, model }), request, env);
+      }
+      lastFailure = result;
+      console.warn(`${provider.label} model ${model} failed`, result.status, result.message);
+      // A rejected key affects every model of that service: go to the next service. Anything else
+      // (retired model, used-up free quota, empty answer, timeout, outage) may be model-specific,
+      // so the next model of the same service is tried first.
+      if (result.keyRejected) break;
     }
-    lastFailure = result;
   }
   const allFailed = candidates.length > 1;
   return withCors(json({

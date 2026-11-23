@@ -33,7 +33,8 @@ const getErrorMessage = (status: number, serverMessage: string) => {
   if (status === 400) return serverMessage || 'İstek işlenemedi. Mesajı kısaltıp tekrar dene.';
   if (status === 401 || status === 403) return 'AhmetGPT için oturum doğrulanamadı. Çıkış yapıp tekrar giriş yapmayı dene.';
   if (status === 429) return 'Çok fazla istek gönderildi ya da ücretsiz modelin limiti doldu. Biraz bekleyip tekrar dene.';
-  if (status >= 500) return 'Yapay zekâ servisi şu an yanıt vermiyor. Biraz sonra tekrar dene.';
+  // The Worker explains which service failed (e.g. "Groq henüz ayarlanmadı"); show that when given.
+  if (status >= 500) return serverMessage || 'Yapay zekâ servisi şu an yanıt vermiyor. Biraz sonra tekrar dene.';
   return serverMessage || `İstek başarısız (${status}).`;
 };
 

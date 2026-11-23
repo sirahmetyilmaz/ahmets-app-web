@@ -10,6 +10,9 @@ ALLOWED_ORIGIN = "https://ahmetyilmaz.me"
 ALLOWED_ORIGINS = "https://ahmetyilmaz.me,http://localhost:4173,http://127.0.0.1:4173"
 OPENROUTER_MODEL = "openrouter/free"
 OPENROUTER_ALLOWED_MODELS = "openrouter/free"
+# Comma-separated, tried in order (the next one is used when a model is retired or its free quota is used up).
+GEMINI_MODEL = "gemini-3.8-flash,gemini-3.5-flash-lite"
+GROQ_MODEL = "openai/gpt-oss-120b,openai/gpt-oss-20b"
 FIREBASE_PROJECT_ID = "recto-app"
 # "1" = only accounts with a verified e-mail may use the Worker (translation, AI, film search, weather…).
 # Keep "0" until every real user has verified their e-mail in the apps.
