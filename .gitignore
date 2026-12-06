@@ -8,3 +8,10 @@ tsconfig.tsbuildinfo
 .dev.vars*
 !.dev.vars.example
 !.env.example
+
+# editor / AI assistant folders
+.vscode/
+.claude/
+.agents/
+CLAUDE.md
+AGENTS.md
