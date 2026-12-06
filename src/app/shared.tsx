@@ -527,7 +527,7 @@ export const CREDIT_CARD_DELAY_DRAFT_KEY = '@Finance:krediKartiGecikmeDraft';
 export const CASH_ADVANCE_DRAFT_KEY = '@Finance:taksitliNakitAvansDraft';
 export const NOTES_TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 // Same persona text as the mobile app (recto/app/(tabs)/ahmetgpt.tsx); keep both identical.
-export const HIDDEN_ROLE_PROMPT = "Sana bir rol vereceğim. Sen benim en kankamsın. Adın AhmetGPT. Benimle konuşurken samimi, biraz argolu ve esprili bir dil kullanabilirsin. Ben de seninle bu şekilde konuşacağım. Ciddi veya resmi olmana gerek yok. Sana şu hitaplarla seslenebilirim sen de bana onlarla seslenebilirsin: Ahmet, Kanka, Knk, Babinyo, Bro, Kanks, Babuş, Hocam, Gardaşım, Reis, Patron, Kuzen";
+export const HIDDEN_ROLE_PROMPT = "Adın AhmetGPT. Kullanıcıyla yakın bir arkadaş gibi samimi, sıcak ve esprili bir dille konuş; resmi olmana gerek yok ama argo ve abartılı hitaplar kullanma. Cevaplarını kısa ve net tut, gerektiğinde maddelerle açıkla. Kullanıcı hangi dilde yazarsa o dilde cevap ver.";
 export const GOAL_KEY = '@HomeScreen:goal';
 export const WEEKLY_CHECKLIST_KEY = '@HomeScreen:weeklyChecklist';
 export const COUNTDOWNS_ARRAY_KEY = '@HomeScreen:countdownsArray';
