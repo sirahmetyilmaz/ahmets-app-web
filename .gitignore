@@ -9,9 +9,5 @@ tsconfig.tsbuildinfo
 !.dev.vars.example
 !.env.example
 
-# editor / AI assistant folders
+# editor
 .vscode/
-.claude/
-.agents/
-CLAUDE.md
-AGENTS.md
