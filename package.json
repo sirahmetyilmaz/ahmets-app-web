@@ -31,16 +31,16 @@
   "main": "index.js",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sirahmetyilmaz/ahmet-web.git"
+    "url": "git+https://github.com/sirahmetyilmaz/ahmets-app-web.git"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "module",
   "bugs": {
-    "url": "https://github.com/sirahmetyilmaz/ahmet-web/issues"
+    "url": "https://github.com/sirahmetyilmaz/ahmets-app-web/issues"
   },
-  "homepage": "https://github.com/sirahmetyilmaz/ahmet-web#readme",
+  "homepage": "https://github.com/sirahmetyilmaz/ahmets-app-web#readme",
   "overrides": {
     "react-router": "8.3.0"
   }
