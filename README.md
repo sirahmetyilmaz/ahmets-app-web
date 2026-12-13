@@ -10,40 +10,57 @@ Takvim, notlar, film ve kitap listeleri, yapay zekâ sohbeti, çeviri ve 27 kü�
 ![Firebase](https://img.shields.io/badge/Firebase-Auth%20%2B%20Firestore-FFCA28?logo=firebase&logoColor=black)
 ![Cloudflare](https://img.shields.io/badge/Cloudflare-Pages%20%2B%20Workers-F38020?logo=cloudflare&logoColor=white)
 
-![Takvim](docs/screenshots/web-takvim.png)
-
 <table>
   <tr>
-    <td><img src="docs/screenshots/web-sinema.png" alt="Sinema"></td>
-    <td><img src="docs/screenshots/web-kitaplik.png" alt="Kitaplık"></td>
+    <td><img src="docs/screenshots/web-takvim.png" alt="Takvim" width="420"></td>
+    <td><img src="docs/screenshots/web-sinema.png" alt="Sinema" width="420"></td>
   </tr>
   <tr>
+    <td align="center">Takvim: ay, hafta, gün ve yaklaşan etkinlikler</td>
     <td align="center">Sinema: izleme listesi, istatistikler, TMDb/OMDb verisi</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/web-kitaplik.png" alt="Kitaplık" width="420"></td>
+    <td><img src="docs/screenshots/web-oyunlar.png" alt="Oyunlar" width="420"></td>
+  </tr>
+  <tr>
     <td align="center">Kitaplık: okuma listesi, kategoriler, kapak arama</td>
-  </tr>
-</table>
-
-![Oyunlar](docs/screenshots/web-oyunlar.png)
-
-<table>
-  <tr>
-    <td><img src="docs/screenshots/web-oyunlar-steam.png" alt="Steam hesapları"></td>
-    <td><img src="docs/screenshots/web-oyunlar-ne-oynasam.png" alt="Ne oynasam?"></td>
+    <td align="center">Oyunlar: liste, istatistikler, yakında çıkacaklar</td>
   </tr>
   <tr>
-    <td align="center">Steam: birden fazla hesap, arkadaş hesabında seçili oyunlar, istek listesi aktarımı</td>
-    <td align="center">Oyunlar: "Ne oynasam?" süre ve platforma göre öneri</td>
+    <td><img src="docs/screenshots/web-oyunlar-steam.png" alt="Steam hesapları" width="420"></td>
+    <td><img src="docs/screenshots/web-oyunlar-ne-oynasam.png" alt="Ne oynasam?" width="420"></td>
+  </tr>
+  <tr>
+    <td align="center">Steam: birden fazla hesap, saat ve istek listesi aktarımı</td>
+    <td align="center">Ne oynasam: süre ve platforma göre öneri</td>
   </tr>
 </table>
 
 Aynı hesap telefonda ([mobil repo](https://github.com/sirahmetyilmaz/ahmets-app-mobile)):
 
-<p>
-  <img src="docs/screenshots/mobil-anasayfa.png" alt="Mobil ana sayfa" width="180">
-  <img src="docs/screenshots/mobil-takvim.png" alt="Mobil takvim" width="180">
-  <img src="docs/screenshots/mobil-sinema.png" alt="Mobil sinema" width="180">
-  <img src="docs/screenshots/mobil-ceviri.png" alt="Mobil çeviri" width="180">
-</p>
+<table>
+  <tr>
+    <td><img src="docs/screenshots/mobil-anasayfa.png" alt="Ana sayfa" width="240"></td>
+    <td><img src="docs/screenshots/mobil-takvim.png" alt="Takvim" width="240"></td>
+    <td><img src="docs/screenshots/mobil-sinema.png" alt="Sinema" width="240"></td>
+  </tr>
+  <tr>
+    <td align="center">Ana sayfa ve günün odağı</td>
+    <td align="center">Takvim ve özel günler</td>
+    <td align="center">Sinema listesi ve istatistikler</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/mobil-ceviri.png" alt="Çeviri" width="240"></td>
+    <td><img src="docs/screenshots/mobil-ahmetgpt.png" alt="AhmetGPT" width="240"></td>
+    <td><img src="docs/screenshots/mobil-oyunlar.png" alt="Oyunlar" width="240"></td>
+  </tr>
+  <tr>
+    <td align="center">Çevrimdışı İngilizce-Türkçe sözlük</td>
+    <td align="center">AhmetGPT: çoklu model sohbet</td>
+    <td align="center">Oyunlar ve istatistikler</td>
+  </tr>
+</table>
 
 ## Neler var?
 
