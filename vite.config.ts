@@ -14,7 +14,9 @@ export default defineConfig(() => {
         output: {
           manualChunks(id) {
             if (!id.includes('node_modules')) return undefined;
-            if (id.includes('firebase')) return 'firebase';
+            // idb is needed by Firebase at startup; keeping it out of 'vendor' stops the whole vendor chunk
+            // (rrule etc., only used by the calendar) from being preloaded on every visit.
+            if (id.includes('firebase') || id.includes('/node_modules/idb/')) return 'firebase';
             if (id.includes('react') || id.includes('scheduler')) return 'react-vendor';
             return 'vendor';
           },

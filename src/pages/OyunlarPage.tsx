@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { loadJson, saveJson } from '../app/shared';
 import { isStoredArrayUnreadable, usePersistOnChange } from '../app/storageGuard';
 import { notifyStorageRestored, useStorageRestoreListener } from '../app/storageRestoreEvent';
@@ -201,9 +201,11 @@ export function OyunlarPage() {
   const statusFilter = prefs.statusFilter || 'all';
   const sortBy = prefs.sortBy || 'newest';
   const stats = useMemo(() => computeGameStats(games), [games]);
+  // Filtering a long list on every keystroke is deferred so typing stays smooth.
+  const deferredQuery = useDeferredValue(query);
   const visible = useMemo(
-    () => sortGames(games.filter((game) => (statusFilter === 'all' || game.status === statusFilter) && gameMatchesSearch(game, query)), sortBy),
-    [games, statusFilter, sortBy, query],
+    () => sortGames(games.filter((game) => (statusFilter === 'all' || game.status === statusFilter) && gameMatchesSearch(game, deferredQuery)), sortBy),
+    [games, statusFilter, sortBy, deferredQuery],
   );
   const missingCovers = useMemo(() => countGamesMissingCover(games), [games]);
   const upcoming = useMemo(() => listUpcomingGames(games), [games]);
@@ -397,6 +399,13 @@ export function OyunlarPage() {
     if (fresh.length) void syncFromIgdb(false);
   };
 
+  // Stable callbacks for the memoized cards; they always call the latest handlers.
+  const cardHandlersRef = useRef({ quickStatus, toggleFavorite });
+  cardHandlersRef.current = { quickStatus, toggleFavorite };
+  const openCard = useCallback((game: GameItem) => setDialog({ mode: 'edit', game }), []);
+  const statusCard = useCallback((game: GameItem, status: GameStatus) => cardHandlersRef.current.quickStatus(game, status), []);
+  const favoriteCard = useCallback((game: GameItem) => cardHandlersRef.current.toggleFavorite(game), []);
+
   const startPlaying = (game: GameItem) => {
     setPickerOpen(false);
     quickStatus(game, 'playing');
@@ -495,7 +504,7 @@ export function OyunlarPage() {
         ) : (
           <ul className="oy-grid">
             {visible.map((game) => (
-              <GameCard key={game.id} game={game} disabled={unreadable} onOpen={() => setDialog({ mode: 'edit', game })} onStatus={(status) => quickStatus(game, status)} onFavorite={() => toggleFavorite(game)} />
+              <GameCard key={game.id} game={game} disabled={unreadable} onOpen={openCard} onStatus={statusCard} onFavorite={favoriteCard} />
             ))}
           </ul>
         )}
@@ -536,12 +545,13 @@ function GameCover({ game, size = 'card' }: { game: Pick<GameItem, 'title' | 'co
   return <span className={`oy-cover oy-cover-${size} oy-cover-empty`} aria-hidden="true">{initials || '?'}</span>;
 }
 
-function GameCard({ game, disabled, onOpen, onStatus, onFavorite }: {
+/** Memoized: a status change or a search keystroke only re-renders the cards that changed. */
+const GameCard = memo(function GameCard({ game, disabled, onOpen, onStatus, onFavorite }: {
   game: GameItem;
   disabled: boolean;
-  onOpen: () => void;
-  onStatus: (status: GameStatus) => void;
-  onFavorite: () => void;
+  onOpen: (game: GameItem) => void;
+  onStatus: (game: GameItem, status: GameStatus) => void;
+  onFavorite: (game: GameItem) => void;
 }) {
   const meta = [game.year ? String(game.year) : '', game.platform || ''].filter(Boolean).join(' · ');
   const upcoming = isUpcomingGame(game);
@@ -554,7 +564,7 @@ function GameCard({ game, disabled, onOpen, onStatus, onFavorite }: {
       : (ttb ? `Bitirme ${formatTtb(ttb)}${game.hours ? ` · ${formatGameHours(game.hours)} oynadın` : ''}` : '');
   return (
     <li className="oy-card">
-      <button type="button" className="oy-card-main" onClick={onOpen} disabled={disabled} aria-label={`${game.title} — düzenle`}>
+      <button type="button" className="oy-card-main" onClick={() => onOpen(game)} disabled={disabled} aria-label={`${game.title} — düzenle`}>
         <GameCover game={game} />
         <span className="oy-card-body">
           <strong className="oy-card-title">
@@ -578,7 +588,7 @@ function GameCard({ game, disabled, onOpen, onStatus, onFavorite }: {
             aria-pressed={game.status === item.id}
             title={item.label}
             aria-label={item.label}
-            onClick={() => onStatus(item.id)}
+            onClick={() => onStatus(game, item.id)}
             disabled={disabled}
           >
             <StatusIcon status={item.id} />
@@ -590,7 +600,7 @@ function GameCard({ game, disabled, onOpen, onStatus, onFavorite }: {
           aria-pressed={Boolean(game.isFavorite)}
           title={game.isFavorite ? 'Favorilerden çıkar' : 'Favorilere ekle'}
           aria-label={game.isFavorite ? 'Favorilerden çıkar' : 'Favorilere ekle'}
-          onClick={onFavorite}
+          onClick={() => onFavorite(game)}
           disabled={disabled}
         >
           <svg viewBox="0 0 24 24" width="16" height="16" fill={game.isFavorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" aria-hidden="true">
@@ -600,7 +610,7 @@ function GameCard({ game, disabled, onOpen, onStatus, onFavorite }: {
       </div>
     </li>
   );
-}
+});
 
 const QUICK_STATUSES: { id: GameStatus; label: string }[] = [
   { id: 'playing', label: 'Oynuyorum' },
