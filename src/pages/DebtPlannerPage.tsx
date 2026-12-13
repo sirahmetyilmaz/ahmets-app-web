@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { loadJson, saveJson, ToolIcon } from '../app/shared';
 import { formatNumberTr, formatTry, parseIntegerStrict, parseLocaleNumber } from '../app/numberFormat';
 import { usePersistOnChange } from '../app/storageGuard';

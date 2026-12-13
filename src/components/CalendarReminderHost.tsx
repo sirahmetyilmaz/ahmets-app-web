@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { useAuth } from '../authContext';
 import { TAKVIM_EXTERNAL_CHANGE_EVENT } from '../pages/takvim/events';
 

@@ -1,5 +1,5 @@
 ﻿import { Suspense, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { useAuth } from '../authContext';
 import { tools, ToolIcon, HOME_USER_NAME_KEY, mapFirebaseAuthError } from '../app/shared';
 import type { ToolDefinition } from '../app/shared';

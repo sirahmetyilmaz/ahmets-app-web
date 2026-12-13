@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { ToolIcon } from '../../app/shared';
 import type { BookItem, CinemaItem } from '../../app/shared';
 import { HomeCard } from './HomeCard';

@@ -14,9 +14,9 @@
   },
   "dependencies": {
     "firebase": "^12.5.0",
-    "react": "^19.1.1",
-    "react-dom": "^19.1.1",
-    "react-router-dom": "^7.9.3",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "react-router": "^8.5.4",
     "rrule": "^2.8.1"
   },
   "devDependencies": {
@@ -40,8 +40,5 @@
   "bugs": {
     "url": "https://github.com/sirahmetyilmaz/ahmets-app-web/issues"
   },
-  "homepage": "https://github.com/sirahmetyilmaz/ahmets-app-web#readme",
-  "overrides": {
-    "react-router": "8.3.0"
-  }
+  "homepage": "https://github.com/sirahmetyilmaz/ahmets-app-web#readme"
 }

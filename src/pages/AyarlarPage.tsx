@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useAuth } from '../authContext';
 import { useToast } from '../components/Toast';
 import { HOME_USER_NAME_KEY, mapFirebaseAuthError, ToolIcon, WEATHER_CITY_KEY, WEATHER_DISTRICT_KEY, WEATHER_NEIGHBORHOOD_KEY } from '../app/shared';

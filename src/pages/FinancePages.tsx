@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { CASH_ADVANCE_DRAFT_KEY, CREDIT_CARD_DELAY_DRAFT_KEY, CREDIT_CARD_MIN_DRAFT_KEY, loadJson, saveJson } from '../app/shared';
 import { formatNumberTr, formatTry, parseDecimalNumber, parseIntegerStrict, parseLocaleNumber } from '../app/numberFormat';
 import { AmountInput } from '../components/AmountInput';

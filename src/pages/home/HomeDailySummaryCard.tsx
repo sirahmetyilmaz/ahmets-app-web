@@ -1,5 +1,5 @@
 import { useMemo, useState, type CSSProperties } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { loadJson, saveJson } from '../../app/shared';
 import { useToast } from '../../components/Toast';
 import { HABITS_KEY, countOn, normalizeHabitsState, setCount, tapHabit, todayItems, type Habit, type HabitsState } from '../habits/habitsCore';

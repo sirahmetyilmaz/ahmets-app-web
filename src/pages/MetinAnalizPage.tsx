@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { METIN_ANALIZ_TEXT_KEY, copyText } from '../app/shared';
 import { notifyStorageRestored, useStorageRestoreListener } from '../app/storageRestoreEvent';
 import { useToast } from '../components/Toast';

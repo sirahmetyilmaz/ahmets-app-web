@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { loadJson, saveJson } from '../app/shared';
 import { formatNumberTr, formatTry, parseLocaleNumber } from '../app/numberFormat';
 import { isStoredArrayUnreadable, usePersistOnChange } from '../app/storageGuard';
