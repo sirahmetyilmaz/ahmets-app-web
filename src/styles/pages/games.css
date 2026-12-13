@@ -221,10 +221,68 @@
   white-space: nowrap;
 }
 
-.oy-card-action {
-  justify-self: start;
-  margin: 0 12px 10px;
-  font-size: 12px;
+/* One-tap status switcher under each card */
+.oy-quick {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin: auto 10px 10px;
+}
+
+.oy-quick-btn {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-3);
+  color: var(--text-soft);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.oy-quick-btn:hover:not(:disabled) {
+  color: var(--text-main, #fff);
+  border-color: var(--border-strong, var(--border-subtle));
+}
+
+.oy-quick-btn:focus-visible {
+  outline: 2px solid var(--accent-warm);
+  outline-offset: 1px;
+}
+
+.oy-quick-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.oy-quick-btn[aria-pressed='true'] {
+  cursor: default;
+}
+
+.oy-quick-playing[aria-pressed='true'] {
+  border-color: var(--oy-playing-border);
+  background: var(--oy-playing-bg);
+  color: var(--oy-playing-text);
+}
+
+.oy-quick-backlog[aria-pressed='true'] {
+  border-color: var(--accent-warm);
+  background: rgba(247, 199, 122, 0.14);
+  color: var(--accent-warm);
+}
+
+.oy-quick-wishlist[aria-pressed='true'] {
+  border-color: var(--oy-wishlist-border);
+  background: var(--oy-wishlist-bg);
+  color: var(--oy-wishlist-text);
+}
+
+.oy-quick-played[aria-pressed='true'] {
+  border-color: var(--oy-played-border);
+  background: var(--oy-played-bg);
+  color: var(--oy-played-text);
 }
 
 /* ---------- Dialogs ---------- */

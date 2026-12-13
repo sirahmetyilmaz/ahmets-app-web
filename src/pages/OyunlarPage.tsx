@@ -174,8 +174,18 @@ export function OyunlarPage() {
     });
   };
 
+  /** One tap on a card: saved at once, with "Geri al" restoring the game exactly as it was. */
   const quickStatus = (game: GameItem, status: GameStatus) => {
-    setGames((current) => current.map((item) => (item.id === game.id ? applyGameStatus(item, status) : item)));
+    if (game.status === status) return;
+    setGames((current) => current.map((item) => (item.id === game.id ? { ...applyGameStatus(item, status), updatedAt: Date.now() } : item)));
+    showToast({
+      message: `“${game.title}” → ${statusLabel(status)}`,
+      tone: 'success',
+      action: {
+        label: 'Geri al',
+        onAction: () => applyUpdate((current) => current.map((item) => (item.id === game.id ? game : item))),
+      },
+    });
   };
 
   const pickFromSearch = (igdb: IgdbGame) => {
@@ -355,12 +365,41 @@ function GameCard({ game, disabled, onOpen, onStatus }: { game: GameItem; disabl
           </span>
         </span>
       </button>
-      {game.status === 'backlog' || game.status === 'wishlist' ? (
-        <button type="button" className="home-text-btn oy-card-action" onClick={() => onStatus('playing')} disabled={disabled}>Oynamaya başla</button>
-      ) : game.status === 'playing' ? (
-        <button type="button" className="home-text-btn oy-card-action" onClick={() => onStatus('played')} disabled={disabled}>Bitirdim</button>
-      ) : null}
+      <div className="oy-quick" role="group" aria-label={`${game.title}: durumu değiştir`}>
+        {QUICK_STATUSES.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`oy-quick-btn oy-quick-${item.id}`}
+            aria-pressed={game.status === item.id}
+            title={item.label}
+            aria-label={item.label}
+            onClick={() => onStatus(item.id)}
+            disabled={disabled}
+          >
+            <StatusIcon status={item.id} />
+          </button>
+        ))}
+      </div>
     </li>
+  );
+}
+
+const QUICK_STATUSES: { id: GameStatus; label: string }[] = [
+  { id: 'playing', label: 'Oynuyorum' },
+  { id: 'backlog', label: 'Oynayacağım' },
+  { id: 'wishlist', label: 'İstek listesi' },
+  { id: 'played', label: 'Oynadım' },
+];
+
+function StatusIcon({ status }: { status: GameStatus }) {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {status === 'playing' ? <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /> : null}
+      {status === 'backlog' ? <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></> : null}
+      {status === 'wishlist' ? <path d="M6.5 4h11v16l-5.5-4-5.5 4z" /> : null}
+      {status === 'played' ? <path d="M5 12.5l4.5 4.5L19 7.5" /> : null}
+    </svg>
   );
 }
 
