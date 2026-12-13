@@ -237,6 +237,20 @@
   min-width: 0;
 }
 
+.oy-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 22px;
+  line-height: 1.5;
+}
+
+.oy-steps code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-2);
+}
+
 .oy-inline-search {
   padding: 12px;
   border-radius: var(--radius-md);

@@ -6,6 +6,7 @@ import { Modal } from '../components/Modal';
 import { useToast } from '../components/Toast';
 import { Field, FinanceCard, Kpi, Note } from './finance/FinanceUi';
 import {
+  BACKLOGGD_EXPORT_SCRIPT,
   GAMES_KEY,
   GAMES_UI_PREFS_KEY,
   GAME_PLAYED_TYPES,
@@ -641,7 +642,18 @@ function InlineIgdbSearch({ initialQuery, onPick }: { initialQuery: string; onPi
 function ImportDialog({ onClose, onImport }: { onClose: () => void; onImport: (result: GamesImportResult) => void }) {
   const [text, setText] = useState('');
   const [fileName, setFileName] = useState('');
+  const [copied, setCopied] = useState(false);
+  const { showToast } = useToast();
   const result = useMemo(() => (text.trim() ? parseGamesImport(text) : null), [text]);
+
+  const copyScript = async () => {
+    try {
+      await navigator.clipboard.writeText(BACKLOGGD_EXPORT_SCRIPT);
+      setCopied(true);
+    } catch {
+      showToast({ message: 'Panoya kopyalanamadı; tarayıcı izin vermedi.', tone: 'error' });
+    }
+  };
   const counts = useMemo(() => {
     const byStatus: Record<GameStatus, number> = { playing: 0, backlog: 0, wishlist: 0, played: 0 };
     result?.items.forEach((item) => {
@@ -679,10 +691,16 @@ function ImportDialog({ onClose, onImport }: { onClose: () => void; onImport: (r
       )}
     >
       <div className="oy-import">
-        <p className="finance-muted">
-          Backloggd’un kendi dışa aktarma özelliği yok. Tarayıcına Toolkittd eklentisini kurup Backloggd’da Settings → Data’dan listeni CSV ya da JSON olarak indir, sonra burada seç.
-          Bu sayfanın “Dışa aktar” yedeği de buradan geri yüklenir.
-        </p>
+        <p className="finance-muted">Backloggd’un kendi dışa aktarma özelliği yok; listeni bilgisayarda, eklenti kurmadan şöyle indirebilirsin:</p>
+        <ol className="oy-steps finance-muted">
+          <li>
+            <button type="button" className="secondary-btn home-btn" onClick={() => void copyScript()}>{copied ? 'Kopyalandı ✓' : 'Betiği kopyala'}</button>
+          </li>
+          <li>Tarayıcında <a href="https://backloggd.com" target="_blank" rel="noreferrer">backloggd.com</a>’u aç ve hesabına giriş yap.</li>
+          <li>F12 → <b>Console</b> sekmesi. Betiği yapıştır, Enter’a bas. (Tarayıcı ilk seferde yapıştırmayı engellerse <code>allow pasting</code> yazıp Enter’a bas, sonra tekrar yapıştır.)</li>
+          <li>Bitince bir <b>.json</b> dosyası iner; onu aşağıdan seç. Betik yalnızca okur, Backloggd hesabında hiçbir şeyi değiştirmez.</li>
+        </ol>
+        <p className="finance-muted">Toolkittd eklentisinin (Firefox) CSV/JSON dosyaları ve bu sayfanın “Dışa aktar” yedeği de buradan yüklenir.</p>
         <label className="secondary-btn home-btn oy-file">
           Dosya seç (.csv, .json)
           <input type="file" accept=".csv,.json,.txt,text/csv,application/json,text/plain" onChange={readFile} hidden />
@@ -696,7 +714,7 @@ function ImportDialog({ onClose, onImport }: { onClose: () => void; onImport: (r
         ) : null}
         {result ? (
           <Note>
-            {result.format === 'own' ? 'Oyunlar yedeği' : result.format === 'json' ? 'JSON dosyası' : 'CSV dosyası'}: {result.items.length} oyun
+            {result.format === 'own' ? 'Oyunlar yedeği' : result.format === 'backloggd' ? 'Backloggd dosyası' : result.format === 'json' ? 'JSON dosyası' : 'CSV dosyası'}: {result.items.length} oyun
             {' '}({GAME_STATUSES.filter((status) => counts[status.id]).map((status) => `${counts[status.id]} ${status.label.toLocaleLowerCase('tr-TR')}`).join(', ')})
             {result.skipped ? `; ${result.skipped} satır adı olmadığı için atlanacak` : ''}.
             {' '}Listende zaten olan oyunların yalnızca boş alanları doldurulur, hiçbir şey silinmez.
