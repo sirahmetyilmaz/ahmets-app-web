@@ -56,7 +56,8 @@ export type IconName =
   | 'menu'
   | 'search'
   | 'close'
-  | 'settings';
+  | 'settings'
+  | 'game';
 
 export const tools: ToolDefinition[] = [
   { path: '/home', title: 'Anasayfa', description: 'Günün özeti, yapılacaklar ve sayaçlar', keys: ['@HomeScreen:goal', '@HomeScreen:weeklyChecklist', '@HomeScreen:countdownsArray'], icon: 'home', group: 'Günlük' },
@@ -64,6 +65,7 @@ export const tools: ToolDefinition[] = [
   { path: '/notdefteri', title: 'Not Defteri', description: 'Notlarını yaz, sabitle ve sakla', keys: ['@AhmetApp:notesArray', '@AhmetApp:notesTrash'], icon: 'notes', group: 'Günlük' },
   { path: '/sinema', title: 'Sinema', description: 'İzlediğin ve izleyeceğin film ve diziler', keys: ['@Sinema:list'], icon: 'movie', group: 'Medya' },
   { path: '/kitaplik', title: 'Kitaplık', description: 'Okuduğun ve okuyacağın kitaplar', keys: ['@Kitaplik:books'], icon: 'books', group: 'Medya' },
+  { path: '/oyunlar', title: 'Oyunlar', description: 'Oynadığın ve oynayacağın oyunlar; Backloggd içe aktarma', keys: ['@Games:list'], icon: 'game', group: 'Medya' },
   { path: '/cekilis', title: 'Çekiliş', description: 'Listeden ya da çarkla rastgele seçim', keys: ['@Cekilis:state'], icon: 'draw', group: 'Medya' },
   { path: '/ceviri', title: 'Çeviri', description: 'İngilizce–Türkçe çeviri ve kelime listesi', keys: ['@CeviriScreen:learnedWords', '@CeviriScreen:recentSearches'], icon: 'translate', group: 'Dil' },
   { path: '/ahmetgpt', title: 'AhmetGPT', description: 'Yapay zekâ ile sohbet et', keys: ['@AhmetGPT:chats', '@AhmetGPT:currentChatId'], icon: 'chat', group: 'Dil' },
@@ -125,6 +127,8 @@ export function ToolIcon({ name, className }: { name: IconName; className?: stri
       return <svg {...commonProps}><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M7 5l3 14M14 5l3 14M3 10h18" /></svg>;
     case 'draw':
       return <svg {...commonProps}><circle cx="12" cy="12" r="8.5" /><path d="M12 3.5v17" /><path d="M3.5 12h17" /><path d="M6.5 6.5l11 11" /></svg>;
+    case 'game':
+      return <svg {...commonProps}><path d="M7.5 8h9a4.5 4.5 0 0 1 4.3 5.8l-.9 3A2.6 2.6 0 0 1 15.5 18l-1.7-2h-3.6l-1.7 2a2.6 2.6 0 0 1-4.4-1.2l-.9-3A4.5 4.5 0 0 1 7.5 8z" /><path d="M8.5 11v3M7 12.5h3" /><path d="M15.5 12h.01M17.5 13.5h.01" /></svg>;
     case 'books':
       return <svg {...commonProps}><path d="M4.5 5.5A2.5 2.5 0 0 1 7 3h11v17H7a2.5 2.5 0 0 0-2.5 2.5" /><path d="M7 3v17" /><path d="M10 7h5" /></svg>;
     case 'calculator':

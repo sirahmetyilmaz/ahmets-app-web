@@ -1289,6 +1289,159 @@ const handleMarketRates = async (request, env) => {
   return withCors(json(payload, { status: 200 }), request, env);
 };
 
+// --- IGDB (Oyunlar: arama ve Backloggd içe aktarma eşleştirmesi) ---
+// Secrets: IGDB_CLIENT_ID, IGDB_CLIENT_SECRET (Twitch developer app). The app token is cached per isolate.
+const IGDB_TOKEN_URL = 'https://id.twitch.tv/oauth2/token';
+const IGDB_API_URL = 'https://api.igdb.com/v4';
+const IGDB_TIMEOUT_MS = 10000;
+const IGDB_MAX_LOOKUP = 50;
+const IGDB_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,119}$/;
+const IGDB_IMAGE_ID_PATTERN = /^[A-Za-z0-9_-]{1,40}$/;
+const IGDB_GAME_FIELDS = 'fields name,slug,first_release_date,cover.image_id,platforms.name,platforms.abbreviation,genres.name,summary;';
+let igdbTokenCache = { token: '', expiresAt: 0 };
+
+const getIgdbCredentials = (env) => ({
+  clientId: String(env.IGDB_CLIENT_ID || '').trim(),
+  clientSecret: String(env.IGDB_CLIENT_SECRET || '').trim(),
+});
+
+const getIgdbToken = async (env, forceRefresh) => {
+  if (!forceRefresh && igdbTokenCache.token && igdbTokenCache.expiresAt > Date.now()) return igdbTokenCache.token;
+  const { clientId, clientSecret } = getIgdbCredentials(env);
+  const tokenUrl = new URL(IGDB_TOKEN_URL);
+  tokenUrl.searchParams.set('client_id', clientId);
+  tokenUrl.searchParams.set('client_secret', clientSecret);
+  tokenUrl.searchParams.set('grant_type', 'client_credentials');
+  const response = await fetch(tokenUrl.toString(), { method: 'POST', signal: AbortSignal.timeout(IGDB_TIMEOUT_MS) });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || typeof payload?.access_token !== 'string') {
+    throw new Error(`IGDB token request failed (${response.status})`);
+  }
+  const ttlSeconds = Number(payload.expires_in) || 3600;
+  igdbTokenCache = { token: payload.access_token, expiresAt: Date.now() + Math.max(60, ttlSeconds - 300) * 1000 };
+  return igdbTokenCache.token;
+};
+
+/** POSTs an Apicalypse query; a rejected (expired/revoked) token is refreshed once. */
+const igdbQuery = async (env, endpoint, body) => {
+  const { clientId } = getIgdbCredentials(env);
+  const send = async (forceRefresh) => fetch(`${IGDB_API_URL}/${endpoint}`, {
+    method: 'POST',
+    headers: {
+      'Client-ID': clientId,
+      Authorization: `Bearer ${await getIgdbToken(env, forceRefresh)}`,
+      Accept: 'application/json',
+      'Content-Type': 'text/plain',
+    },
+    body,
+    signal: AbortSignal.timeout(IGDB_TIMEOUT_MS),
+  });
+  let response = await send(false);
+  if (response.status === 401) {
+    igdbTokenCache = { token: '', expiresAt: 0 };
+    response = await send(true);
+  }
+  const payload = await response.json().catch(() => null);
+  return { ok: response.ok, status: response.status, payload };
+};
+
+const igdbCoverUrl = (imageId) => (typeof imageId === 'string' && IGDB_IMAGE_ID_PATTERN.test(imageId)
+  ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${imageId}.jpg`
+  : undefined);
+
+const uniqueNames = (list, pick, limit) => {
+  const names = [];
+  (Array.isArray(list) ? list : []).forEach((entry) => {
+    const name = String(pick(entry) || '').trim().slice(0, 60);
+    if (name && !names.includes(name)) names.push(name);
+  });
+  return names.slice(0, limit);
+};
+
+/** Only the fields the apps use, with bounded sizes. */
+const pickIgdbGame = (game) => {
+  if (!game || typeof game.id !== 'number' || typeof game.name !== 'string' || !game.name.trim()) return null;
+  const year = typeof game.first_release_date === 'number' ? new Date(game.first_release_date * 1000).getUTCFullYear() : undefined;
+  return {
+    igdbId: game.id,
+    slug: typeof game.slug === 'string' && IGDB_SLUG_PATTERN.test(game.slug) ? game.slug : undefined,
+    title: game.name.trim().slice(0, 200),
+    year: Number.isInteger(year) && year > 1950 && year < 2200 ? year : undefined,
+    coverUrl: igdbCoverUrl(game.cover?.image_id),
+    platforms: uniqueNames(game.platforms, (entry) => entry?.abbreviation || entry?.name, 16),
+    genres: uniqueNames(game.genres, (entry) => entry?.name, 6),
+    summary: typeof game.summary === 'string' ? game.summary.trim().slice(0, 1200) : undefined,
+  };
+};
+
+/** IGDB 401/403 means OUR credentials are rejected, not the user's session (same rule as TMDb). */
+const igdbUpstreamError = (result, request, env) => withCors(json({
+  message: result.status === 401 || result.status === 403
+    ? 'IGDB servisi isteği reddetti (sunucu anahtarı). Daha sonra tekrar deneyin.'
+    : `IGDB isteği başarısız (${result.status})`,
+}, { status: result.status === 401 || result.status === 403 ? 502 : result.status }), request, env);
+
+const ensureIgdbReady = async (request, env) => {
+  const authError = await ensureAuthorized(request, env);
+  if (authError) return authError;
+  if (request.method !== 'GET') {
+    return withCors(json({ message: 'Method not allowed' }, { status: 405 }), request, env);
+  }
+  const { clientId, clientSecret } = getIgdbCredentials(env);
+  if (!clientId || !clientSecret) {
+    return withCors(json({ message: 'IGDB anahtarları eksik.' }, { status: 500 }), request, env);
+  }
+  return null;
+};
+
+const runIgdbGamesQuery = async (request, env, body) => {
+  try {
+    const result = await igdbQuery(env, 'games', body);
+    if (!result.ok) return igdbUpstreamError(result, request, env);
+    const games = (Array.isArray(result.payload) ? result.payload : []).map(pickIgdbGame).filter(Boolean);
+    return withCors(json({ games }), request, env);
+  } catch (error) {
+    console.warn('IGDB request failed:', (error && error.message) || String(error));
+    return withCors(json({ message: 'IGDB servisine bağlanılamadı.' }, { status: 502 }), request, env);
+  }
+};
+
+/** GET /igdb/search?q=zelda → { games: [...] } (main games only, no editions/ports). */
+const handleIgdbSearch = async (request, env) => {
+  const readyError = await ensureIgdbReady(request, env);
+  if (readyError) return readyError;
+  const url = new URL(request.url);
+  // Quotes/backslashes would break out of the Apicalypse string; the rest is plain search text.
+  const query = String(url.searchParams.get('q') || '').replace(/["\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+  if (query.length < 2) {
+    return withCors(json({ message: 'Arama en az 2 karakter olmalı.' }, { status: 400 }), request, env);
+  }
+  return runIgdbGamesQuery(request, env, `search "${query}"; ${IGDB_GAME_FIELDS} where version_parent = null; limit 20;`);
+};
+
+/** GET /igdb/lookup?ids=1,2&slugs=a,b → { games: [...] } (at most 50 ids + slugs in total). */
+const handleIgdbLookup = async (request, env) => {
+  const readyError = await ensureIgdbReady(request, env);
+  if (readyError) return readyError;
+  const url = new URL(request.url);
+  const splitParam = (name) => String(url.searchParams.get(name) || '').split(',').map((value) => value.trim()).filter(Boolean);
+  const ids = splitParam('ids');
+  const slugs = splitParam('slugs').map((value) => value.toLowerCase());
+  if (ids.some((value) => !/^\d{1,10}$/.test(value)) || slugs.some((value) => !IGDB_SLUG_PATTERN.test(value))) {
+    return withCors(json({ message: 'ids veya slugs parametresi geçersiz.' }, { status: 400 }), request, env);
+  }
+  if (!ids.length && !slugs.length) {
+    return withCors(json({ message: 'ids veya slugs parametresi gerekli.' }, { status: 400 }), request, env);
+  }
+  if (ids.length + slugs.length > IGDB_MAX_LOOKUP) {
+    return withCors(json({ message: `Tek seferde en fazla ${IGDB_MAX_LOOKUP} oyun sorgulanabilir.` }, { status: 413 }), request, env);
+  }
+  const conditions = [];
+  if (ids.length) conditions.push(`id = (${ids.join(',')})`);
+  if (slugs.length) conditions.push(`slug = (${slugs.map((slug) => `"${slug}"`).join(',')})`);
+  return runIgdbGamesQuery(request, env, `${IGDB_GAME_FIELDS} where ${conditions.join(' | ')}; limit ${IGDB_MAX_LOOKUP};`);
+};
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1331,6 +1484,14 @@ export default {
 
     if (url.pathname === '/tmdb/person') {
       return handleTmdbPerson(request, env);
+    }
+
+    if (url.pathname === '/igdb/search') {
+      return handleIgdbSearch(request, env);
+    }
+
+    if (url.pathname === '/igdb/lookup') {
+      return handleIgdbLookup(request, env);
     }
 
     if (url.pathname === '/card-rates') {

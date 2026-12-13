@@ -19,6 +19,7 @@ const CeviriPage = lazyPage(() => import('../pages/CeviriPage'), 'CeviriPage');
 const CekilisPage = lazyPage(() => import('../pages/CekilisPage'), 'CekilisPage');
 const HomePage = lazyPage(() => import('../pages/HomePage'), 'HomePage');
 const KitaplikPage = lazyPage(() => import('../pages/KitaplikPage'), 'KitaplikPage');
+const OyunlarPage = lazyPage(() => import('../pages/OyunlarPage'), 'OyunlarPage');
 const KrediKartiAsgariPage = lazyPage(() => import('../pages/FinancePages'), 'KrediKartiAsgariPage');
 const KrediKartiGecikmePage = lazyPage(() => import('../pages/FinancePages'), 'KrediKartiGecikmePage');
 const TaksitliNakitAvansPage = lazyPage(() => import('../pages/FinancePages'), 'TaksitliNakitAvansPage');
@@ -50,6 +51,7 @@ const ROUTE_DATA_KEY_PREFIXES: Record<string, string[]> = {
   '/cekilis': ['@Cekilis:', '@Sinema:list'],
   '/sinema': ['@Sinema:'],
   '/kitaplik': ['@Kitaplik:'],
+  '/oyunlar': ['@Games:'],
   '/metinanaliz': ['@MetinAnaliz:'],
   '/kredi-karti-asgari': ['@Finance:'],
   '/kredi-karti-gecikme': ['@Finance:'],
@@ -510,6 +512,7 @@ export function ProtectedLayout() {
                 <Route path="/cekilis" element={<CekilisPage />} />
                 <Route path="/sinema" element={<SinemaPage />} />
                 <Route path="/kitaplik" element={<KitaplikPage />} />
+                <Route path="/oyunlar" element={<OyunlarPage />} />
                 <Route path="/metinanaliz" element={<MetinAnalizPage />} />
                 <Route path="/kredi-karti-asgari" element={<KrediKartiAsgariPage />} />
                 <Route path="/kredi-karti-gecikme" element={<KrediKartiGecikmePage />} />
