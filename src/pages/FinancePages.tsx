@@ -15,7 +15,7 @@ import {
   type CardRateInfo,
   type PaymentScenario,
 } from './finance/financeMath';
-import { describeTierRange, Disclaimer, Explain, FinanceCard, Field, formatRate, Kpi, Note, RateInfoPanel, ResultRow } from './finance/FinanceUi';
+import { describeLimitBand, describeMinPaymentTiers, describeTierRange, Disclaimer, Explain, FinanceCard, Field, formatRate, Kpi, Note, RateInfoPanel, ResultRow } from './finance/FinanceUi';
 
 type Draft = Record<string, unknown>;
 
@@ -123,7 +123,7 @@ export function KrediKartiAsgariPage() {
             <Field label="Dönem borcu (TL)" hint="Ekstredeki toplam dönem borcu." error={debt.error}>
               <AmountInput className="text-input home-input" value={donemBorcu} onValueChange={setDonemBorcu} placeholder="Örn: 15.000,50" />
             </Field>
-            <Field label="Kart limiti (TL)" hint={`Limit ${formatTry(rule.limitThreshold)} ve altıysa %${formatNumberTr(rule.lowRatePercent)}, üstündeyse %${formatNumberTr(rule.highRatePercent)}.`} error={limit.error}>
+            <Field label="Kart limiti (TL)" hint={`Asgari ödeme oranı kart limitine göre: ${describeMinPaymentTiers(rule)}.`} error={limit.error}>
               <AmountInput className="text-input home-input" value={kartLimiti} onValueChange={setKartLimiti} placeholder="Örn: 120.000" />
             </Field>
             <Field label="Özel ödeme tutarı (opsiyonel)" hint="Ödemeyi düşündüğün tutar; aşağıdaki tabloya eklenir." error={custom.error} wide>
@@ -146,7 +146,7 @@ export function KrediKartiAsgariPage() {
                 <span>Asgari ödeme tutarı</span>
                 <strong>{formatTry(analysis.minimum.amount)}</strong>
                 <small>
-                  Dönem borcunun %{formatNumberTr(analysis.minimum.ratePercent)}’i · limit {analysis.minimum.usesHighRate ? `${formatTry(rule.limitThreshold)} üzerinde` : `${formatTry(rule.limitThreshold)} ve altında`} ({rule.source}, {formatIsoDateTr(rule.effectiveDate)})
+                  Dönem borcunun %{formatNumberTr(analysis.minimum.ratePercent)}’i · limit {describeLimitBand(analysis.minimum.limitFrom, analysis.minimum.limitTo)} ({rule.source}, {formatIsoDateTr(rule.effectiveDate)})
                 </small>
               </div>
               {analysis.minimum.overLimit > 0 ? (
@@ -161,7 +161,7 @@ export function KrediKartiAsgariPage() {
               <ScenarioTable scenarios={analysis.scenarios} />
               <Explain title="Nasıl hesaplanıyor?">
                 <ul className="finance-list">
-                  <li>Asgari ödeme = dönem borcu × kural oranı (limit {formatTry(rule.limitThreshold)} ve altı %{formatNumberTr(rule.lowRatePercent)}, üstü %{formatNumberTr(rule.highRatePercent)}).</li>
+                  <li>Asgari ödeme = dönem borcu × kural oranı ({describeMinPaymentTiers(rule)}).</li>
                   <li>Kalan borca bir aylık <strong>akdi faiz</strong> ({formatRate(analysis.tier.tier.monthlyContractRate)}) uygulanır.</li>
                   <li>Asgari tutarın ödenmeyen kısmına akdi yerine <strong>gecikme faizi</strong> ({formatRate(analysis.tier.tier.monthlyDelayRate)}) uygulanır.</li>
                   <li>Faize KKDF %15 + BSMV %15 eklenir (faiz × 1,30).</li>

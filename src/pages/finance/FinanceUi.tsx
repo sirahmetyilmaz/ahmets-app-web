@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from 'react';
 import { ToolIcon, type IconName } from '../../app/shared';
 import { formatNumberTr, formatTry } from '../../app/numberFormat';
-import { formatIsoDateTr, type CardRateInfo, type RateTier } from './financeMath';
+import { formatIsoDateTr, minPaymentTiers, type CardRateInfo, type MinPaymentRule, type RateTier } from './financeMath';
 
 /** Card shell matching the Anasayfa cards (title row + optional actions). */
 export function FinanceCard({ title, icon, actions, className, children }: { title: string; icon: IconName; actions?: ReactNode; className?: string; children: ReactNode }) {
@@ -95,9 +95,27 @@ export function describeRateSource(info: CardRateInfo): string {
     : 'Varsayılan oranlar (TCMB verisi alınamadı)';
 }
 
+/** Card-limit bracket as text: "100.000 TL ve altı", "100.000 TL – 200.000 TL", "200.000 TL üzeri". */
+export function describeLimitBand(from: number | null, to: number | null): string {
+  if (from === null && to === null) return 'tüm limitler';
+  if (from === null) return `${formatTry(to as number)} ve altı`;
+  if (to === null) return `${formatTry(from)} üzeri`;
+  return `${formatTry(from)} – ${formatTry(to)}`;
+}
+
+/** "limit 100.000 TL ve altı %20, 100.000 TL – 200.000 TL %30, 200.000 TL üzeri %40" */
+export function describeMinPaymentTiers(rule: MinPaymentRule): string {
+  let previous: number | null = null;
+  return `limit ${minPaymentTiers(rule).map((tier) => {
+    const text = `${describeLimitBand(previous, tier.maxLimit)} %${formatNumberTr(tier.ratePercent)}`;
+    previous = tier.maxLimit;
+    return text;
+  }).join(', ')}`;
+}
+
 export function describeRule(info: CardRateInfo): string {
   const rule = info.minPaymentRule;
-  return `${rule.source} · ${formatIsoDateTr(rule.effectiveDate)} · limit ${formatTry(rule.limitThreshold)} ve altı %${formatNumberTr(rule.lowRatePercent)}, üstü %${formatNumberTr(rule.highRatePercent)}`;
+  return `${rule.source} · ${formatIsoDateTr(rule.effectiveDate)} · ${describeMinPaymentTiers(rule)}`;
 }
 
 /** Source/date of rates and the minimum-payment rule, plus the refresh button. */

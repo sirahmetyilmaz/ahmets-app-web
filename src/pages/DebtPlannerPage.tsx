@@ -24,6 +24,7 @@ import {
   parseUserDate,
   pickRateTier,
   plannerPeople,
+  sortNewestFirst,
   summarizePlanner,
   toIsoDate,
   type CardChainContext,
@@ -593,7 +594,9 @@ function DebtCardPanel({ card, info, today, onEdit, onDelete, onChange, onDelete
     );
   };
 
-  const sortedPayments = [...period.payments].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  // Newest first; derived on every render, so an edited date moves the row to its new place.
+  const sortedPayments = sortNewestFirst(period.payments);
+  const sortedLines = sortNewestFirst(period.lines.map((line) => ({ ...line, date: line.expense.date })));
 
   return (
     <FinanceCard
@@ -682,7 +685,7 @@ function DebtCardPanel({ card, info, today, onEdit, onDelete, onChange, onDelete
       {listTab === 'expenses' ? (
         period.lines.length === 0 ? <p className="home-empty-line">Bu aya düşen harcama yok.</p> : (
           <ul className="finance-line-list debt-list-scroll">
-            {period.lines.map((line) => (
+            {sortedLines.map((line) => (
               <li key={line.expense.id}>
                 <span>
                   {line.expense.title}
@@ -757,7 +760,7 @@ function DebtCardPanel({ card, info, today, onEdit, onDelete, onChange, onDelete
           <table className="finance-table compact finance-stack-table">
             <thead><tr><th>Harcama</th><th>Tarih</th><th>Tutar</th><th>Taksit</th><th><span className="sr-only">İşlem</span></th></tr></thead>
             <tbody>
-              {[...card.expenses].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).map((expense) => (
+              {sortNewestFirst(card.expenses).map((expense) => (
                 <tr key={expense.id}>
                   <th scope="row">{expense.title}{expenseCategory(expense) ? <small>{expenseCategory(expense)}</small> : null}</th>
                   <td data-label="Tarih">{formatIsoDateTr(expense.date)}</td>

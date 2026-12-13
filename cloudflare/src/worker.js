@@ -6,10 +6,11 @@ const json = (data, init = {}) => {
   return new Response(JSON.stringify(data), { ...init, headers });
 };
 
+// Lowest-tier TCMB maximums in effect from 2026-12-01; only sent when the TCMB table cannot be read.
 const DEFAULT_CREDIT_CARD_RATES = {
-  monthlyContractRate: 3.25,
-  monthlyDelayRate: 3.55,
-  monthlyCashAdvanceRate: 4.25,
+  monthlyContractRate: 3.08,
+  monthlyDelayRate: 3.38,
+  monthlyCashAdvanceRate: 4.08,
 };
 
 const TCMB_CARD_RATES_URL = 'https://www.tcmb.gov.tr/wps/wcm/connect/TR/TCMB+TR/Main+Menu/Istatistikler/Bankacilik+Verileri/Kredi_Karti_Islemlerinde_Uygulanacak_Azami_Faiz_Oranlari';
@@ -1118,14 +1119,34 @@ const readSafeEnvText = (raw, fallback, maxLength) => {
   return text || fallback;
 };
 
-/** BDDK minimum payment rule; editable with worker env vars, no app release needed. */
+/**
+ * BDDK minimum payment rule (decision of 2026-11-19): card limit up to 100k %20, above 100k up to 200k
+ * (inclusive) %30, above 200k %40. Editable with worker env vars, no app release needed. Old clients
+ * read only the two-bracket fields (limitThreshold/low/high); new clients use `tiers`.
+ */
 const getMinPaymentRule = (env) => {
   const dateText = String(env.MIN_PAYMENT_RULE_DATE ?? '').trim();
+  const limitThreshold = readClampedEnvNumber(env.MIN_PAYMENT_LIMIT_THRESHOLD, 100000, 1, 10000000);
+  const midLimit = readClampedEnvNumber(env.MIN_PAYMENT_MID_LIMIT, 200000, 1, 10000000);
+  const lowRatePercent = readClampedEnvNumber(env.MIN_PAYMENT_LOW_RATE, 20, 1, 100);
+  const midRatePercent = readClampedEnvNumber(env.MIN_PAYMENT_MID_RATE, 30, 1, 100);
+  const highRatePercent = readClampedEnvNumber(env.MIN_PAYMENT_HIGH_RATE, 40, 1, 100);
+  const tiers = midLimit > limitThreshold
+    ? [
+      { maxLimit: limitThreshold, ratePercent: lowRatePercent },
+      { maxLimit: midLimit, ratePercent: midRatePercent },
+      { maxLimit: null, ratePercent: highRatePercent },
+    ]
+    : [
+      { maxLimit: limitThreshold, ratePercent: lowRatePercent },
+      { maxLimit: null, ratePercent: highRatePercent },
+    ];
   return {
-    limitThreshold: readClampedEnvNumber(env.MIN_PAYMENT_LIMIT_THRESHOLD, 100000, 1, 10000000),
-    lowRatePercent: readClampedEnvNumber(env.MIN_PAYMENT_LOW_RATE, 20, 1, 100),
-    highRatePercent: readClampedEnvNumber(env.MIN_PAYMENT_HIGH_RATE, 40, 1, 100),
-    effectiveDate: isValidIsoDateText(dateText) ? dateText : '2026-10-01',
+    limitThreshold,
+    lowRatePercent,
+    highRatePercent,
+    tiers,
+    effectiveDate: isValidIsoDateText(dateText) ? dateText : '2026-11-19',
     source: readSafeEnvText(env.MIN_PAYMENT_RULE_SOURCE, 'BDDK', 40),
   };
 };
