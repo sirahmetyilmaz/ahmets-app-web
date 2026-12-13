@@ -618,7 +618,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      setLoading(true);
+      // Same account as last time with its data already in this browser: show the app at once and
+      // refresh from the cloud in the background (the open page remounts via dataChange when newer
+      // data arrives). First sign-in or another account still waits for the cloud copy.
+      const returning = Boolean(nextUser)
+        && localStorage.getItem(ACTIVE_USER_ID_KEY) === nextUser?.uid
+        && hasSnapshotData(createManagedLocalSnapshot());
+      setLoading(!returning);
       setUser(nextUser);
 
       try {
