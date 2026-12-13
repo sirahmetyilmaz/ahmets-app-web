@@ -6,6 +6,8 @@ OMDB_API_KEY=buraya-omdb-key
 TMDB_API_KEY=buraya-tmdb-key
 IGDB_CLIENT_ID=buraya-twitch-client-id
 IGDB_CLIENT_SECRET=buraya-twitch-client-secret
+# Oyunlar → Steam saatleri: https://steamcommunity.com/dev/apikey
+STEAM_API_KEY=buraya-steam-web-api-key
 FIREBASE_PROJECT_ID=recto-app
 ALLOWED_ORIGIN=https://ahmetyilmaz.me
 ALLOWED_ORIGINS=https://ahmetyilmaz.me,http://localhost:4173,http://127.0.0.1:4173

@@ -224,7 +224,7 @@
 /* One-tap status switcher under each card */
 .oy-quick {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 4px;
   margin: auto 10px 10px;
 }
@@ -468,5 +468,167 @@
 
   .oy-form-head {
     grid-template-columns: 72px minmax(0, 1fr);
+  }
+}
+
+.oy-quick-fav[aria-pressed='true'] {
+  border-color: rgba(255, 107, 138, 0.45);
+  background: rgba(255, 107, 138, 0.14);
+  color: #ff6b8a;
+  cursor: pointer;
+}
+
+/* ---------- Time to beat / release info ---------- */
+
+.oy-card-body small.oy-extra,
+.oy-extra {
+  color: var(--text-soft);
+  font-size: 12px;
+}
+
+.oy-card-body small.oy-extra-upcoming,
+.oy-extra-upcoming,
+.oy-countdown {
+  color: var(--accent-warm);
+  font-weight: 700;
+}
+
+.oy-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+
+.oy-facts dt {
+  color: var(--text-soft);
+}
+
+.oy-facts dd {
+  margin: 0;
+}
+
+.oy-upcoming {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.oy-upcoming-item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.oy-upcoming-item:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+/* ---------- "Ne oynasam?" ---------- */
+
+.oy-picker,
+.oy-steam {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.oy-picked {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 14px;
+  align-items: start;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+}
+
+.oy-picked .oy-cover {
+  width: 140px;
+  border-radius: var(--radius-md);
+}
+
+.oy-picked-body {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  justify-items: start;
+}
+
+.oy-picked-title {
+  font-size: 18px;
+  line-height: 1.25;
+}
+
+.oy-picked-summary {
+  margin: 0;
+  font-size: 12px;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---------- Steam ---------- */
+
+.oy-steam-list {
+  display: grid;
+  gap: 4px;
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.oy-steam-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 13px;
+}
+
+.oy-steam-list small {
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+
+.oy-steam-add {
+  display: grid;
+  gap: 6px;
+}
+
+.oy-steam-add-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+}
+
+@media (max-width: 560px) {
+  .oy-picked {
+    grid-template-columns: 96px 1fr;
+  }
+
+  .oy-picked .oy-cover {
+    width: 96px;
   }
 }

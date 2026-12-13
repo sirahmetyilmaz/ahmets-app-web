@@ -1297,7 +1297,8 @@ const IGDB_TIMEOUT_MS = 10000;
 const IGDB_MAX_LOOKUP = 50;
 const IGDB_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,119}$/;
 const IGDB_IMAGE_ID_PATTERN = /^[A-Za-z0-9_-]{1,40}$/;
-const IGDB_GAME_FIELDS = 'fields name,slug,first_release_date,cover.image_id,platforms.name,platforms.abbreviation,genres.name,summary;';
+const IGDB_GAME_FIELDS = 'fields name,slug,first_release_date,release_dates.date,release_dates.human,cover.image_id,platforms.name,platforms.abbreviation,genres.name,summary;';
+const IGDB_HOUR_SECONDS = 3600;
 let igdbTokenCache = { token: '', expiresAt: 0 };
 
 const getIgdbCredentials = (env) => ({
@@ -1361,12 +1362,22 @@ const uniqueNames = (list, pick, limit) => {
 /** Only the fields the apps use, with bounded sizes. */
 const pickIgdbGame = (game) => {
   if (!game || typeof game.id !== 'number' || typeof game.name !== 'string' || !game.name.trim()) return null;
-  const year = typeof game.first_release_date === 'number' ? new Date(game.first_release_date * 1000).getUTCFullYear() : undefined;
+  const releaseDates = (Array.isArray(game.release_dates) ? game.release_dates : []).filter((entry) => entry && typeof entry === 'object');
+  // first_release_date (unix seconds); for unannounced dates IGDB only has a "human" label such as "TBD" or "Q3 2027".
+  const releaseSeconds = typeof game.first_release_date === 'number' && game.first_release_date > 0
+    ? game.first_release_date
+    : undefined;
+  const humanFor = (seconds) => releaseDates.find((entry) => entry.date === seconds && typeof entry.human === 'string')?.human;
+  const undatedHuman = releaseDates.find((entry) => typeof entry.date !== 'number' && typeof entry.human === 'string')?.human;
+  const releaseText = String((releaseSeconds ? humanFor(releaseSeconds) : undatedHuman) || '').trim().slice(0, 40) || undefined;
+  const year = releaseSeconds ? new Date(releaseSeconds * 1000).getUTCFullYear() : undefined;
   return {
     igdbId: game.id,
     slug: typeof game.slug === 'string' && IGDB_SLUG_PATTERN.test(game.slug) ? game.slug : undefined,
     title: game.name.trim().slice(0, 200),
     year: Number.isInteger(year) && year > 1950 && year < 2200 ? year : undefined,
+    releaseDate: releaseSeconds ? releaseSeconds * 1000 : undefined,
+    releaseText,
     coverUrl: igdbCoverUrl(game.cover?.image_id),
     platforms: uniqueNames(game.platforms, (entry) => entry?.abbreviation || entry?.name, 16),
     genres: uniqueNames(game.genres, (entry) => entry?.name, 6),
@@ -1394,12 +1405,42 @@ const ensureIgdbReady = async (request, env) => {
   return null;
 };
 
+/** Seconds → hours, rounded to 0.5; 0 / missing → undefined. */
+const ttbHours = (seconds) => (typeof seconds === 'number' && seconds > 0
+  ? Math.max(0.5, Math.round((seconds / IGDB_HOUR_SECONDS) * 2) / 2)
+  : undefined);
+
+/**
+ * Adds IGDB's player-submitted "time to beat" (game_time_to_beats; values in seconds) as
+ * ttb: { hastily, normally, completely } in hours. Best effort: a failure leaves the games as they are.
+ */
+const attachTimeToBeat = async (env, games) => {
+  const ids = games.map((game) => game.igdbId).filter((id) => Number.isInteger(id));
+  if (!ids.length) return games;
+  try {
+    const result = await igdbQuery(env, 'game_time_to_beats', `fields game_id,hastily,normally,completely; where game_id = (${ids.join(',')}); limit ${ids.length};`);
+    if (!result.ok || !Array.isArray(result.payload)) return games;
+    const byGame = new Map();
+    result.payload.forEach((row) => {
+      if (!row || !Number.isInteger(row.game_id)) return;
+      const ttb = { hastily: ttbHours(row.hastily), normally: ttbHours(row.normally), completely: ttbHours(row.completely) };
+      if (ttb.hastily || ttb.normally || ttb.completely) byGame.set(row.game_id, ttb);
+    });
+    return games.map((game) => (byGame.has(game.igdbId) ? { ...game, ttb: byGame.get(game.igdbId) } : game));
+  } catch (error) {
+    console.warn('IGDB time-to-beat failed:', (error && error.message) || String(error));
+    return games;
+  }
+};
+
 const runIgdbGamesQuery = async (request, env, body) => {
   try {
     const result = await igdbQuery(env, 'games', body);
     if (!result.ok) return igdbUpstreamError(result, request, env);
-    const games = (Array.isArray(result.payload) ? result.payload : []).map(pickIgdbGame).filter(Boolean);
-    return withCors(json({ games }), request, env);
+    const picked = (Array.isArray(result.payload) ? result.payload : []).map(pickIgdbGame).filter(Boolean);
+    const games = await attachTimeToBeat(env, picked);
+    // schema 2 = release dates + time to beat included; the apps only mark games as synced on schema >= 2.
+    return withCors(json({ games, schema: 2 }), request, env);
   } catch (error) {
     console.warn('IGDB request failed:', (error && error.message) || String(error));
     return withCors(json({ message: 'IGDB servisine bağlanılamadı.' }, { status: 502 }), request, env);
@@ -1440,6 +1481,163 @@ const handleIgdbLookup = async (request, env) => {
   if (ids.length) conditions.push(`id = (${ids.join(',')})`);
   if (slugs.length) conditions.push(`slug = (${slugs.map((slug) => `"${slug}"`).join(',')})`);
   return runIgdbGamesQuery(request, env, `${IGDB_GAME_FIELDS} where ${conditions.join(' | ')}; limit ${IGDB_MAX_LOOKUP};`);
+};
+
+/** GET /igdb/platforms?ids=6,48 → { platforms: [{ id, name }] } (short name: abbreviation, else the full name). */
+const handleIgdbPlatforms = async (request, env) => {
+  const readyError = await ensureIgdbReady(request, env);
+  if (readyError) return readyError;
+  const ids = String(new URL(request.url).searchParams.get('ids') || '').split(',').map((value) => value.trim()).filter(Boolean);
+  if (!ids.length || ids.length > IGDB_MAX_LOOKUP || ids.some((value) => !/^\d{1,6}$/.test(value))) {
+    return withCors(json({ message: 'ids parametresi geçersiz.' }, { status: 400 }), request, env);
+  }
+  try {
+    const result = await igdbQuery(env, 'platforms', `fields name,abbreviation; where id = (${ids.join(',')}); limit ${IGDB_MAX_LOOKUP};`);
+    if (!result.ok) return igdbUpstreamError(result, request, env);
+    const platforms = (Array.isArray(result.payload) ? result.payload : [])
+      .map((entry) => ({ id: entry?.id, name: String(entry?.abbreviation || entry?.name || '').trim().slice(0, 60) }))
+      .filter((entry) => Number.isInteger(entry.id) && entry.name);
+    return withCors(json({ platforms }), request, env);
+  } catch (error) {
+    console.warn('IGDB platforms failed:', (error && error.message) || String(error));
+    return withCors(json({ message: 'IGDB servisine bağlanılamadı.' }, { status: 502 }), request, env);
+  }
+};
+
+// --- Steam (Oyunlar: oynama saatleri) ---
+// Secret: STEAM_API_KEY (https://steamcommunity.com/dev/apikey). The user's Steam privacy setting
+// "Game details" must be Public, otherwise GetOwnedGames returns no games.
+const STEAM_API_URL = 'https://api.steampowered.com';
+const STEAM_TIMEOUT_MS = 10000;
+const STEAM_ID_PATTERN = /^7656119\d{10}$/;
+const STEAM_VANITY_PATTERN = /^[A-Za-z0-9_-]{2,32}$/;
+const STEAM_MAX_GAMES = 3000;
+const STEAM_MAX_IGDB_MAPPED = 1000;
+
+/** Profile link, 17-digit SteamID64 or custom URL name → { steamId } | { vanity } | null. */
+const parseSteamProfile = (raw) => {
+  const text = String(raw || '').trim().slice(0, 200);
+  const fromUrl = /steamcommunity\.com\/(profiles|id)\/([^/?#\s]+)/i.exec(text);
+  if (fromUrl) {
+    if (fromUrl[1].toLowerCase() === 'profiles') return STEAM_ID_PATTERN.test(fromUrl[2]) ? { steamId: fromUrl[2] } : null;
+    return STEAM_VANITY_PATTERN.test(fromUrl[2]) ? { vanity: fromUrl[2] } : null;
+  }
+  if (STEAM_ID_PATTERN.test(text)) return { steamId: text };
+  if (STEAM_VANITY_PATTERN.test(text)) return { vanity: text };
+  return null;
+};
+
+/** Never log the URL: it carries the key. */
+const steamGet = async (env, path, params) => {
+  const url = new URL(`${STEAM_API_URL}/${path}`);
+  url.searchParams.set('key', String(env.STEAM_API_KEY || '').trim());
+  Object.entries(params).forEach(([name, value]) => url.searchParams.set(name, String(value)));
+  const response = await fetch(url.toString(), { signal: AbortSignal.timeout(STEAM_TIMEOUT_MS) });
+  const payload = await response.json().catch(() => null);
+  return { ok: response.ok, status: response.status, payload };
+};
+
+const steamUpstreamError = (result, request, env) => withCors(json({
+  message: result.status === 401 || result.status === 403
+    ? 'Steam servisi isteği reddetti (sunucu anahtarı).'
+    : `Steam isteği başarısız (${result.status})`,
+}, { status: 502 }), request, env);
+
+/**
+ * Steam app id → IGDB game id via IGDB external_games (uid = app id). The docs mark `category` as
+ * deprecated in favour of `external_game_source`; both are tried (Steam = 1) and the one that answers is kept.
+ */
+const mapSteamAppsToIgdb = async (env, appIds) => {
+  const map = new Map();
+  const { clientId, clientSecret } = getIgdbCredentials(env);
+  if (!clientId || !clientSecret || !appIds.length) return map;
+  const filters = ['external_game_source = 1', 'category = 1'];
+  let filter = null;
+  try {
+    for (let offset = 0; offset < Math.min(appIds.length, STEAM_MAX_IGDB_MAPPED); offset += 250) {
+      const uids = appIds.slice(offset, offset + 250).map((id) => `"${id}"`).join(',');
+      const tryFilters = filter ? [filter] : filters;
+      let rows = null;
+      for (const candidate of tryFilters) {
+        const result = await igdbQuery(env, 'external_games', `fields game,uid; where ${candidate} & uid = (${uids}); limit 500;`);
+        if (result.ok && Array.isArray(result.payload) && (filter || result.payload.length)) {
+          filter = candidate;
+          rows = result.payload;
+          break;
+        }
+      }
+      if (!rows) break;
+      rows.forEach((row) => {
+        const appId = Number(row?.uid);
+        if (Number.isInteger(row?.game) && Number.isInteger(appId) && !map.has(appId)) map.set(appId, row.game);
+      });
+    }
+  } catch (error) {
+    console.warn('IGDB external_games failed:', (error && error.message) || String(error));
+  }
+  return map;
+};
+
+/**
+ * GET /steam/games?profile=<link | SteamID64 | custom name>
+ * → { steamId, ownedCount, games: [{ appId, name, minutes, lastPlayed?, igdbId? }] } (played games only).
+ */
+const handleSteamGames = async (request, env) => {
+  const authError = await ensureAuthorized(request, env);
+  if (authError) return authError;
+  if (request.method !== 'GET') {
+    return withCors(json({ message: 'Method not allowed' }, { status: 405 }), request, env);
+  }
+  if (!String(env.STEAM_API_KEY || '').trim()) {
+    return withCors(json({ message: 'Steam anahtarı eksik.' }, { status: 500 }), request, env);
+  }
+  const profile = parseSteamProfile(new URL(request.url).searchParams.get('profile'));
+  if (!profile) {
+    return withCors(json({ message: 'Steam profil linkini ya da 17 haneli SteamID’ni yaz.' }, { status: 400 }), request, env);
+  }
+  try {
+    let steamId = profile.steamId;
+    if (!steamId) {
+      const resolved = await steamGet(env, 'ISteamUser/ResolveVanityURL/v1/', { vanityurl: profile.vanity });
+      if (!resolved.ok) return steamUpstreamError(resolved, request, env);
+      const answer = resolved.payload?.response;
+      if (answer?.success !== 1 || !STEAM_ID_PATTERN.test(String(answer.steamid || ''))) {
+        return withCors(json({ message: 'Bu adla bir Steam profili bulunamadı.' }, { status: 404 }), request, env);
+      }
+      steamId = String(answer.steamid);
+    }
+    const owned = await steamGet(env, 'IPlayerService/GetOwnedGames/v1/', {
+      steamid: steamId,
+      include_appinfo: 1,
+      include_played_free_games: 1,
+      format: 'json',
+    });
+    if (!owned.ok) return steamUpstreamError(owned, request, env);
+    const list = owned.payload?.response?.games;
+    if (!Array.isArray(list)) {
+      return withCors(json({
+        code: 'steam_private',
+        message: 'Steam oyun listen gizli. Steam → Profil → Profili düzenle → Gizlilik ayarları → “Oyun ayrıntıları”nı Herkese açık yap.',
+      }, { status: 403 }), request, env);
+    }
+    const played = list
+      .filter((game) => Number.isInteger(game?.appid) && typeof game.playtime_forever === 'number' && game.playtime_forever > 0)
+      .map((game) => ({
+        appId: game.appid,
+        name: String(game.name || '').trim().slice(0, 200),
+        minutes: Math.round(game.playtime_forever),
+        lastPlayed: typeof game.rtime_last_played === 'number' && game.rtime_last_played > 0 ? game.rtime_last_played * 1000 : undefined,
+      }))
+      .filter((game) => game.name)
+      .sort((a, b) => b.minutes - a.minutes)
+      .slice(0, STEAM_MAX_GAMES);
+    const igdbIds = await mapSteamAppsToIgdb(env, played.map((game) => game.appId));
+    const games = played.map((game) => (igdbIds.has(game.appId) ? { ...game, igdbId: igdbIds.get(game.appId) } : game));
+    return withCors(json({ steamId, ownedCount: list.length, games }), request, env);
+  } catch (error) {
+    console.warn('Steam request failed:', (error && error.name) || 'error');
+    return withCors(json({ message: 'Steam servisine bağlanılamadı.' }, { status: 502 }), request, env);
+  }
 };
 
 export default {
@@ -1492,6 +1690,14 @@ export default {
 
     if (url.pathname === '/igdb/lookup') {
       return handleIgdbLookup(request, env);
+    }
+
+    if (url.pathname === '/igdb/platforms') {
+      return handleIgdbPlatforms(request, env);
+    }
+
+    if (url.pathname === '/steam/games') {
+      return handleSteamGames(request, env);
     }
 
     if (url.pathname === '/card-rates') {
