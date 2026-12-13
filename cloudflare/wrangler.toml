@@ -15,7 +15,7 @@ GEMINI_MODEL = "gemini-3.8-flash,gemini-3.5-flash-lite"
 GROQ_MODEL = "openai/gpt-oss-120b,openai/gpt-oss-20b"
 FIREBASE_PROJECT_ID = "recto-app"
 # "1" = only accounts with a verified e-mail may use the Worker (translation, AI, film search, weather…).
-# Keep "0" until every real user has verified their e-mail in the apps.
+# "0" = any signed-in account may use it. Both apps handle the "email_not_verified" reply and can resend the verification e-mail.
 REQUIRE_EMAIL_VERIFIED = "1"
 
 [[unsafe.bindings]]
