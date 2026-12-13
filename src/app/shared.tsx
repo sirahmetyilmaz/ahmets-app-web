@@ -65,7 +65,7 @@ export const tools: ToolDefinition[] = [
   { path: '/notdefteri', title: 'Not Defteri', description: 'Notlarını yaz, sabitle ve sakla', keys: ['@AhmetApp:notesArray', '@AhmetApp:notesTrash'], icon: 'notes', group: 'Günlük' },
   { path: '/sinema', title: 'Sinema', description: 'İzlediğin ve izleyeceğin film ve diziler', keys: ['@Sinema:list'], icon: 'movie', group: 'Medya' },
   { path: '/kitaplik', title: 'Kitaplık', description: 'Okuduğun ve okuyacağın kitaplar', keys: ['@Kitaplik:books'], icon: 'books', group: 'Medya' },
-  { path: '/oyunlar', title: 'Oyunlar', description: 'Oynadığın ve oynayacağın oyunlar; Backloggd içe aktarma', keys: ['@Games:list'], icon: 'game', group: 'Medya' },
+  { path: '/oyunlar', title: 'Oyunlar', description: 'Oynadığın ve oynayacağın oyunlar; Backloggd içe aktarma', keys: ['@Games:list', '@Games:steamAccounts'], icon: 'game', group: 'Medya' },
   { path: '/cekilis', title: 'Çekiliş', description: 'Listeden ya da çarkla rastgele seçim', keys: ['@Cekilis:state'], icon: 'draw', group: 'Medya' },
   { path: '/ceviri', title: 'Çeviri', description: 'İngilizce–Türkçe çeviri ve kelime listesi', keys: ['@CeviriScreen:learnedWords', '@CeviriScreen:recentSearches'], icon: 'translate', group: 'Dil' },
   { path: '/ahmetgpt', title: 'AhmetGPT', description: 'Yapay zekâ ile sohbet et', keys: ['@AhmetGPT:chats', '@AhmetGPT:currentChatId'], icon: 'chat', group: 'Dil' },

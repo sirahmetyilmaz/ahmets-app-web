@@ -1513,6 +1513,8 @@ const STEAM_ID_PATTERN = /^7656119\d{10}$/;
 const STEAM_VANITY_PATTERN = /^[A-Za-z0-9_-]{2,32}$/;
 const STEAM_MAX_GAMES = 3000;
 const STEAM_MAX_IGDB_MAPPED = 1000;
+const STEAM_MAX_WISHLIST = 1000;
+const STEAM_STORE_BATCH = 100;
 
 /** Profile link, 17-digit SteamID64 or custom URL name → { steamId } | { vanity } | null. */
 const parseSteamProfile = (raw) => {
@@ -1578,34 +1580,51 @@ const mapSteamAppsToIgdb = async (env, appIds) => {
   return map;
 };
 
+/** Auth + method + key + profile checks shared by the Steam routes; returns { error } or { profile }. */
+const prepareSteamRequest = async (request, env) => {
+  const authError = await ensureAuthorized(request, env);
+  if (authError) return { error: authError };
+  if (request.method !== 'GET') {
+    return { error: withCors(json({ message: 'Method not allowed' }, { status: 405 }), request, env) };
+  }
+  if (!String(env.STEAM_API_KEY || '').trim()) {
+    return { error: withCors(json({ message: 'Steam anahtarı eksik.' }, { status: 500 }), request, env) };
+  }
+  const profile = parseSteamProfile(new URL(request.url).searchParams.get('profile'));
+  if (!profile) {
+    return { error: withCors(json({ message: 'Steam profil linkini ya da 17 haneli SteamID’ni yaz.' }, { status: 400 }), request, env) };
+  }
+  return { profile };
+};
+
+/** Custom URL name → SteamID64; returns { steamId } or { error }. */
+const resolveSteamId = async (profile, request, env) => {
+  if (profile.steamId) return { steamId: profile.steamId };
+  const resolved = await steamGet(env, 'ISteamUser/ResolveVanityURL/v1/', { vanityurl: profile.vanity });
+  if (!resolved.ok) return { error: steamUpstreamError(resolved, request, env) };
+  const answer = resolved.payload?.response;
+  if (answer?.success !== 1 || !STEAM_ID_PATTERN.test(String(answer.steamid || ''))) {
+    return { error: withCors(json({ message: 'Bu adla bir Steam profili bulunamadı.' }, { status: 404 }), request, env) };
+  }
+  return { steamId: String(answer.steamid) };
+};
+
+const steamPrivateError = (request, env, what) => withCors(json({
+  code: 'steam_private',
+  message: `Bu Steam hesabının ${what} gizli. Steam → Profil → Profili düzenle → Gizlilik ayarları → “Oyun ayrıntıları”nı Herkese açık yap.`,
+}, { status: 403 }), request, env);
+
 /**
  * GET /steam/games?profile=<link | SteamID64 | custom name>
  * → { steamId, ownedCount, games: [{ appId, name, minutes, lastPlayed?, igdbId? }] } (played games only).
  */
 const handleSteamGames = async (request, env) => {
-  const authError = await ensureAuthorized(request, env);
-  if (authError) return authError;
-  if (request.method !== 'GET') {
-    return withCors(json({ message: 'Method not allowed' }, { status: 405 }), request, env);
-  }
-  if (!String(env.STEAM_API_KEY || '').trim()) {
-    return withCors(json({ message: 'Steam anahtarı eksik.' }, { status: 500 }), request, env);
-  }
-  const profile = parseSteamProfile(new URL(request.url).searchParams.get('profile'));
-  if (!profile) {
-    return withCors(json({ message: 'Steam profil linkini ya da 17 haneli SteamID’ni yaz.' }, { status: 400 }), request, env);
-  }
+  const prepared = await prepareSteamRequest(request, env);
+  if (prepared.error) return prepared.error;
   try {
-    let steamId = profile.steamId;
-    if (!steamId) {
-      const resolved = await steamGet(env, 'ISteamUser/ResolveVanityURL/v1/', { vanityurl: profile.vanity });
-      if (!resolved.ok) return steamUpstreamError(resolved, request, env);
-      const answer = resolved.payload?.response;
-      if (answer?.success !== 1 || !STEAM_ID_PATTERN.test(String(answer.steamid || ''))) {
-        return withCors(json({ message: 'Bu adla bir Steam profili bulunamadı.' }, { status: 404 }), request, env);
-      }
-      steamId = String(answer.steamid);
-    }
+    const resolved = await resolveSteamId(prepared.profile, request, env);
+    if (resolved.error) return resolved.error;
+    const { steamId } = resolved;
     const owned = await steamGet(env, 'IPlayerService/GetOwnedGames/v1/', {
       steamid: steamId,
       include_appinfo: 1,
@@ -1614,12 +1633,7 @@ const handleSteamGames = async (request, env) => {
     });
     if (!owned.ok) return steamUpstreamError(owned, request, env);
     const list = owned.payload?.response?.games;
-    if (!Array.isArray(list)) {
-      return withCors(json({
-        code: 'steam_private',
-        message: 'Steam oyun listen gizli. Steam → Profil → Profili düzenle → Gizlilik ayarları → “Oyun ayrıntıları”nı Herkese açık yap.',
-      }, { status: 403 }), request, env);
-    }
+    if (!Array.isArray(list)) return steamPrivateError(request, env, 'oyun listesi');
     const played = list
       .filter((game) => Number.isInteger(game?.appid) && typeof game.playtime_forever === 'number' && game.playtime_forever > 0)
       .map((game) => ({
@@ -1633,9 +1647,74 @@ const handleSteamGames = async (request, env) => {
       .slice(0, STEAM_MAX_GAMES);
     const igdbIds = await mapSteamAppsToIgdb(env, played.map((game) => game.appId));
     const games = played.map((game) => (igdbIds.has(game.appId) ? { ...game, igdbId: igdbIds.get(game.appId) } : game));
-    return withCors(json({ steamId, ownedCount: list.length, games }), request, env);
+    // Every owned app (played or not): lets the apps tell "bought it" from "dropped it" for wishlist games.
+    const ownedAppIds = list.map((game) => game?.appid).filter((appId) => Number.isInteger(appId)).slice(0, STEAM_MAX_GAMES * 2);
+    return withCors(json({ steamId, ownedCount: list.length, ownedAppIds, games }), request, env);
   } catch (error) {
     console.warn('Steam request failed:', (error && error.name) || 'error');
+    return withCors(json({ message: 'Steam servisine bağlanılamadı.' }, { status: 502 }), request, env);
+  }
+};
+
+/** Store names for app ids (IStoreBrowseService/GetItems, no key needed), 100 per call. */
+const steamStoreNames = async (appIds) => {
+  const names = new Map();
+  for (let offset = 0; offset < appIds.length; offset += STEAM_STORE_BATCH) {
+    const input = {
+      ids: appIds.slice(offset, offset + STEAM_STORE_BATCH).map((appid) => ({ appid })),
+      context: { language: 'english', country_code: 'US' },
+      data_request: { include_basic_info: false },
+    };
+    const url = new URL(`${STEAM_API_URL}/IStoreBrowseService/GetItems/v1/`);
+    url.searchParams.set('input_json', JSON.stringify(input));
+    const response = await fetch(url.toString(), { signal: AbortSignal.timeout(STEAM_TIMEOUT_MS) });
+    if (!response.ok) break;
+    const payload = await response.json().catch(() => null);
+    (Array.isArray(payload?.response?.store_items) ? payload.response.store_items : []).forEach((item) => {
+      const name = String(item?.name || '').trim().slice(0, 200);
+      if (Number.isInteger(item?.appid) && name) names.set(item.appid, name);
+    });
+  }
+  return names;
+};
+
+/**
+ * GET /steam/wishlist?profile=<link | SteamID64 | custom name>
+ * → { steamId, items: [{ appId, name, addedAt?, igdbId? }] } in the user's wishlist order.
+ * IWishlistService/GetWishlist answers { response: {} } when the wishlist is private.
+ */
+const handleSteamWishlist = async (request, env) => {
+  const prepared = await prepareSteamRequest(request, env);
+  if (prepared.error) return prepared.error;
+  try {
+    const resolved = await resolveSteamId(prepared.profile, request, env);
+    if (resolved.error) return resolved.error;
+    const { steamId } = resolved;
+    const wishlist = await steamGet(env, 'IWishlistService/GetWishlist/v1/', { steamid: steamId });
+    if (!wishlist.ok) return steamUpstreamError(wishlist, request, env);
+    const rows = wishlist.payload?.response?.items;
+    if (!Array.isArray(rows)) {
+      // Private and empty wishlists look the same; the item count tells them apart.
+      const count = await steamGet(env, 'IWishlistService/GetWishlistItemCount/v1/', { steamid: steamId });
+      if (count.ok && count.payload?.response?.count === 0) return withCors(json({ steamId, items: [] }), request, env);
+      return steamPrivateError(request, env, 'istek listesi');
+    }
+    const picked = rows
+      .filter((row) => Number.isInteger(row?.appid))
+      .sort((a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 0))
+      .slice(0, STEAM_MAX_WISHLIST)
+      .map((row) => ({
+        appId: row.appid,
+        addedAt: typeof row.date_added === 'number' && row.date_added > 0 ? row.date_added * 1000 : undefined,
+      }));
+    const appIds = picked.map((item) => item.appId);
+    const [names, igdbIds] = await Promise.all([steamStoreNames(appIds), mapSteamAppsToIgdb(env, appIds)]);
+    const items = picked
+      .map((item) => ({ ...item, name: names.get(item.appId) || '', igdbId: igdbIds.get(item.appId) }))
+      .filter((item) => item.name);
+    return withCors(json({ steamId, items }), request, env);
+  } catch (error) {
+    console.warn('Steam wishlist failed:', (error && error.name) || 'error');
     return withCors(json({ message: 'Steam servisine bağlanılamadı.' }, { status: 502 }), request, env);
   }
 };
@@ -1698,6 +1777,10 @@ export default {
 
     if (url.pathname === '/steam/games') {
       return handleSteamGames(request, env);
+    }
+
+    if (url.pathname === '/steam/wishlist') {
+      return handleSteamWishlist(request, env);
     }
 
     if (url.pathname === '/card-rates') {

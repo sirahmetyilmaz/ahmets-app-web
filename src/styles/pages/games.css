@@ -623,6 +623,69 @@
   font-size: 13px;
 }
 
+.oy-steam-accounts {
+  display: grid;
+  gap: 6px;
+}
+
+.oy-steam-account {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+}
+
+.oy-steam-account-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.oy-steam-account-main small {
+  overflow-wrap: anywhere;
+}
+
+.oy-steam-form {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-subtle);
+}
+
+.oy-steam-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.oy-steam-bad {
+  color: var(--danger, #d9534f);
+}
+
+.oy-steam-tag {
+  margin-left: 6px;
+  font-size: 11px;
+  font-style: normal;
+  color: var(--text-soft);
+}
+
+.oy-steam-select {
+  max-width: 48%;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-1, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+}
+
 @media (max-width: 560px) {
   .oy-picked {
     grid-template-columns: 96px 1fr;
