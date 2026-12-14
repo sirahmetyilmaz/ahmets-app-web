@@ -1203,7 +1203,13 @@ const handleCardRates = async (request, env) => {
 
 /* ---------------- Gold & currency rates (Altın & Döviz cüzdanı) ---------------- */
 
-// Free public feeds, no key: Truncgil (gold + currencies, TL prices); TCMB (currencies only) as fallback.
+// Free public feeds, no key, tried in order: Altınkaynak (jeweller's own buy/sell prices, gold +
+// currencies), Harem Altın (socket.io price feed, one snapshot per request), Truncgil (gold +
+// currencies), TCMB (currencies only). Items a source lacks are filled from the next ones.
+const ALTINKAYNAK_GOLD_URL = 'https://static.altinkaynak.com/Gold';
+const ALTINKAYNAK_CURRENCY_URL = 'https://static.altinkaynak.com/Currency';
+// Engine.IO v4 over websocket; Workers open outbound websockets with fetch() on the https:// URL.
+const HAREM_SOCKET_URL = 'https://hrmsocketonly.haremaltin.com/socket.io/?EIO=4&transport=websocket';
 const MARKET_RATES_URL = 'https://finans.truncgil.com/v4/today.json';
 const TCMB_TODAY_XML_URL = 'https://www.tcmb.gov.tr/kurlar/today.xml';
 const MARKET_FETCH_TIMEOUT_MS = 8000;
@@ -1227,6 +1233,112 @@ const readMarketNumber = (value) => {
 const marketFetchInit = () => (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
   ? { signal: AbortSignal.timeout(MARKET_FETCH_TIMEOUT_MS) }
   : undefined);
+
+// App asset code -> Altınkaynak code. Gremse is the 2.5 lira coin (ikibuçukluk); Altınkaynak lists
+// Cumhuriyet/Ata as one item; "22 Ayar Hurda" is the 22k gram (bilezik) price.
+const ALTINKAYNAK_CODES = {
+  GRA: 'GA', HAS: 'HH', CEYREKALTIN: 'C', YARIMALTIN: 'Y', TAMALTIN: 'T', CUMHURIYETALTINI: 'A_T',
+  ATAALTIN: 'A_T', RESATALTIN: 'R', IKIBUCUKALTIN: 'G', BESLIALTIN: 'A5', GREMSEALTIN: 'G',
+  YIA: 'B', '18AYARALTIN': '18', '14AYARALTIN': '14', GUMUS: 'AG',
+};
+
+/** Altınkaynak numbers are Turkish text: "6.210" = 6210, "51,177" = 51.177, "68.702,82" = 68702.82. */
+const readTurkishNumber = (value) => readMarketNumber(typeof value === 'string' ? value.trim().replace(/\./g, '').replace(',', '.') : value);
+
+const parseAltinkaynakRates = (gold, currency) => {
+  if (!Array.isArray(gold) || !Array.isArray(currency)) return null;
+  const byCode = new Map();
+  for (const entry of [...gold, ...currency]) {
+    if (entry && typeof entry === 'object' && typeof entry.Kod === 'string' && !byCode.has(entry.Kod)) byCode.set(entry.Kod, entry);
+  }
+  const rates = {};
+  let latest = null;
+  const add = (code, sourceCode) => {
+    const entry = byCode.get(sourceCode);
+    if (!entry) return;
+    const buying = readTurkishNumber(entry.Alis);
+    const selling = readTurkishNumber(entry.Satis);
+    if (!buying || !selling || selling < buying * 0.5 || selling > buying * 2) return;
+    const change = Number(entry.Change);
+    rates[code] = { buying, selling, change: Number.isFinite(change) && Math.abs(change) < 100 ? change : null };
+    const time = /^(\d{2})\.(\d{2})\.(\d{4}) (\d{2}:\d{2}:\d{2})$/.exec(String(entry.GuncellenmeZamani || ''));
+    const iso = time ? `${time[3]}-${time[2]}-${time[1]} ${time[4]}` : null;
+    if (iso && (!latest || iso > latest)) latest = iso;
+  };
+  MARKET_CURRENCY_CODES.forEach((code) => add(code, code));
+  Object.entries(ALTINKAYNAK_CODES).forEach(([code, sourceCode]) => add(code, sourceCode));
+  if (!rates.USD || !rates.GRA) return null;
+  return { rates, updatedAt: latest, source: 'altinkaynak' };
+};
+
+// App asset code -> Harem code (ALTIN = has gram, KULCEALTIN = gram altın). Harem has no 18k,
+// Reşat, AED or RUB: those come from the next source.
+const HAREM_CODES = {
+  USD: 'USDTRY', EUR: 'EURTRY', GBP: 'GBPTRY', CHF: 'CHFTRY', CAD: 'CADTRY', AUD: 'AUDTRY', SAR: 'SARTRY',
+  GRA: 'KULCEALTIN', HAS: 'ALTIN', CEYREKALTIN: 'CEYREK_YENI', YARIMALTIN: 'YARIM_YENI', TAMALTIN: 'TEK_YENI',
+  CUMHURIYETALTINI: 'ATA_YENI', ATAALTIN: 'ATA_YENI', IKIBUCUKALTIN: 'GREMESE_YENI', GREMSEALTIN: 'GREMESE_YENI',
+  BESLIALTIN: 'ATA5_YENI', YIA: 'AYAR22', '14AYARALTIN': 'AYAR14', GUMUS: 'GUMUSTRY',
+};
+
+const parseHaremRates = (data) => {
+  if (!data || typeof data !== 'object') return null;
+  const rates = {};
+  let latest = null;
+  for (const [code, sourceCode] of Object.entries(HAREM_CODES)) {
+    const entry = data[sourceCode];
+    if (!entry || typeof entry !== 'object') continue;
+    const buying = readMarketNumber(entry.alis);
+    const selling = readMarketNumber(entry.satis);
+    if (!buying || !selling || selling < buying * 0.5 || selling > buying * 2) continue;
+    // `kapanis` is the previous close of the selling price.
+    const close = readMarketNumber(entry.kapanis);
+    const change = close ? ((selling - close) / close) * 100 : null;
+    rates[code] = { buying, selling, change: change !== null && Math.abs(change) < 20 ? Math.round(change * 100) / 100 : null };
+    const time = /^(\d{2})-(\d{2})-(\d{4}) (\d{2}:\d{2}:\d{2})$/.exec(String(entry.tarih || ''));
+    const iso = time ? `${time[3]}-${time[2]}-${time[1]} ${time[4]}` : null;
+    if (iso && (!latest || iso > latest)) latest = iso;
+  }
+  if (!rates.USD || !rates.GRA) return null;
+  return { rates, updatedAt: latest, source: 'harem' };
+};
+
+/** Opens the Harem socket, waits for the first "price_changed" snapshot, closes. */
+const fetchHaremSnapshot = async () => {
+  const response = await fetch(HAREM_SOCKET_URL, { headers: { Upgrade: 'websocket' }, ...marketFetchInit() });
+  const socket = response.webSocket;
+  if (!socket) throw new Error(`Harem socket refused (${response.status})`);
+  socket.accept();
+  try {
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Harem socket timeout')), MARKET_FETCH_TIMEOUT_MS);
+      socket.addEventListener('message', (event) => {
+        const text = typeof event.data === 'string' ? event.data : '';
+        if (text.startsWith('0')) socket.send('40'); // open -> join the default namespace
+        else if (text === '2') socket.send('3'); // ping -> pong
+        else if (text.startsWith('42')) {
+          try {
+            const [name, payload] = JSON.parse(text.slice(2));
+            if (name !== 'price_changed') return;
+            clearTimeout(timer);
+            resolve(payload?.data);
+          } catch {
+            // Ignore malformed frames; the timer still bounds the wait.
+          }
+        }
+      });
+      socket.addEventListener('close', () => { clearTimeout(timer); reject(new Error('Harem socket closed')); });
+      socket.addEventListener('error', () => { clearTimeout(timer); reject(new Error('Harem socket error')); });
+    });
+  } finally {
+    try { socket.close(1000, 'done'); } catch { /* already closed */ }
+  }
+};
+
+const fetchJson = async (url) => {
+  const response = await fetch(url, { ...marketFetchInit(), headers: { Accept: 'application/json' } });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+};
 
 /** Whitelisted assets only; a price is { buying, selling, change } in TL (change: daily %). */
 const parseTruncgilRates = (data) => {
@@ -1267,21 +1379,55 @@ const parseTcmbTodayXml = (xml) => {
   return { rates, updatedAt: updated, source: 'tcmb' };
 };
 
-const loadMarketRates = async () => {
-  try {
-    const response = await fetch(MARKET_RATES_URL, { ...marketFetchInit(), headers: { Accept: 'application/json' } });
-    if (response.ok) {
-      const parsed = parseTruncgilRates(await response.json());
-      if (parsed) return parsed;
+const loadTruncgil = async () => {
+  // Truncgil drops the occasional connection: one retry.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return parseTruncgilRates(await fetchJson(MARKET_RATES_URL));
+    } catch {
+      // Retry once.
     }
-  } catch {
-    // Fall back to TCMB below.
   }
+  return null;
+};
+
+const MARKET_LOADERS = [
+  async () => {
+    const [gold, currency] = await Promise.all([fetchJson(ALTINKAYNAK_GOLD_URL), fetchJson(ALTINKAYNAK_CURRENCY_URL)]);
+    return parseAltinkaynakRates(gold, currency);
+  },
+  async () => parseHaremRates(await fetchHaremSnapshot()),
+  loadTruncgil,
+];
+
+const MARKET_ALL_CODES = [...MARKET_CURRENCY_CODES, ...MARKET_GOLD_CODES];
+
+const loadMarketRates = async () => {
+  // First source that answers is the one shown; later sources only fill the items it lacks.
+  let result = null;
+  for (const load of MARKET_LOADERS) {
+    if (result && MARKET_ALL_CODES.every((code) => result.rates[code])) break;
+    let parsed = null;
+    try {
+      parsed = await load();
+    } catch {
+      parsed = null;
+    }
+    if (!parsed) continue;
+    if (!result) {
+      result = parsed;
+      continue;
+    }
+    for (const code of MARKET_ALL_CODES) {
+      if (!result.rates[code] && parsed.rates[code]) result.rates[code] = parsed.rates[code];
+    }
+  }
+  if (result) return result;
   try {
     const response = await fetch(TCMB_TODAY_XML_URL, marketFetchInit());
     if (response.ok) return parseTcmbTodayXml(await response.text());
   } catch {
-    // Both sources failed.
+    // Every source failed.
   }
   return null;
 };

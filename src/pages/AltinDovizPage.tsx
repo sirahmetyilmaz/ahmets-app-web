@@ -26,6 +26,7 @@ import {
   historyChartGeometry,
   historyInRange,
   historyStats,
+  marketSourceName,
   nearestPointIndex,
   normalizeWallet,
   previewSaleProfit,
@@ -110,7 +111,8 @@ const restoreEntries = (state: WalletState, lots: Removed<WalletLot>, sales: Rem
   return { ...state, lots: nextLots, sales: nextSales };
 };
 
-const sourceLabel = (rates: MarketRates) => (rates.source === 'tcmb' ? 'TCMB kurları (altın fiyatı yok)' : 'Serbest piyasa (Truncgil)');
+const sourceLabel = (rates: MarketRates) =>
+  `Kaynak: ${marketSourceName(rates.source)}${rates.source === 'tcmb' ? ' (altın fiyatı yok)' : ''}${rates.stale ? ' · son alınan' : ''}`;
 
 export function AltinDovizPage() {
   const { showToast } = useToast();
