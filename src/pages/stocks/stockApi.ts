@@ -131,7 +131,12 @@ export function useStockQuotes(symbols: string[]) {
       loadingRef.current = false;
       if (mountedRef.current) setLoading(false);
     }
+    // Symbols added while this request ran (a detail or Keşfet opened) are fetched right away; the
+    // answer quotes them or lists them as missing, so this does not repeat.
+    if (mountedRef.current && symbolsRef.current.some((symbol) => !list.includes(symbol))) void refreshRef.current();
   }, []);
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
 
   useEffect(() => {
     mountedRef.current = true;
