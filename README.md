@@ -70,7 +70,7 @@ Aynı hesap telefonda ([mobil repo](https://github.com/sirahmetyilmaz/ahmets-app
 | **Yaşam** | Su ve ilaç takibi, alışkanlıklar, tarifler, alışveriş listesi, seyahat planı, doğum günleri ve hediyeler |
 | **Medya** | Oyunlar (IGDB verisi, Backloggd içe aktarma, birden fazla Steam hesabından oynama süresi ve istek listesi, "ne oynasam?"), sinema (film ve dizi listesi, "bu akşam ne izlesem?"), kitaplık, çekiliş |
 | **Dil** | AhmetGPT (Gemini, Groq ve OpenRouter modelleriyle sohbet), İngilizce-Türkçe çeviri ve kelime kartları, metin okuma (TTS), metin analizi |
-| **Finans** | Bütçe, abonelik ve fatura takibi; kredi kartı asgari ödeme ve gecikme faizi; taksitli nakit avans; borç hesaplayıcı; yatırım hesaplayıcı; altın ve döviz portföyü; not ortalaması |
+| **Finans** | Bütçe, abonelik ve fatura takibi; kredi kartı asgari ödeme ve gecikme faizi; taksitli nakit avans; borç hesaplayıcı; yatırım hesaplayıcı; altın ve döviz portföyü; borsa (BIST ve ABD hisseleri: piyasa özeti, takip listesi, grafikler, portföy ve kâr/zarar); not ortalaması |
 | **Veri** | Otomatik bulut yedekleri, kayıt bazlı sürüm geçmişi, JSON dışa/içe aktarma, arşiv |
 
 Arayüz klavyeyle de kullanılabilir: `Ctrl K` ile araç arama, takvimde ok tuşlarıyla gezinme, `N` ile yeni etkinlik.

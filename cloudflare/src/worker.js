@@ -1456,6 +1456,453 @@ const handleMarketRates = async (request, env) => {
   return withCors(json(payload, { status: 200 }), request, env);
 };
 
+/* ---------------- Borsa (BIST + ABD) ---------------- */
+// Primary: Yahoo Finance public chart/spark/search data (BIST and US, no key); every call is retried
+// on the second Yahoo host. Backups: CNBC quotes (US stocks, indices, USD/TRY; also US valuation
+// figures), İş Yatırım daily data (BIST stocks), Nasdaq (US charts and search).
+const STOCK_UA_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+  Accept: 'application/json,text/plain,*/*',
+};
+const YAHOO_HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
+const STOCK_SYMBOL_PATTERN = /^\^?[A-Z0-9][A-Z0-9.=-]{0,19}$/;
+const STOCK_MAX_SYMBOLS = 40;
+const YAHOO_SPARK_BATCH = 20;
+const STOCK_FETCH_TIMEOUT_MS = 8000;
+const STOCK_QUOTE_CACHE_MS = 60 * 1000;
+const STOCK_CHART_CACHE_MS = 5 * 60 * 1000;
+const STOCK_SEARCH_CACHE_MS = 10 * 60 * 1000;
+const STOCK_CACHE_MAX_ENTRIES = 600;
+// Yahoo ranges -> bar size. Daily and longer ranges also return dividends.
+const STOCK_CHART_RANGES = { '1d': '5m', '5d': '30m', '1mo': '1d', '3mo': '1d', '6mo': '1d', '1y': '1d', '5y': '1wk' };
+const STOCK_CHART_MAX_POINTS = 400;
+const STOCK_SPARK_POINTS = 48;
+// Yahoo symbols -> CNBC symbols (indices / FX); plain US tickers map as-is (class shares use a dot).
+const CNBC_SYMBOLS = { 'XU100.IS': '.XU100', 'XU030.IS': '.XU030', '^GSPC': '.SPX', '^IXIC': '.IXIC', '^DJI': '.DJI', 'USDTRY=X': 'TRY=' };
+const US_SEARCH_EXCHANGES = new Set(['NMS', 'NYQ', 'NGM', 'NCM', 'ASE', 'PCX', 'BTS', 'NAS', 'NYS', 'NSQ', 'NYSE', 'NASDAQ']);
+const stockCache = new Map();
+
+const stockCacheGet = (key) => {
+  const entry = stockCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    stockCache.delete(key);
+    return null;
+  }
+  return entry.value;
+};
+
+const stockCacheSet = (key, value, ttlMs) => {
+  if (stockCache.size >= STOCK_CACHE_MAX_ENTRIES) stockCache.delete(stockCache.keys().next().value);
+  stockCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+};
+
+const stockNumber = (value) => {
+  const number = typeof value === 'number' ? value : Number(String(value ?? '').replace(/[,%$+\s]/g, ''));
+  return Number.isFinite(number) ? number : null;
+};
+
+const fetchStockJson = async (url) => {
+  const response = await fetch(url, { headers: STOCK_UA_HEADERS, signal: AbortSignal.timeout(STOCK_FETCH_TIMEOUT_MS) });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+};
+
+const fetchYahooJson = async (path) => {
+  let lastError = null;
+  for (const host of YAHOO_HOSTS) {
+    try {
+      return await fetchStockJson(`${host}${path}`);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError || new Error('Yahoo unavailable');
+};
+
+const normalizeStockSymbols = (raw) => {
+  const symbols = [];
+  for (const part of String(raw || '').split(',')) {
+    const symbol = part.trim().toUpperCase();
+    if (STOCK_SYMBOL_PATTERN.test(symbol) && !symbols.includes(symbol)) symbols.push(symbol);
+  }
+  return symbols.slice(0, STOCK_MAX_SYMBOLS);
+};
+
+const isBistSymbol = (symbol) => symbol.endsWith('.IS');
+const isBistStock = (symbol) => isBistSymbol(symbol) && !/^XU\d{3}\.IS$/.test(symbol);
+
+/** Every n-th value so a series has at most `max` points (last value always kept). */
+const thinSeries = (values, max) => {
+  if (values.length <= max) return values;
+  const step = values.length / max;
+  const out = [];
+  for (let index = 0; index < max - 1; index += 1) out.push(values[Math.floor(index * step)]);
+  out.push(values[values.length - 1]);
+  return out;
+};
+
+const tradingState = (meta, nowSeconds) => {
+  const regular = meta?.currentTradingPeriod?.regular;
+  if (!regular || !Number.isFinite(regular.start) || !Number.isFinite(regular.end)) return null;
+  return nowSeconds >= regular.start && nowSeconds < regular.end ? 'open' : 'closed';
+};
+
+const cleanName = (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 80) : '');
+
+/** One Yahoo spark/chart response -> quote (prices in the instrument's currency). */
+const quoteFromYahoo = (response, nowSeconds) => {
+  const meta = response?.meta;
+  const price = stockNumber(meta?.regularMarketPrice);
+  if (!meta || typeof meta.symbol !== 'string' || price === null || price <= 0) return null;
+  const previousClose = stockNumber(meta.previousClose) ?? stockNumber(meta.chartPreviousClose);
+  const closes = (response?.indicators?.quote?.[0]?.close || []).map(stockNumber).filter((value) => value !== null && value > 0);
+  const change = previousClose ? price - previousClose : null;
+  return {
+    symbol: meta.symbol.toUpperCase(),
+    name: cleanName(meta.longName) || cleanName(meta.shortName) || meta.symbol,
+    shortName: cleanName(meta.shortName) || null,
+    currency: typeof meta.currency === 'string' ? meta.currency.toUpperCase().slice(0, 3) : null,
+    exchange: cleanName(meta.fullExchangeName) || null,
+    type: typeof meta.instrumentType === 'string' ? meta.instrumentType : null,
+    price,
+    previousClose,
+    change,
+    changePercent: change !== null && previousClose ? (change / previousClose) * 100 : null,
+    dayHigh: stockNumber(meta.regularMarketDayHigh),
+    dayLow: stockNumber(meta.regularMarketDayLow),
+    yearHigh: stockNumber(meta.fiftyTwoWeekHigh),
+    yearLow: stockNumber(meta.fiftyTwoWeekLow),
+    volume: stockNumber(meta.regularMarketVolume),
+    marketTime: Number.isFinite(meta.regularMarketTime) ? meta.regularMarketTime * 1000 : null,
+    marketState: tradingState(meta, nowSeconds),
+    spark: thinSeries(closes, STOCK_SPARK_POINTS),
+    source: 'yahoo',
+  };
+};
+
+const loadYahooQuotes = async (symbols) => {
+  const quotes = {};
+  const nowSeconds = Date.now() / 1000;
+  const batches = [];
+  for (let index = 0; index < symbols.length; index += YAHOO_SPARK_BATCH) batches.push(symbols.slice(index, index + YAHOO_SPARK_BATCH));
+  await Promise.all(batches.map(async (batch) => {
+    try {
+      const data = await fetchYahooJson(`/v7/finance/spark?symbols=${batch.map(encodeURIComponent).join(',')}&range=1d&interval=15m`);
+      for (const item of data?.spark?.result || []) {
+        const quote = quoteFromYahoo(item?.response?.[0], nowSeconds);
+        if (quote && batch.includes(quote.symbol)) quotes[quote.symbol] = quote;
+      }
+    } catch {
+      // Backups below cover the batch.
+    }
+  }));
+  return quotes;
+};
+
+const cnbcSymbolOf = (symbol) => CNBC_SYMBOLS[symbol] || (isBistSymbol(symbol) || symbol.includes('=') || symbol.startsWith('^') ? null : symbol.replace('-', '.'));
+
+const cnbcQuoteUrl = (cnbcSymbols) => `https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=${cnbcSymbols.map(encodeURIComponent).join('%7C')}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json&events=1`;
+
+const loadCnbcRaw = async (cnbcSymbols) => {
+  if (!cnbcSymbols.length) return [];
+  const data = await fetchStockJson(cnbcQuoteUrl(cnbcSymbols));
+  const list = data?.FormattedQuoteResult?.FormattedQuote;
+  return Array.isArray(list) ? list.filter((item) => item && item.code === 0) : [];
+};
+
+const loadCnbcQuotes = async (symbols) => {
+  const map = new Map();
+  symbols.forEach((symbol) => {
+    const cnbc = cnbcSymbolOf(symbol);
+    if (cnbc) map.set(cnbc, symbol);
+  });
+  const quotes = {};
+  try {
+    for (const item of await loadCnbcRaw([...map.keys()])) {
+      const symbol = map.get(item.symbol);
+      const price = stockNumber(item.last);
+      if (!symbol || price === null || price <= 0) continue;
+      const previousClose = stockNumber(item.previous_day_closing);
+      const change = stockNumber(item.change) ?? (previousClose ? price - previousClose : null);
+      quotes[symbol] = {
+        symbol,
+        name: cleanName(item.name) || symbol,
+        shortName: cleanName(item.shortName) || null,
+        currency: typeof item.currencyCode === 'string' ? item.currencyCode.slice(0, 3) : (symbol === 'USDTRY=X' ? 'TRY' : null),
+        exchange: cleanName(item.exchange) || null,
+        type: null,
+        price,
+        previousClose,
+        change,
+        changePercent: stockNumber(item.change_pct),
+        dayHigh: stockNumber(item.high),
+        dayLow: stockNumber(item.low),
+        yearHigh: stockNumber(item.yrhiprice),
+        yearLow: stockNumber(item.yrloprice),
+        volume: stockNumber(item.volume),
+        marketTime: null,
+        marketState: null,
+        spark: [],
+        source: 'cnbc',
+      };
+    }
+  } catch {
+    // Nothing more to try for these.
+  }
+  return quotes;
+};
+
+const isyDate = (date) => `${String(date.getUTCDate()).padStart(2, '0')}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${date.getUTCFullYear()}`;
+
+/** İş Yatırım daily rows (oldest first) for a BIST stock code; [] when unavailable. */
+const loadIsyRows = async (symbol, days) => {
+  const code = symbol.replace(/\.IS$/, '');
+  const end = new Date(Date.now() + 3 * 60 * 60 * 1000);
+  const start = new Date(end.getTime() - days * 24 * 60 * 60 * 1000);
+  const data = await fetchStockJson(`https://www.isyatirim.com.tr/_layouts/15/Isyatirim.Website/Common/Data.aspx/HisseTekil?hisse=${encodeURIComponent(code)}&startdate=${isyDate(start)}&enddate=${isyDate(end)}`);
+  const rows = Array.isArray(data?.value) ? data.value : [];
+  return rows
+    .map((row) => {
+      const match = /^(\d{2})-(\d{2})-(\d{4})$/.exec(String(row?.HGDG_TARIH || ''));
+      const close = stockNumber(row?.HGDG_KAPANIS);
+      if (!match || close === null || close <= 0) return null;
+      return { time: Date.UTC(Number(match[3]), Number(match[2]) - 1, Number(match[1]), 15), close, low: stockNumber(row.HGDG_MIN), high: stockNumber(row.HGDG_MAX) };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.time - b.time);
+};
+
+const loadIsyQuotes = async (symbols) => {
+  const quotes = {};
+  await Promise.all(symbols.filter(isBistStock).slice(0, 20).map(async (symbol) => {
+    try {
+      const rows = await loadIsyRows(symbol, 14);
+      const last = rows[rows.length - 1];
+      if (!last) return;
+      const previous = rows[rows.length - 2] || null;
+      const change = previous ? last.close - previous.close : null;
+      quotes[symbol] = {
+        symbol,
+        name: symbol.replace(/\.IS$/, ''),
+        shortName: null,
+        currency: 'TRY',
+        exchange: 'Borsa İstanbul',
+        type: 'EQUITY',
+        price: last.close,
+        previousClose: previous ? previous.close : null,
+        change,
+        changePercent: change !== null && previous.close ? (change / previous.close) * 100 : null,
+        dayHigh: last.high,
+        dayLow: last.low,
+        yearHigh: null,
+        yearLow: null,
+        volume: null,
+        marketTime: last.time,
+        marketState: null,
+        spark: [],
+        source: 'isyatirim',
+      };
+    } catch {
+      // Not available.
+    }
+  }));
+  return quotes;
+};
+
+const handleStockQuotes = async (request, env) => {
+  const authError = await ensureAuthorized(request, env);
+  if (authError) return authError;
+  const symbols = normalizeStockSymbols(new URL(request.url).searchParams.get('symbols'));
+  if (!symbols.length) return withCors(json({ message: 'Hisse kodu gerekli.' }, { status: 400 }), request, env);
+
+  const quotes = {};
+  const pending = [];
+  symbols.forEach((symbol) => {
+    const cached = stockCacheGet(`q:${symbol}`);
+    if (cached) quotes[symbol] = cached;
+    else pending.push(symbol);
+  });
+  if (pending.length) {
+    const fresh = await loadYahooQuotes(pending);
+    let missing = pending.filter((symbol) => !fresh[symbol]);
+    if (missing.length) Object.assign(fresh, await loadCnbcQuotes(missing));
+    missing = pending.filter((symbol) => !fresh[symbol]);
+    if (missing.length) Object.assign(fresh, await loadIsyQuotes(missing));
+    Object.values(fresh).forEach((quote) => {
+      stockCacheSet(`q:${quote.symbol}`, quote, STOCK_QUOTE_CACHE_MS);
+      quotes[quote.symbol] = quote;
+    });
+  }
+  const missing = symbols.filter((symbol) => !quotes[symbol]);
+  return withCors(json({ quotes, missing, fetchedAt: new Date().toISOString() }, { status: 200 }), request, env);
+};
+
+const dividendsFrom = (events) => Object.values(events?.dividends || {})
+  .map((item) => ({ time: Number(item?.date) * 1000, amount: stockNumber(item?.amount) }))
+  .filter((item) => Number.isFinite(item.time) && item.amount !== null && item.amount > 0)
+  .sort((a, b) => a.time - b.time)
+  .slice(-40);
+
+const RANGE_DAYS = { '1mo': 31, '3mo': 92, '6mo': 183, '1y': 366, '5y': 1830 };
+
+const loadYahooChart = async (symbol, range) => {
+  const interval = STOCK_CHART_RANGES[range];
+  const data = await fetchYahooJson(`/v8/finance/chart/${encodeURIComponent(symbol)}?range=${range}&interval=${interval}&events=div`);
+  const result = data?.chart?.result?.[0];
+  const quote = quoteFromYahoo(result, Date.now() / 1000);
+  if (!quote) return null;
+  const times = result.timestamp || [];
+  const closes = result.indicators?.quote?.[0]?.close || [];
+  const points = [];
+  times.forEach((time, index) => {
+    const close = stockNumber(closes[index]);
+    if (Number.isFinite(time) && close !== null && close > 0) points.push([time * 1000, close]);
+  });
+  // A chart's previous close is the close before its first point (only meaningful for 1d).
+  return { symbol, range, quote: { ...quote, spark: [] }, points: thinSeries(points, STOCK_CHART_MAX_POINTS), basePrice: stockNumber(result.meta?.chartPreviousClose), dividends: dividendsFrom(result.events), source: 'yahoo' };
+};
+
+const loadNasdaqChart = async (symbol, range) => {
+  const days = RANGE_DAYS[range];
+  if (!days || isBistSymbol(symbol) || symbol.startsWith('^') || symbol.includes('=')) return null;
+  const to = new Date();
+  const from = new Date(to.getTime() - days * 24 * 60 * 60 * 1000);
+  const iso = (date) => date.toISOString().slice(0, 10);
+  const assetClass = ['SPY', 'QQQ', 'VT', 'VOO', 'IVV', 'DIA'].includes(symbol) ? 'etf' : 'stocks';
+  const data = await fetchStockJson(`https://api.nasdaq.com/api/quote/${encodeURIComponent(symbol.replace('-', '.'))}/chart?assetclass=${assetClass}&fromdate=${iso(from)}&todate=${iso(to)}`);
+  const rows = Array.isArray(data?.data?.chart) ? data.data.chart : [];
+  const points = rows
+    .map((row) => [Number(row?.x), stockNumber(row?.y ?? row?.z?.close)])
+    .filter(([time, close]) => Number.isFinite(time) && close !== null && close > 0)
+    .sort((a, b) => a[0] - b[0]);
+  return points.length ? { symbol, range, quote: null, points: thinSeries(points, STOCK_CHART_MAX_POINTS), basePrice: null, dividends: [], source: 'nasdaq' } : null;
+};
+
+const loadIsyChart = async (symbol, range) => {
+  const days = RANGE_DAYS[range];
+  if (!days || !isBistStock(symbol)) return null;
+  const rows = await loadIsyRows(symbol, days);
+  const points = rows.map((row) => [row.time, row.close]);
+  return points.length ? { symbol, range, quote: null, points: thinSeries(points, STOCK_CHART_MAX_POINTS), basePrice: null, dividends: [], source: 'isyatirim' } : null;
+};
+
+const handleStockChart = async (request, env) => {
+  const authError = await ensureAuthorized(request, env);
+  if (authError) return authError;
+  const params = new URL(request.url).searchParams;
+  const [symbol] = normalizeStockSymbols(params.get('symbol'));
+  const range = String(params.get('range') || '1mo');
+  if (!symbol || !STOCK_CHART_RANGES[range]) return withCors(json({ message: 'Geçersiz hisse ya da aralık.' }, { status: 400 }), request, env);
+  const key = `c:${symbol}:${range}`;
+  const cached = stockCacheGet(key);
+  if (cached) return withCors(json(cached, { status: 200 }), request, env);
+  let chart = null;
+  for (const load of [loadYahooChart, loadIsyChart, loadNasdaqChart]) {
+    try {
+      chart = await load(symbol, range);
+    } catch {
+      chart = null;
+    }
+    if (chart) break;
+  }
+  if (!chart) return withCors(json({ message: 'Grafik verisi şu an alınamadı.' }, { status: 502 }), request, env);
+  const payload = { ...chart, fetchedAt: new Date().toISOString() };
+  stockCacheSet(key, payload, range === '1d' ? STOCK_QUOTE_CACHE_MS : STOCK_CHART_CACHE_MS);
+  return withCors(json(payload, { status: 200 }), request, env);
+};
+
+/** US valuation figures from CNBC (BIST stocks have none here). */
+const handleStockProfile = async (request, env) => {
+  const authError = await ensureAuthorized(request, env);
+  if (authError) return authError;
+  const [symbol] = normalizeStockSymbols(new URL(request.url).searchParams.get('symbol'));
+  if (!symbol) return withCors(json({ message: 'Hisse kodu gerekli.' }, { status: 400 }), request, env);
+  const key = `p:${symbol}`;
+  const cached = stockCacheGet(key);
+  if (cached) return withCors(json(cached, { status: 200 }), request, env);
+  const cnbc = isBistSymbol(symbol) || symbol.startsWith('^') || symbol.includes('=') ? null : cnbcSymbolOf(symbol);
+  let profile = { symbol, available: false };
+  if (cnbc) {
+    try {
+      const [item] = await loadCnbcRaw([cnbc]);
+      if (item) {
+        const yieldText = String(item.dividendyield || '').trim();
+        profile = {
+          symbol,
+          available: true,
+          pe: stockNumber(item.pe),
+          eps: stockNumber(item.eps),
+          marketCap: cleanName(item.mktcapView) || null,
+          dividendYield: yieldText ? stockNumber(yieldText) : null,
+          beta: stockNumber(item.beta),
+          source: 'cnbc',
+        };
+      }
+    } catch {
+      // Profile stays unavailable.
+    }
+  }
+  stockCacheSet(key, profile, STOCK_SEARCH_CACHE_MS);
+  return withCors(json(profile, { status: 200 }), request, env);
+};
+
+const foldTurkish = (text) => text.replace(/[çÇğĞıİöÖşŞüÜ]/g, (ch) => ({ ç: 'c', Ç: 'C', ğ: 'g', Ğ: 'G', ı: 'i', İ: 'I', ö: 'o', Ö: 'O', ş: 's', Ş: 'S', ü: 'u', Ü: 'U' })[ch]);
+
+const searchYahoo = async (query) => {
+  let data = await fetchYahooJson(`/v1/finance/search?q=${encodeURIComponent(query)}&quotesCount=12&newsCount=0&listsCount=0`);
+  // Yahoo's index has Turkish names without diacritics ("Turk Hava Yollari").
+  if (!data?.quotes?.length && foldTurkish(query) !== query) {
+    data = await fetchYahooJson(`/v1/finance/search?q=${encodeURIComponent(foldTurkish(query))}&quotesCount=12&newsCount=0&listsCount=0`);
+  }
+  return (Array.isArray(data?.quotes) ? data.quotes : [])
+    .filter((item) => typeof item?.symbol === 'string' && ['EQUITY', 'ETF', 'INDEX'].includes(item.quoteType))
+    .filter((item) => item.exchange === 'IST' || US_SEARCH_EXCHANGES.has(item.exchange) || item.quoteType === 'INDEX')
+    .map((item) => ({
+      symbol: item.symbol.toUpperCase(),
+      name: cleanName(item.longname) || cleanName(item.shortname) || item.symbol,
+      exchange: cleanName(item.exchDisp) || cleanName(item.exchange) || null,
+      type: item.quoteType,
+    }))
+    .filter((item) => STOCK_SYMBOL_PATTERN.test(item.symbol));
+};
+
+const searchNasdaq = async (query) => {
+  const data = await fetchStockJson(`https://api.nasdaq.com/api/autocomplete/slookup/10?search=${encodeURIComponent(query)}`);
+  return (Array.isArray(data?.data) ? data.data : [])
+    .filter((item) => typeof item?.symbol === 'string' && ['STOCKS', 'ETF'].includes(item.asset))
+    .map((item) => ({ symbol: item.symbol.toUpperCase().replace('.', '-'), name: cleanName(item.name) || item.symbol, exchange: cleanName(item.exchange) || null, type: item.asset === 'ETF' ? 'ETF' : 'EQUITY' }))
+    .filter((item) => STOCK_SYMBOL_PATTERN.test(item.symbol));
+};
+
+const handleStockSearch = async (request, env) => {
+  const authError = await ensureAuthorized(request, env);
+  if (authError) return authError;
+  const query = String(new URL(request.url).searchParams.get('q') || '').trim().slice(0, 60);
+  if (query.length < 1) return withCors(json({ results: [] }, { status: 200 }), request, env);
+  const key = `s:${query.toLocaleLowerCase('tr-TR')}`;
+  const cached = stockCacheGet(key);
+  if (cached) return withCors(json(cached, { status: 200 }), request, env);
+  let results = null;
+  let source = 'yahoo';
+  try {
+    results = await searchYahoo(query);
+  } catch {
+    results = null;
+  }
+  if (!results) {
+    try {
+      results = await searchNasdaq(query);
+      source = 'nasdaq';
+    } catch {
+      return withCors(json({ message: 'Arama şu an yapılamadı.' }, { status: 502 }), request, env);
+    }
+  }
+  const payload = { results: results.slice(0, 12), source };
+  stockCacheSet(key, payload, STOCK_SEARCH_CACHE_MS);
+  return withCors(json(payload, { status: 200 }), request, env);
+};
+
 // --- IGDB (Oyunlar: arama ve Backloggd içe aktarma eşleştirmesi) ---
 // Secrets: IGDB_CLIENT_ID, IGDB_CLIENT_SECRET (Twitch developer app). The app token is cached per isolate.
 const IGDB_TOKEN_URL = 'https://id.twitch.tv/oauth2/token';
@@ -1956,6 +2403,22 @@ export default {
 
     if (url.pathname === '/market-rates') {
       return handleMarketRates(request, env);
+    }
+
+    if (url.pathname === '/stocks/quotes') {
+      return handleStockQuotes(request, env);
+    }
+
+    if (url.pathname === '/stocks/chart') {
+      return handleStockChart(request, env);
+    }
+
+    if (url.pathname === '/stocks/profile') {
+      return handleStockProfile(request, env);
+    }
+
+    if (url.pathname === '/stocks/search') {
+      return handleStockSearch(request, env);
     }
 
     return withCors(json({ message: 'Not found' }, { status: 404 }), request, env);

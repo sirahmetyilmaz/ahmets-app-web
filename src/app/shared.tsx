@@ -57,7 +57,8 @@ export type IconName =
   | 'search'
   | 'close'
   | 'settings'
-  | 'game';
+  | 'game'
+  | 'stock';
 
 export const tools: ToolDefinition[] = [
   { path: '/home', title: 'Anasayfa', description: 'Günün özeti, yapılacaklar ve sayaçlar', keys: ['@HomeScreen:goal', '@HomeScreen:weeklyChecklist', '@HomeScreen:countdownsArray'], icon: 'home', group: 'Günlük' },
@@ -85,6 +86,7 @@ export const tools: ToolDefinition[] = [
   { path: '/seyahat', title: 'Seyahat', description: 'Gezi planı ve valiz listesi', keys: ['@Travel:trips'], icon: 'plane', group: 'Yaşam' },
   { path: '/hediyeler', title: 'Doğum Günleri & Hediyeler', description: 'Takvimdeki doğum günleri ve hediye fikirleri', keys: ['@Gifts:state'], icon: 'gift', group: 'Yaşam' },
   { path: '/altin-doviz', title: 'Altın & Döviz', description: 'Altınların ve dövizlerin güncel kurla kaç TL ediyor', keys: ['@Wallet:holdings'], icon: 'coins', group: 'Hesap' },
+  { path: '/borsa', title: 'Borsa', description: 'BIST ve ABD hisseleri: piyasa, takip listesi ve portföy', keys: ['@Stocks:state'], icon: 'stock', group: 'Hesap' },
   { path: '/arsiv', title: 'Arşiv', description: 'Silinen, tamamlanan ve geçmiş kayıtlar', keys: ['@Archive:items'], icon: 'archive', group: 'Veri' },
   { path: '/yedekler', title: 'Yedekler', description: 'Yedek al ve geri yükle', keys: [], icon: 'cloud', group: 'Veri' },
   { path: '/ayarlar', title: 'Ayarlar', description: 'Hesap, senkron ve hızlı erişim', keys: [], icon: 'settings', group: 'Veri' },
@@ -189,6 +191,8 @@ export function ToolIcon({ name, className }: { name: IconName; className?: stri
       return <svg {...commonProps}><path d="m3.5 13 7-1.5L15 4.5c.8-1 2.6-.5 2.4.8L16 11.5l4.5 3-1 1.5-5-1.5-3 4 .5 2-1.5.5-1.5-3.5-3.5-1.5.5-1.5 2 .5" /></svg>;
     case 'gift':
       return <svg {...commonProps}><rect x="4" y="9" width="16" height="11" rx="2" /><path d="M3.5 9h17v3.5h-17zM12 9v11" /><path d="M12 9c-1.5-3.5-5-3.5-5-1.5S10 9 12 9c2 0 5 .5 5-1.5S13.5 5.5 12 9" /></svg>;
+    case 'stock':
+      return <svg {...commonProps}><path d="M4 20h16" /><path d="M7 16V9" /><rect x="5.5" y="10.5" width="3" height="4" rx="0.6" /><path d="M12 14V5" /><rect x="10.5" y="6.5" width="3" height="5" rx="0.6" /><path d="M17 17v-7" /><rect x="15.5" y="11.5" width="3" height="4" rx="0.6" /></svg>;
     case 'trend':
       return <svg {...commonProps}><path d="M4 17l5-5 4 3 7-7" /><path d="M15 8h5v5" /></svg>;
     case 'dice':
@@ -514,6 +518,7 @@ export const OMDB_API_URL = String(import.meta.env.VITE_OMDB_API_URL || (WORKER_
 export const TMDB_DISCOVER_API_URL = String(import.meta.env.VITE_TMDB_DISCOVER_API_URL || (WORKER_BASE_URL ? `${WORKER_BASE_URL}/tmdb/discover` : '')).trim();
 export const CARD_RATES_API_URL = String(import.meta.env.VITE_CARD_RATES_API_URL || (WORKER_BASE_URL ? `${WORKER_BASE_URL}/card-rates` : '')).trim();
 export const MARKET_RATES_API_URL = String(import.meta.env.VITE_MARKET_RATES_API_URL || (WORKER_BASE_URL ? `${WORKER_BASE_URL}/market-rates` : '')).trim();
+export const STOCKS_API_URL = String(import.meta.env.VITE_STOCKS_API_URL || (WORKER_BASE_URL ? `${WORKER_BASE_URL}/stocks` : '')).trim().replace(/\/$/, '');
 
 export const CHATS_STORAGE_KEY = '@AhmetGPT:chats';
 export const CURRENT_CHAT_ID_KEY = '@AhmetGPT:currentChatId';

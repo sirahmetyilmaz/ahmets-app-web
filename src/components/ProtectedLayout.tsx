@@ -25,6 +25,7 @@ const KrediKartiGecikmePage = lazyPage(() => import('../pages/FinancePages'), 'K
 const TaksitliNakitAvansPage = lazyPage(() => import('../pages/FinancePages'), 'TaksitliNakitAvansPage');
 const DebtPlannerPage = lazyPage(() => import('../pages/DebtPlannerPage'), 'DebtPlannerPage');
 const AltinDovizPage = lazyPage(() => import('../pages/AltinDovizPage'), 'AltinDovizPage');
+const BorsaPage = lazyPage(() => import('../pages/BorsaPage'), 'BorsaPage');
 const ParaPage = lazyPage(() => import('../pages/ParaPage'), 'ParaPage');
 const YatirimPage = lazyPage(() => import('../pages/YatirimPage'), 'YatirimPage');
 const AliskanliklarPage = lazyPage(() => import('../pages/AliskanliklarPage'), 'AliskanliklarPage');
@@ -58,6 +59,7 @@ const ROUTE_DATA_KEY_PREFIXES: Record<string, string[]> = {
   '/taksitli-nakit-avans': ['@Finance:'],
   '/borc-hesaplayici': ['@Finance:debtPlanner', '@Money:'],
   '/altin-doviz': ['@Wallet:'],
+  '/borsa': ['@Stocks:'],
   '/para': ['@Money:', '@Finance:debtPlanner'],
   '/yatirim': [],
   '/aliskanliklar': ['@Habits:'],
@@ -519,6 +521,7 @@ export function ProtectedLayout() {
                 <Route path="/taksitli-nakit-avans" element={<TaksitliNakitAvansPage />} />
                 <Route path="/borc-hesaplayici" element={<DebtPlannerPage />} />
                 <Route path="/altin-doviz" element={<AltinDovizPage />} />
+                <Route path="/borsa" element={<BorsaPage />} />
                 <Route path="/para" element={<ParaPage />} />
                 <Route path="/yatirim" element={<YatirimPage />} />
                 <Route path="/aliskanliklar" element={<AliskanliklarPage />} />
